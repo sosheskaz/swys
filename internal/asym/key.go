@@ -298,7 +298,8 @@ func parseOpenSSHPublicKey(data []byte) (*Key, error) {
 	if len(nonComment) != 1 {
 		validLines := 0
 		for _, line := range nonComment {
-			if _, _, _, rest, err := ssh.ParseAuthorizedKey(append(append([]byte(nil), line...), '\n')); err == nil && len(bytes.TrimSpace(rest)) == 0 {
+			_, _, _, rest, err := ssh.ParseAuthorizedKey(append(append([]byte(nil), line...), '\n'))
+			if (err == nil && len(bytes.TrimSpace(rest)) == 0) || isOpenSSHDSAAuthorizedKey(line) {
 				validLines++
 			}
 		}
@@ -310,6 +311,9 @@ func parseOpenSSHPublicKey(data []byte) (*Key, error) {
 
 	publicKey, _, _, rest, err := ssh.ParseAuthorizedKey(append(append([]byte(nil), nonComment[0]...), '\n'))
 	if err != nil {
+		if isOpenSSHDSAAuthorizedKey(nonComment[0]) {
+			return nil, fmt.Errorf("%w: OpenSSH public key type %q", ErrUnsupportedKeyType, "ssh-dss")
+		}
 		return nil, fmt.Errorf("%w: parse authorized_keys input: %w", ErrMalformedKey, err)
 	}
 	if len(bytes.TrimSpace(rest)) != 0 {
@@ -396,7 +400,7 @@ func validateOpenSSHPrivateIdentity(envelope *openSSHPrivateEnvelope, key *Key) 
 func openSSHPublicKeyTypeUnsupported(publicKeyBlob []byte) bool {
 	publicKey, err := ssh.ParsePublicKey(publicKeyBlob)
 	if err != nil {
-		return false
+		return isOpenSSHDSAPublicKey(publicKeyBlob)
 	}
 	cryptoPublicKey, ok := publicKey.(ssh.CryptoPublicKey)
 	if !ok {
