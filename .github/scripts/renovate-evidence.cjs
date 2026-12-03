@@ -4,6 +4,8 @@ const mode = process.argv[2];
 if (!["extract", "lookup"].includes(mode))
   throw new Error("expected extract or lookup");
 const managers = ["cargo", "github-actions", "gomod", "mise", "dockerfile"];
+const optionalTimestampWarning =
+  "Some release(s) did not have a releaseTimestamp, but as we're running with minimumReleaseAgeBehaviour=timestamp-optional, proceeding. See debug logs for more information";
 let discovered = false;
 let extracted = false;
 let lookedUp = false;
@@ -111,6 +113,17 @@ lines.on("line", (line) => {
   if (record.msg === "packageFiles with updates") {
     inspect(record.config, true);
     lookedUp = true;
+  }
+  // Renovate proceeds when the package policy allows missing timestamps.
+  if (
+    mode === "lookup" &&
+    record.level === 40 &&
+    record.msg === optionalTimestampWarning
+  ) {
+    console.log(
+      JSON.stringify({ stage: mode, warning: "Missing optional release timestamps" }),
+    );
+    return;
   }
   if (
     record.level >= 40 &&
