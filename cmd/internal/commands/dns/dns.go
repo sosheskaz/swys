@@ -628,7 +628,9 @@ func prepareDNSOutput(ctx context.Context, queries []dnsQuery, deps dnsquery.Dep
 	results := make([]dnsResult, 0, len(queries))
 	var lookupErrors []error
 	for i := range queries {
-		result, err := resolveDNSQuery(lookupContext, &queries[i], deps)
+		attempt, stopAttempt := dnsquery.ResolverAttemptContext(lookupContext, len(queries)-i)
+		result, err := resolveDNSQuery(attempt, &queries[i], deps)
+		stopAttempt()
 		if err != nil {
 			if len(queries) > 1 {
 				err = fmt.Errorf("DNS resolver %s (%s): %w", queries[i].server, queries[i].transport, err)
