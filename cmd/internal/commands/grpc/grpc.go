@@ -1171,8 +1171,10 @@ func reflectGRPCV1(
 	symbol string,
 ) (*descriptorpb.FileDescriptorSet, []string, grpcCallDetails, error) {
 	var remotePeer peer.Peer
+	codec := newReflectionCodec()
 	stream, err := reflectionv1.NewServerReflectionClient(conn).ServerReflectionInfo(
 		ctx,
+		grpc.ForceCodecV2(codec),
 		grpc.MaxCallRecvMsgSize(grpcDescriptorBytes+grpcReflectionOverhead),
 		grpc.Peer(&remotePeer),
 	)
@@ -1199,6 +1201,9 @@ func reflectGRPCV1(
 	}
 	response, err := stream.Recv()
 	details := grpcReflectionDetails(stream.Header, stream.Trailer, remotePeer, err)
+	if codec.limitErr != nil {
+		return nil, nil, details, codec.limitErr
+	}
 	if err != nil {
 		return nil, nil, details, fmt.Errorf("receive gRPC reflection v1 response: %w", err)
 	}
@@ -1225,8 +1230,10 @@ func reflectGRPCV1Alpha(
 	symbol string,
 ) (*descriptorpb.FileDescriptorSet, []string, grpcCallDetails, error) {
 	var remotePeer peer.Peer
+	codec := newReflectionCodec()
 	stream, err := reflectionv1alpha.NewServerReflectionClient(conn).ServerReflectionInfo(
 		ctx,
+		grpc.ForceCodecV2(codec),
 		grpc.MaxCallRecvMsgSize(grpcDescriptorBytes+grpcReflectionOverhead),
 		grpc.Peer(&remotePeer),
 	)
@@ -1253,6 +1260,9 @@ func reflectGRPCV1Alpha(
 	}
 	response, err := stream.Recv()
 	details := grpcReflectionDetails(stream.Header, stream.Trailer, remotePeer, err)
+	if codec.limitErr != nil {
+		return nil, nil, details, codec.limitErr
+	}
 	if err != nil {
 		return nil, nil, details, fmt.Errorf("receive gRPC reflection v1alpha response: %w", err)
 	}

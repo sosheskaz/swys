@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"iter"
 	"reflect"
 	"sort"
 	"testing"
 
+	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protodesc"
 	"google.golang.org/protobuf/types/descriptorpb"
@@ -57,7 +59,9 @@ func FuzzReadDescriptorSetLimits(f *testing.F) {
 			if set != nil {
 				t.Fatalf("unparseable wire input returned %v files, want none", len(set.GetFile()))
 			}
-			if errors.Is(readErr, protoschema.ErrLimit) {
+			// A bounded decoder can stop before an independent parse reaches
+			// a malformed field. Require a real wire limit in that case.
+			if errors.Is(readErr, protoschema.ErrLimit) && !fuzzWireExceedsDescriptorLimits(input) {
 				t.Fatalf("unparseable wire input reported %v", readErr)
 			}
 			return
@@ -114,6 +118,55 @@ func FuzzReadDescriptorSetLimits(f *testing.F) {
 			t.Fatalf("New is not deterministic: %d files then %d", schema.Files.NumFiles(), repeat.Files.NumFiles())
 		}
 	})
+}
+
+func fuzzWireExceedsDescriptorLimits(input []byte) bool {
+	type node struct {
+		body  []byte
+		depth int
+	}
+	files := 0
+	for file := range fuzzWireChildren(input, 1) {
+		files++
+		if files > protoschema.MaxFiles {
+			return true
+		}
+		var pending []node
+		for message := range fuzzWireChildren(file, 4) {
+			pending = append(pending, node{message, 1})
+		}
+		for len(pending) > 0 {
+			current := pending[len(pending)-1]
+			pending = pending[:len(pending)-1]
+			if current.depth > protoschema.MaxDepth {
+				return true
+			}
+			for child := range fuzzWireChildren(current.body, 3) {
+				pending = append(pending, node{child, current.depth + 1})
+			}
+		}
+	}
+	return false
+}
+
+// fuzzWireChildren only traverses complete fields before a parse failure.
+func fuzzWireChildren(data []byte, field protowire.Number) iter.Seq[[]byte] {
+	return func(yield func([]byte) bool) {
+		for len(data) > 0 {
+			number, typ, size := protowire.ConsumeField(data)
+			if size < 0 {
+				return
+			}
+			if number == field && typ == protowire.BytesType {
+				_, _, tag := protowire.ConsumeTag(data)
+				value, _ := protowire.ConsumeBytes(data[tag:size])
+				if !yield(value) {
+					return
+				}
+			}
+			data = data[size:]
+		}
+	}
 }
 
 func fuzzMarshalProtoset(f *testing.F, set *descriptorpb.FileDescriptorSet) []byte {
