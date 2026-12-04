@@ -53,20 +53,20 @@ func httpHasBodySource(cmd *cobra.Command) bool {
 	return false
 }
 
-func prepareHTTPBody(cmd *cobra.Command, options *httpOptions, method string) (*httpBody, error) {
+func prepareHTTPBody(ctx context.Context, cmd *cobra.Command, options *httpOptions, method string) (*httpBody, error) {
 	decoder, err := encoding.GetInputDecoder(options.inputEncoding)
 	if err != nil {
 		return nil, err
 	}
 	input := cmd.Flag("input").Value.String()
 	if cmd.Flags().Changed("input") {
-		return httpSourceBody(cmd.Context(), input, cmd.InOrStdin(), decoder, options.inputEncoding == httpEncodingRaw)
+		return httpSourceBody(ctx, input, cmd.InOrStdin(), decoder, options.inputEncoding == httpEncodingRaw)
 	}
 	if cmd.Flags().Changed(httpDataFlagName) {
 		return httpLiteralBody(options.data, decoder, options.inputEncoding == httpEncodingRaw), nil
 	}
 	if cmd.Flags().Changed(httpFormatJSON) {
-		return httpJSONBody(cmd.Context(), options, cmd.InOrStdin(), decoder)
+		return httpJSONBody(ctx, options, cmd.InOrStdin(), decoder)
 	}
 	if len(options.files) != 0 {
 		return httpMultipartBody(options)
@@ -75,7 +75,7 @@ func prepareHTTPBody(cmd *cobra.Command, options *httpOptions, method string) (*
 		return httpFormBody(options.forms)
 	}
 	if httpBodyUsesStdin(cmd, options, method) {
-		return httpSourceBody(cmd.Context(), "-", cmd.InOrStdin(), decoder, options.inputEncoding == httpEncodingRaw)
+		return httpSourceBody(ctx, "-", cmd.InOrStdin(), decoder, options.inputEncoding == httpEncodingRaw)
 	}
 	return &httpBody{reader: http.NoBody}, nil
 }
@@ -112,15 +112,16 @@ func httpSourceBody(ctx context.Context, path string, stdin io.Reader, decoder e
 	if path != "-" {
 		return httpFileBody(ctx, path, decoder, raw)
 	}
-	// Closing a blocking stdin does not wake a pending read, so the body reads
-	// through a reader that also stops on cancellation.
-	body := &httpBody{reader: decoder(contextio.NewReader(ctx, stdin)), length: -1}
-	if closer, ok := stdin.(io.Closer); ok {
-		// The HTTP transport must be able to interrupt a blocked stdin read
-		// when the peer responds early or the request is canceled.
-		body.close = closer.Close
-	}
-	return body, nil
+	// net/http may close the body before the request context ends. Release the
+	// transport's Read even when the underlying stdin read cannot be interrupted.
+	readCtx, cancel := context.WithCancel(ctx)
+	return &httpBody{reader: decoder(contextio.NewReader(readCtx, stdin)), length: -1, close: func() error {
+		cancel()
+		if closer, ok := stdin.(io.Closer); ok {
+			return closer.Close()
+		}
+		return nil
+	}}, nil
 }
 
 // openHTTPBodyFile opens the body path without blocking a signal, since a FIFO
