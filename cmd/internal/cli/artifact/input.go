@@ -36,15 +36,12 @@ func Read(input io.Reader, limit int64) ([]byte, error) {
 
 // ReadFile applies Read's bound and closes the file, preserving read and close errors.
 func ReadFile(path string, limit int64) ([]byte, error) {
-	file, err := os.Open(path) //nolint:gosec // reading an explicitly selected CLI artifact is intended
-	if err != nil {
-		return nil, fmt.Errorf("open artifact: %w", err)
-	}
-	data, readErr := Read(file, limit)
-	if err := errors.Join(readErr, file.Close()); err != nil {
-		return nil, err
-	}
-	return data, nil
+	return ReadFileContext(context.Background(), path, limit)
+}
+
+// ReadFileContext reads a bounded artifact from a literal file path, including "-".
+func ReadFileContext(ctx context.Context, path string, limit int64) ([]byte, error) {
+	return readEncodedFile(ctx, path, func(input io.Reader) io.Reader { return input }, limit)
 }
 
 // ReadEncodedSource decodes a selected file or borrowed stream before applying the decoded-byte limit.
@@ -55,6 +52,10 @@ func ReadEncodedSource(ctx context.Context, input io.Reader, path string, decode
 		defer cancel()
 		return Read(decoder(contextio.NewReader(readContext, input)), limit)
 	}
+	return readEncodedFile(ctx, path, decoder, limit)
+}
+
+func readEncodedFile(ctx context.Context, path string, decoder encoding.InputDecoder, limit int64) ([]byte, error) {
 	file, err := contextio.OpenFile(ctx, func() (*os.File, error) {
 		return os.Open(path) //nolint:gosec // explicitly selected CLI artifact
 	})
