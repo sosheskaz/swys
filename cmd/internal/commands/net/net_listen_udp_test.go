@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -62,6 +63,74 @@ func TestNetListenUDPAcceptsColonPortCompatibility(t *testing.T) {
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 }
 
+func TestNetListenUDPWildcardRepliesFromRequestDestination(t *testing.T) {
+	t.Parallel()
+	source, destination := wildcardUDPTestAddresses(t)
+	if runtime.GOOS == "windows" && os.Getenv("SWYS_TEST_WINDOWS_UDP_ASSIGNED_LOOPBACK") == "1" {
+		checkPlainWildcardUDPReply(t, source, destination)
+	}
+	// The connected client accepts replies only from the address it contacted.
+	run := startExampleListenCommand(t, strings.NewReader("reply"), "net", "listen", "--udp", ":0",
+		"--verbose", "--connect-timeout", "3s")
+	local := readExampleListeningAddress(t, run.stderr, "listening udp ")
+	stderr := drainExampleStderr(run.stderr)
+	peer, err := net.ResolveUDPAddr("udp", local)
+	require.NoError(t, err)
+	peer.IP = destination
+	client, err := net.DialUDP("udp4", &net.UDPAddr{IP: source}, peer)
+	require.NoError(t, err)
+	t.Cleanup(func() { closeUDPTest(t, client) })
+	require.NoError(t, client.SetDeadline(time.Now().Add(3*time.Second)))
+	_, err = client.Write([]byte("request"))
+	require.NoError(t, err)
+	select {
+	case listenerErr := <-run.done:
+		require.NoError(t, listenerErr, "listener received %q (stderr %q)", run.stdout.String(), <-stderr)
+	case <-time.After(5 * time.Second):
+		t.Fatal("listener did not finish after the request was sent")
+	}
+	assert.Equal(t, "request", run.stdout.String())
+	require.NoError(t, client.SetReadDeadline(time.Now().Add(3*time.Second)))
+	response := make([]byte, 32)
+	n, err := client.Read(response)
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatalf("connected client received no reply from %s after the listener finished successfully", peer)
+	}
+	require.NoError(t, err)
+	assert.Equal(t, "reply", string(response[:n]))
+}
+
+// A plain wildcard listener shows which source Windows would choose without
+// packet info. The unconnected client can observe that different source.
+func checkPlainWildcardUDPReply(t *testing.T, source, destination net.IP) {
+	t.Helper()
+	listener, err := net.ListenUDP("udp", nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { closeUDPTest(t, listener) })
+	client, err := net.ListenUDP("udp4", &net.UDPAddr{IP: source})
+	require.NoError(t, err)
+	t.Cleanup(func() { closeUDPTest(t, client) })
+	deadline := time.Now().Add(3 * time.Second)
+	require.NoError(t, listener.SetDeadline(deadline))
+	require.NoError(t, client.SetDeadline(deadline))
+
+	local, ok := listener.LocalAddr().(*net.UDPAddr)
+	require.True(t, ok)
+	_, err = client.WriteToUDP([]byte("control"), &net.UDPAddr{IP: destination, Port: local.Port})
+	require.NoError(t, err)
+	var payload [32]byte
+	n, peer, err := listener.ReadFromUDP(payload[:])
+	require.NoError(t, err)
+	_, err = listener.WriteToUDP(payload[:n], peer)
+	require.NoError(t, err)
+	n, reply, err := client.ReadFromUDP(payload[:])
+	require.NoError(t, err)
+	require.Equal(t, "control", string(payload[:n]))
+	require.Equal(t, local.Port, reply.Port)
+	require.False(t, reply.IP.Equal(destination), "plain wildcard reply already came from the requested address %s", destination)
+	t.Logf("plain wildcard reply came from %s after the client contacted %s", reply.IP, destination)
+}
+
 func TestNetListenUDPIPv6Loopback(t *testing.T) {
 	t.Parallel()
 	probe, err := net.ListenUDP("udp6", &net.UDPAddr{IP: net.ParseIP("::1")})
@@ -70,37 +139,30 @@ func TestNetListenUDPIPv6Loopback(t *testing.T) {
 	}
 	closeUDPTest(t, probe)
 
-	run := startExampleListenCommand(
-		t,
-		strings.NewReader("response"),
-		"net", "listen", "--udp", "[::1]:0",
-		"--verbose",
-	)
-	address := readExampleListeningAddress(t, run.stderr, "listening udp ")
-	remainingStderr := drainExampleStderr(run.stderr)
-	peer, err := net.ResolveUDPAddr("udp6", address)
-	require.NoError(t, err)
-	client, err := net.DialUDP("udp6", nil, peer)
-	require.NoError(t, err)
-	if err := client.SetDeadline(time.Now().Add(time.Second)); err != nil {
-		closeUDPTest(t, client)
-		t.Fatal(err)
+	for _, bind := range []string{"[::1]:0", ":0"} {
+		t.Run(bind, func(t *testing.T) {
+			t.Parallel()
+			run := startExampleListenCommand(t, strings.NewReader("response"), "net", "listen", "--udp", bind, "--verbose")
+			address := readExampleListeningAddress(t, run.stderr, "listening udp ")
+			stderr := drainExampleStderr(run.stderr)
+			peer, err := net.ResolveUDPAddr("udp6", address)
+			require.NoError(t, err)
+			peer.IP = net.IPv6loopback
+			client, err := net.DialUDP("udp6", nil, peer)
+			require.NoError(t, err)
+			t.Cleanup(func() { closeUDPTest(t, client) })
+			require.NoError(t, client.SetDeadline(time.Now().Add(time.Second)))
+			_, err = client.Write([]byte("request"))
+			require.NoError(t, err)
+			buffer := make([]byte, 32)
+			read, err := client.Read(buffer)
+			require.NoError(t, err)
+			assert.Equal(t, "response", string(buffer[:read]))
+			require.NoError(t, <-run.done)
+			assert.Equal(t, "request", run.stdout.String())
+			<-stderr
+		})
 	}
-	t.Cleanup(func() { closeUDPTest(t, client) })
-	if _, err := client.Write([]byte("request")); err != nil {
-		t.Fatal(err)
-	}
-	buffer := make([]byte, 32)
-	read, err := client.Read(buffer)
-	require.NoError(t, err)
-	if got := string(buffer[:read]); got != "response" {
-		t.Fatalf("response = %q, want IPv6 listener response", got)
-	}
-	require.NoError(t, <-run.done)
-	if got := run.stdout.String(); got != "request" {
-		t.Fatalf("listener output = %q, want IPv6 client request", got)
-	}
-	<-remainingStderr
 }
 
 func TestNetListenUDPBindFailure(t *testing.T) {
@@ -330,7 +392,7 @@ func TestNetListenUDPSendsAndReceivesZeroLengthDatagrams(t *testing.T) {
 	run := startExampleListenCommand(
 		t,
 		strings.NewReader(""),
-		"net", "listen", "--udp", "127.0.0.1:0",
+		"net", "listen", "--udp", ":0",
 		"--verbose",
 	)
 	address := readExampleListeningAddress(t, run.stderr, "listening udp ")
