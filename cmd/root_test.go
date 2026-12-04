@@ -27,6 +27,17 @@ import (
 	"github.com/sosheskaz/swys/internal/securefile"
 )
 
+func TestFinalDiagnosticKeepsCobraSuggestionLayout(t *testing.T) {
+	t.Parallel()
+	root := newRootCmd()
+	var diagnostic bytes.Buffer
+	root.SetErr(&diagnostic)
+	root.SetContext(t.Context())
+	root.SetArgs([]string{"dnsx"})
+	require.Error(t, executeCommandWithDiagnostics(root))
+	assert.Contains(t, diagnostic.String(), "unknown command \"dnsx\" for \"swys\"\n\nDid you mean this?\n\tdns\n")
+}
+
 var errTestCommandFailed = errors.New("command failed")
 
 func TestAESMalformedLiteralKeyProtectsDiagnosticsAndIO(t *testing.T) {

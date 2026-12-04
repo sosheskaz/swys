@@ -214,13 +214,19 @@ func httpMethodURL(cmd *cobra.Command, args []string) (string, *url.URL, error) 
 	}
 	address, err := url.Parse(httpURLWithDefaultScheme(args[0]))
 	if err != nil {
-		return "", nil, fmt.Errorf("parse HTTP URL: %w", err)
+		return "", nil, &httpURLParseError{cause: err}
 	}
 	if (address.Scheme != httpCommandName && address.Scheme != "https") || address.Hostname() == "" {
 		return "", nil, fmt.Errorf("%w: URL must use http:// or https:// and include a host", ErrInvalidFlags)
 	}
 	return method, address, nil
 }
+
+// The parser's error includes the raw URL, which may contain credentials.
+type httpURLParseError struct{ cause error }
+
+func (*httpURLParseError) Error() string   { return "parse HTTP URL: invalid URL syntax" }
+func (e *httpURLParseError) Unwrap() error { return e.cause }
 
 func httpURLWithDefaultScheme(address string) string {
 	lower := strings.ToLower(address)
