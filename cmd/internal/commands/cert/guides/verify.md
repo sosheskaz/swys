@@ -5,7 +5,7 @@ Validate a leaf-first certificate chain for trust, time, purpose, and an optiona
 Human reports default to **text**, with restrained styling on supported terminals. **--format plain** keeps the same layout without generated ANSI controls. **--style auto|rich|plain** overrides human text styling; the plain format takes precedence. Values remain intact and use terminal wrapping. File and encoded output default to plain presentation.
 
 
-## Verify with a private trust root
+## Verify offline with a private trust root
 
 Create a disposable local authority and a certificate for api.example.test. The authority signs the leaf; no trust store is modified.
 
@@ -19,7 +19,7 @@ swys cert verify --input chain.pem --ca root.pem --hostname api.example.test
 
 Keep both private keys local. The later examples assume chain.pem and root.pem are the corresponding certificate and trust anchor; use a hostname present in your certificate.
 
-The main input is a contiguous leaf-first chain: each certificate after the leaf must be the valid issuer of the certificate before it. SwYS does not reorder this chain or accept unrelated certificates or gaps in it. Invalid order produces a **verified: false** report and a nonzero exit status. SwYS reports that all pieces are correct but ordered incorrectly only when cryptographic verification proves that diagnosis.
+The main input is a contiguous leaf-first chain. Each certificate after the leaf must be the valid issuer of the preceding certificate. A verified path must start with those exact certificates in the supplied order, even when two issuers share a name and public key. Invalid order produces a **verified: false** report and a nonzero exit status. SwYS reports that all pieces are correct but ordered incorrectly only when cryptographic verification proves that diagnosis.
 
 Use **--intermediates intermediates.pem** as an untrusted issuer pool to supply additional issuers, for example when the main input contains only the leaf. This pool can extend a contiguous partial chain, but it does not repair invalid order or gaps between certificates already included in the main input.
 
@@ -93,7 +93,11 @@ Use **--encoding base64** (or **-e base64**) to encode the entire report, includ
 swys cert verify --input chain.pem --ca root.pem --hostname api.example.test --format json --encoding base64 --output report.b64
 ```
 
-A readable certificate that fails verification produces a report with **verified: false** and a nonzero exit status. SwYS does not fetch missing certificates, OCSP responses, or CRLs.
+A readable certificate that fails verification produces a report with **verified: false** and a nonzero exit status.
+
+For offline verification, supply trust anchors with **--ca** or **--ca-data**, omit **--system-ca**, and provide any missing issuers with **--intermediates**. Verification then uses the supplied certificates without fetching issuers, OCSP responses, or CRLs.
+
+With system roots, the default or an explicit **--system-ca**, macOS and Windows use native trust services that may access the network during verification, depending on local policy and cached certificates. A native verifier may return only its preferred path. If that path differs from the supplied chain, an explicit trust anchor can still verify the requested path.
 
 ## Reference
 
