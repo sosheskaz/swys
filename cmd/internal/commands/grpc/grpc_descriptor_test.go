@@ -28,6 +28,35 @@ func TestGRPCProtosetResolvesImportsAndDoesNotConnectForDiscovery(t *testing.T) 
 	}
 }
 
+func TestGRPCUnaryResponseResolvesProtosetExtensions(t *testing.T) {
+	t.Parallel()
+	address, record := startGRPCPlainEchoFixture(t)
+	_, set, _ := grpcFixtureSchema(t)
+	file := set.File[0]
+	file.Syntax = proto.String("proto2")
+	file.MessageType[0].ExtensionRange = []*descriptorpb.DescriptorProto_ExtensionRange{{
+		Start: proto.Int32(100), End: proto.Int32(101),
+	}}
+	extension := &descriptorpb.FieldDescriptorProto{
+		Extendee: proto.String(".fixture.v1.EchoRequest"), Number: proto.Int32(100),
+		Label: descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL.Enum(),
+		Type:  descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum(),
+	}
+	file.Extension = []*descriptorpb.FieldDescriptorProto{extension}
+	// The echo service preserves unknown fields. Each invocation supplies its own
+	// name for the same field number in the returned protobuf message.
+	for _, name := range []string{"note", "annotation"} {
+		extension.Name = proto.String(name)
+		request := fmt.Sprintf(`{"text":"hello","[fixture.v1.%s]":"from this schema"}`, name)
+		output, _, err := executeRootStreams(t, "grpc", address, grpcFixtureMethodName,
+			"--plaintext", "--protoset", writeGRPCFixtureProtoset(t, set), "-d", request)
+		require.NoError(t, err)
+		assert.JSONEq(t, request, output)
+	}
+	_, headers, _ := record.snapshot()
+	assert.Equal(t, []string{"application/grpc"}, headers.Get("content-type"))
+}
+
 func TestGRPCProtosetOutputAliasPreservesSourceWithoutNetwork(t *testing.T) {
 	t.Parallel()
 
