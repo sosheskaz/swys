@@ -415,9 +415,14 @@ jobs:
         run: GOOS=freebsd GOARCH=arm64 go vet ./...
 
       - name: Test
+        id: native_tests
         env:
           TEST_TASK: ${{ matrix.race && 'test:race' || 'test:unit' }}
         run: mise run "$TEST_TASK" -- -shuffle=on
+
+      - name: Trace Windows UDP replies after a test failure
+        if: failure() && runner.os == 'Windows' && steps.native_tests.outcome == 'failure'
+        run: go test -count=1 -v -run '^TestWindowsUDPAlternateLoopbackReply$' ./internal/netconn
 
   freebsd:
     name: Go native (freebsd/amd64)

@@ -16,21 +16,21 @@ func TestWindowsUDPReplyPacketInfo(t *testing.T) {
 		t.Run(address, func(t *testing.T) {
 			t.Parallel()
 			ip := netip.MustParseAddr(address)
-			received := testWindowsPacketInfo(ip)
-			want := testWindowsPacketInfo(ip.Unmap())
+			received := testWindowsPacketInfo(ip, 37)
+			want := testWindowsPacketInfo(ip.Unmap(), 37)
 			require.Equal(t, want, udpReplyControl(received, 0))
 		})
 	}
 	t.Run("mapped group destinations", func(t *testing.T) {
 		t.Parallel()
-		multicast := testWindowsPacketInfo(netip.MustParseAddr("::ffff:239.0.0.1"))
-		broadcast := testWindowsPacketInfo(netip.MustParseAddr("::ffff:192.0.2.255"))
+		multicast := testWindowsPacketInfo(netip.MustParseAddr("::ffff:239.0.0.1"), 37)
+		broadcast := testWindowsPacketInfo(netip.MustParseAddr("::ffff:192.0.2.255"), 37)
 		require.Empty(t, udpReplyControl(multicast, 0))
 		require.Empty(t, udpReplyControl(broadcast, windows.MSG_BCAST))
 	})
 }
 
-func testWindowsPacketInfo(ip netip.Addr) []byte {
+func testWindowsPacketInfo(ip netip.Addr, ifIndex uint32) []byte {
 	address := ip.AsSlice()
 	length := wsaHeaderSize + len(address) + 4
 	control := make([]byte, (length+wsaAlignment-1)&^(wsaAlignment-1))
@@ -41,7 +41,6 @@ func testWindowsPacketInfo(ip netip.Addr) []byte {
 		header.Level, header.Type = windows.IPPROTO_IPV6, windows.IPV6_PKTINFO
 	}
 	copy(control[wsaHeaderSize:], address)
-	const ifIndex = 37
 	binary.NativeEndian.PutUint32(control[wsaHeaderSize+len(address):], ifIndex)
 	return control
 }
