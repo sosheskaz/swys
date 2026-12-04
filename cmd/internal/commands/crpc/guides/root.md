@@ -187,19 +187,26 @@ The response JSON goes to stdout. Raw C1 and bidirectional formatting
 controls in its strings are written as \u escapes, so the decoded JSON is
 unchanged. -v/--verbose writes RPC status, response metadata, and transport
 details to stderr. RPC and protocol failures exit
-nonzero. Request validation and unary failures preserve existing output files. Streaming outputs are written incrementally.
+nonzero. Request validation and unary failures preserve existing output files.
+A streaming call opens -o when the first response is ready and writes each
+response as it arrives. A later failure leaves those responses in the file.
+A successful stream with no responses creates an empty file or empties the
+existing file. SwYS checks the destination's file type before calling the
+service.
 
 ## Limits and timeouts
 
 -c/--connect-timeout allows 10 seconds for connection and TLS setup.
--t/--timeout bounds the entire RPC after request input has been collected;
-its default is unlimited. For client and bidi streams, it includes pauses
-between input messages. -w/--wait bounds the entire response drain after
-sending finishes, including waiting for response headers. It does not reset
-for incoming messages and also defaults to unlimited. A zero duration
-disables a timeout; the earliest applicable
-deadline wins. Single-request input collection remains interruptible by
-signals, independently of network timeouts.
+-t/--timeout bounds the entire RPC after single-request input collection.
+For client and bidi streams, it includes pauses between input messages.
+During a streaming call on Unix, this deadline or command cancellation also
+interrupts a blocked open or write on a named output pipe.
+
+-w/--wait applies only to waiting for the server after sending finishes.
+One deadline covers response headers, messages, and final RPC status.
+Incoming messages do not restart the timer. Both --timeout and --wait
+default to unlimited. A zero duration disables a timeout, and the earliest
+applicable deadline wins. Signals can interrupt single-request input collection.
 
 --max-message-size limits each uncompressed JSON message to 16 MiB by default.
 It does not convert large integers to floating-point values or require a JSON
