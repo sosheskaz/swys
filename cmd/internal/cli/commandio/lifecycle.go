@@ -138,7 +138,7 @@ func (lifecycle *Lifecycle) preRun(command *cobra.Command, args []string) error 
 	var afterConfigure func(error) error
 	if behavior.BeforeIO != nil {
 		var err error
-		afterConfigure, err = behavior.BeforeIO(command, args)
+		afterConfigure, err = setup.beforeIO(command, args, &behavior)
 		if err != nil {
 			return err
 		}
