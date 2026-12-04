@@ -1,3 +1,4 @@
+const { createHash } = require("node:crypto");
 const readline = require("node:readline");
 
 const mode = process.argv[2];
@@ -138,6 +139,11 @@ lines.on("line", (line) => {
         stage: mode,
         error: "Renovate reported a warning or error",
         level: record.level,
+        // Correlate warnings across runs without printing raw log text.
+        messageFingerprint:
+          typeof record.msg === "string"
+            ? createHash("sha256").update(record.msg).digest("hex").slice(0, 16)
+            : undefined,
       }),
     );
   }

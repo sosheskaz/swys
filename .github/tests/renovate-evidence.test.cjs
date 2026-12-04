@@ -80,6 +80,8 @@ test("rejects unrelated warnings and errors even when lookup otherwise succeeds"
   const error = validateLookup({ ...optionalTimestampWarning, level: 50 });
   assert.equal(unrelated.status, 1, unrelated.stderr);
   assert.equal(error.status, 1, error.stderr);
+  assert.match(unrelated.stderr, /"messageFingerprint":"[0-9a-f]{16}"/);
+  assert.doesNotMatch(unrelated.stderr, /Failed to fetch releases/);
 });
 
 test("rejects a failed representative lookup despite the optional timestamp warning", () => {
