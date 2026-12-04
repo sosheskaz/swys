@@ -26,16 +26,16 @@ func NewCommand(lifecycle *commandio.Lifecycle) *cobra.Command {
 		Short:   "Manage X.509 certificates and asymmetric keys",
 	}
 	help.ConfigureBranch(certCmd)
-	inspect := newCertInspectCmd()
-	connect := newConnectCmd()
-	create := newCertCreateCmd()
-	csr := newCertCSRCmd()
-	verify := newCertVerifyCmd()
-	match := newCertMatchCmd()
-	keygen := newCertKeygenCmd()
-	keyPublic := newKeyPublicCmd()
-	keyInspect := newKeyInspectCmd()
-	keyConvert := newKeyConvertCmd()
+	inspect := newCertInspectCmd(lifecycle)
+	connect := newConnectCmd(lifecycle)
+	create := newCertCreateCmd(lifecycle)
+	csr := newCertCSRCmd(lifecycle)
+	verify := newCertVerifyCmd(lifecycle)
+	match := newCertMatchCmd(lifecycle)
+	keygen := newCertKeygenCmd(lifecycle)
+	keyPublic := newKeyPublicCmd(lifecycle)
+	keyInspect := newKeyInspectCmd(lifecycle)
+	keyConvert := newKeyConvertCmd(lifecycle)
 	certCmd.AddCommand(inspect, connect, create, csr, verify, match, keygen, keyPublic, keyInspect, keyConvert)
 	lifecycle.RegisterCompletion(func(command *cobra.Command, args []string) {
 		prepareCertificateCompletion(command, args, create)
@@ -146,12 +146,13 @@ func certificateCreateUsesCSR(cmd *cobra.Command) bool {
 	return err == nil && value != ""
 }
 
-func newCertInspectCmd() *cobra.Command {
+func newCertInspectCmd(lifecycle *commandio.Lifecycle) *cobra.Command {
 	certInspectCmd := commandio.StructuredOutputCommand(&cobra.Command{
-		Use:   certInspectCommandName,
-		Short: "Inspect X.509 certificates",
-		Args:  cobra.NoArgs,
-		RunE:  runPreparedInspection,
+		Annotations: lifecycle.FlagCompletions.Annotations(),
+		Use:         certInspectCommandName,
+		Short:       "Inspect X.509 certificates",
+		Args:        cobra.NoArgs,
+		RunE:        runPreparedInspection,
 	}, certFormatNames)
 	commandio.AddInputEncodingFlag(certInspectCmd)
 	commandio.AddOutputEncodingFlag(certInspectCmd)

@@ -21,6 +21,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/sosheskaz/swys/cmd/internal/cli/commandio"
+	"github.com/sosheskaz/swys/cmd/internal/cli/flagcompletion"
 	"github.com/sosheskaz/swys/cmd/internal/cli/help"
 	"github.com/sosheskaz/swys/cmd/internal/cli/presentation"
 	"github.com/sosheskaz/swys/cmd/internal/cli/tlsconfig"
@@ -110,9 +111,10 @@ func NewCommand(lifecycle *commandio.Lifecycle, deps dnsquery.Dependencies) *cob
 		timeout:    commandio.DefaultNetworkTimeout,
 	}
 	command := &cobra.Command{
-		Use:     "dns name [type] [@server ...]",
-		Aliases: []string{"dig", "nslookup"},
-		Short:   "Resolve DNS names and records",
+		Annotations: lifecycle.FlagCompletions.Annotations(),
+		Use:         "dns name [type] [@server ...]",
+		Aliases:     []string{"dig", "nslookup"},
+		Short:       "Resolve DNS names and records",
 		Long: `Resolve a name through the operating system or query a DNS server directly.
 
 The default system resolver supports A, AAAA, and PTR through net.DefaultResolver;
@@ -194,7 +196,7 @@ certificates by default.`,
 	flags.StringVar(&options.serverName, tlsconfig.ServerNameFlagName, "", "override TLS SNI and verification name")
 	flags.BoolVar(&options.insecure, dnsInsecureFlagName, false, "permit unverified TLS certificates; enables every --insecure-* behavior")
 	flags.BoolVar(&options.noVerify, tlsconfig.InsecureNoVerifyFlagName, false, tlsconfig.InsecureNoVerifyUsage)
-	if err := command.RegisterFlagCompletionFunc("resolver", func(cmd *cobra.Command, args []string, _ string) ([]string, cobra.ShellCompDirective) {
+	if err := flagcompletion.Register(command, "resolver", func(cmd *cobra.Command, args []string, _ string) ([]string, cobra.ShellCompDirective) {
 		values := []string{dnsResolverSystem, dnsResolverDirect}
 		if dnsDirectSelectorSupplied(cmd, args) {
 			values = []string{dnsResolverDirect}
@@ -225,17 +227,17 @@ certificates by default.`,
 
 func registerDNSContextCompletions(command *cobra.Command) {
 	for _, name := range []string{tlsconfig.CertFlagName, tlsconfig.KeyFlagName, tlsconfig.CAFlagName} {
-		if err := command.RegisterFlagCompletionFunc(name, completeDNSCredentialPath(name)); err != nil {
+		if err := flagcompletion.Register(command, name, completeDNSCredentialPath(name)); err != nil {
 			panic(err)
 		}
 	}
 	for _, name := range []string{"port", "timeout", tlsconfig.ServerNameFlagName} {
-		if err := command.RegisterFlagCompletionFunc(name, cobra.NoFileCompletions); err != nil {
+		if err := flagcompletion.Register(command, name, cobra.NoFileCompletions); err != nil {
 			panic(err)
 		}
 	}
 	for _, name := range []string{dnsInsecureFlagName, tlsconfig.InsecureNoVerifyFlagName, tlsconfig.SystemCAFlagName} {
-		if err := command.RegisterFlagCompletionFunc(name, completeDNSTrustBoolean(name)); err != nil {
+		if err := flagcompletion.Register(command, name, completeDNSTrustBoolean(name)); err != nil {
 			panic(err)
 		}
 	}

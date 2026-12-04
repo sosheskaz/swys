@@ -11,6 +11,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 
+	"github.com/sosheskaz/swys/cmd/internal/testcmd"
 	"github.com/sosheskaz/swys/internal/dnsquery"
 )
 
@@ -24,7 +25,7 @@ func TestExampleDNSRecordTypeCompletion(t *testing.T) {
 
 func executeDNSCompletion(t *testing.T, args ...string) ([]string, cobra.ShellCompDirective) {
 	t.Helper()
-	root := newRootCmdWithDNSDependencies(dnsquery.Dependencies{
+	root := testcmd.NewDNSCompletionRoot(dnsquery.Dependencies{
 		System: stubSystemResolver{
 			lookupNetIP: func(_ context.Context, _, _ string) ([]netip.Addr, error) {
 				t.Fatal("completion performed a system lookup")

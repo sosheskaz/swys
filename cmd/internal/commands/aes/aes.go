@@ -68,8 +68,8 @@ func NewCommand(lifecycle *commandio.Lifecycle) *cobra.Command {
 		Long: "Encrypt and decrypt using standard OpenPGP or Tink streaming AES formats.",
 	}
 	help.ConfigureBranch(aesCmd)
-	encrypt, decrypt := newEncryptCmd(), newDecryptCmd()
-	keygen, convert, inspect := newAESKeygenCmd(), newAESKeyConvertCmd(), newAESKeyInspectCmd()
+	encrypt, decrypt := newEncryptCmd(lifecycle), newDecryptCmd(lifecycle)
+	keygen, convert, inspect := newAESKeygenCmd(lifecycle), newAESKeyConvertCmd(lifecycle), newAESKeyInspectCmd(lifecycle)
 	aesCmd.AddCommand(encrypt, decrypt, keygen, convert, inspect)
 	lifecycle.Register(keygen, commandio.Behavior{
 		SupportsOutput: true, Validate: validateAESKeygenFlags, Prepare: prepareAESKeygenOutput,

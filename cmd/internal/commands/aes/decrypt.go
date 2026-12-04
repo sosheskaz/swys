@@ -9,9 +9,10 @@ import (
 	"github.com/sosheskaz/swys/cmd/internal/cli/commandio"
 )
 
-func newDecryptCmd() *cobra.Command {
+func newDecryptCmd(lifecycle *commandio.Lifecycle) *cobra.Command {
 	cmd := commandio.BinaryOutputCommand(&cobra.Command{
-		Use: "decrypt [ciphertext]", Short: "Decrypt OpenPGP or Tink streaming AES",
+		Annotations: lifecycle.FlagCompletions.Annotations(),
+		Use:         "decrypt [ciphertext]", Short: "Decrypt OpenPGP or Tink streaming AES",
 		Aliases: []string{"dec", "d"},
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			op, ok := cmd.Context().Value(aesOperationContextKey{}).(*aesOperation)

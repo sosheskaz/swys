@@ -10,6 +10,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/descriptorpb"
+
+	rootcmd "github.com/sosheskaz/swys/cmd"
 )
 
 func TestGRPCReflectionCompletionExamples(t *testing.T) {
@@ -188,7 +190,7 @@ func TestGRPCDataCompletionInsertsRequestTemplate(t *testing.T) {
 
 func completeGRPCCommand(t *testing.T, args ...string) ([]string, cobra.ShellCompDirective) {
 	t.Helper()
-	values, directive, _ := completeGRPCCommandWithRoot(t, newRootCmd(), args...)
+	values, directive, _ := completeGRPCCommandWithRoot(t, rootcmd.NewCommandWithCompletions(), args...)
 	return values, directive
 }
 

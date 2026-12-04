@@ -281,6 +281,15 @@ Only response bytes enter the hash; HTTP trace diagnostics stay on stderr.
 
 ## Development
 
+Go applications can use `cmd.NewCommand()` to build independent execution
+trees and release them after use. Embedders that previously used this
+constructor to serve shell completion requests or to look up custom flag
+callbacks should switch those calls to `cmd.NewCommandWithCompletions()`.
+Cobra retains each opted-in tree for the lifetime of the process. The SwYS
+binary enables registration when a shell requests completions. A long-running
+service can invoke the binary in a subprocess for each independent completion
+request to bound that lifetime.
+
 [mise](https://mise.jdx.dev) pins the toolchain in
 [`.config/mise/config.toml`](.config/mise/config.toml). Run `mise tasks` to
 discover the build and validation tasks, and `mise run check` for the standard

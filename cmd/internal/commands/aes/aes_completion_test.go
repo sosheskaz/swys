@@ -177,7 +177,7 @@ func TestAESCompletionRestoresReferenceHelpWithoutIO(t *testing.T) {
 	directory := t.TempDir()
 	outputPath := filepath.Join(directory, "output")
 	require.NoError(t, os.WriteFile(outputPath, []byte("preserve"), 0o600))
-	root := rootcmd.NewCommand()
+	root := rootcmd.NewCommandWithCompletions()
 	input := strings.NewReader("operational input")
 	before := input.Len()
 	output, _, err := testcmd.RunStreams(t, root, input,
@@ -229,7 +229,7 @@ func TestAESCompletionSuppressesFilesForLiteralValues(t *testing.T) {
 
 func TestAESGenkeyIsRemoved(t *testing.T) {
 	t.Parallel()
-	aes, _, err := rootcmd.NewCommand().Find([]string{"aes"})
+	aes, _, err := rootcmd.NewCommandWithCompletions().Find([]string{"aes"})
 	require.NoError(t, err)
 	for _, command := range aes.Commands() {
 		assert.NotEqual(t, "genkey", command.Name(), "aes genkey remains registered")
@@ -261,7 +261,7 @@ func TestAESKeygenBitsCompletion(t *testing.T) {
 		assert.True(t, described, "candidate %q needs a description", value)
 		assert.NotEmpty(t, strings.TrimSpace(description), "candidate %q description", value)
 	}
-	plain, _, err := testcmd.RunStreams(t, rootcmd.NewCommand(), nil, "__completeNoDesc", "aes", "keygen", "--bits", "")
+	plain, _, err := testcmd.RunStreams(t, rootcmd.NewCommandWithCompletions(), nil, "__completeNoDesc", "aes", "keygen", "--bits", "")
 	require.NoError(t, err)
 	assertCompletionLine(t, string(plain), "128")
 	assertCompletionLine(t, string(plain), "256")
@@ -301,7 +301,7 @@ func TestAESAutoKeyFormatCompletionOnlyForReaders(t *testing.T) {
 
 func completeRoot(t *testing.T, args ...string) string {
 	t.Helper()
-	output, _, err := testcmd.RunStreams(t, rootcmd.NewCommand(), nil, append([]string{"__complete"}, args...)...)
+	output, _, err := testcmd.RunStreams(t, rootcmd.NewCommandWithCompletions(), nil, append([]string{"__complete"}, args...)...)
 	require.NoError(t, err)
 	return string(output)
 }

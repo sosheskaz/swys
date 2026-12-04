@@ -14,6 +14,7 @@ import (
 
 	"github.com/sosheskaz/swys/cmd/internal/cli/artifact"
 	"github.com/sosheskaz/swys/cmd/internal/cli/commandio"
+	"github.com/sosheskaz/swys/cmd/internal/cli/flagcompletion"
 	"github.com/sosheskaz/swys/internal/asym"
 )
 
@@ -39,13 +40,14 @@ func generatedPublicFormatNames() []string {
 	return []string{string(asym.KeyFormatOpenSSH), string(asym.KeyFormatPKIXDER), string(asym.KeyFormatPKIXPEM)}
 }
 
-func newCertKeygenCmd() *cobra.Command {
+func newCertKeygenCmd(lifecycle *commandio.Lifecycle) *cobra.Command {
 	cmd := commandio.SensitiveBinaryOutputCommand(&cobra.Command{
-		Use:   "keygen",
-		Short: "Generate a certificate private key",
-		Long:  certKeygenHelp(),
-		Args:  cobra.NoArgs,
-		RunE:  runCertKeygen,
+		Annotations: lifecycle.FlagCompletions.Annotations(),
+		Use:         "keygen",
+		Short:       "Generate a certificate private key",
+		Long:        certKeygenHelp(),
+		Args:        cobra.NoArgs,
+		RunE:        runCertKeygen,
 	}, false)
 	cmd.Flags().StringP("algorithm", "a", "ed25519", "private-key algorithm ("+strings.Join(keyAlgorithmNames(), ", ")+")")
 	cmd.Flags().StringP("public-out", "P", "", "write the corresponding public key to a file")
@@ -53,10 +55,10 @@ func newCertKeygenCmd() *cobra.Command {
 	if err := cmd.MarkFlagFilename("public-out"); err != nil {
 		panic(err)
 	}
-	if err := cmd.RegisterFlagCompletionFunc("algorithm", completeCertKeyAlgorithms); err != nil {
+	if err := flagcompletion.Register(cmd, "algorithm", completeCertKeyAlgorithms); err != nil {
 		panic(err)
 	}
-	if err := cmd.RegisterFlagCompletionFunc("public-format", completeGeneratedPublicFormats); err != nil {
+	if err := flagcompletion.Register(cmd, "public-format", completeGeneratedPublicFormats); err != nil {
 		panic(err)
 	}
 	cmd.ValidArgsFunction = cobra.NoFileCompletions
