@@ -7,6 +7,7 @@ var (
 	ErrGuideOperationalFlag = errors.New("guide command does not accept operational I/O flags")
 	// ErrInvalidPager identifies an invalid PAGER command.
 	ErrInvalidPager             = errors.New("invalid PAGER")
+	errPagerStdinInUse          = errors.New("pager stdin already set")
 	errGuideNotFound            = errors.New("embedded guide not found")
 	errGuidePath                = errors.New("invalid guide path")
 	errEmbeddedGuide            = errors.New("invalid embedded guide")

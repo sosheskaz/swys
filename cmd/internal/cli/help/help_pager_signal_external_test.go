@@ -3,6 +3,7 @@
 package help_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -18,9 +19,104 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/stretchr/testify/require"
 
 	"github.com/sosheskaz/swys/cmd/internal/cli/help"
 )
+
+func TestGuidePagerWrapperCancellation(t *testing.T) {
+	t.Parallel()
+	const script = `#!/bin/sh
+if [ "$2" = viewer ]; then
+    trap 'echo done > "$1/viewer-done"' 0
+    trap 'exit 0' TERM
+    echo started > "$1/started"
+    while [ -d "$1" ] && [ ! -f "$1/release" ]; do sleep 0.05; done
+    exit 0
+fi
+exec 3<&0
+/bin/sh "$0" "$1" viewer <&3 &
+viewer=$!
+if [ "$2" = cooperative ]; then
+    trap 'kill "$viewer"; wait "$viewer"; echo reaped > "$1/reaped"; exit 0' TERM
+else
+    trap '' TERM
+fi
+echo ready > "$1/ready"
+wait "$viewer"
+`
+	for _, mode := range []string{"cooperative", "unresponsive"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			wrapper := filepath.Join(dir, "wrapper.sh")
+			require.NoError(t, os.WriteFile(wrapper, []byte(script), 0o600))
+			pager := "/bin/sh " + quotePagerTestArgument(wrapper) + " " + quotePagerTestArgument(dir) + " " + mode
+			deadline, stop := context.WithTimeout(t.Context(), 15*time.Second)
+			defer stop()
+			ctx, cancel := context.WithCancel(deadline)
+			defer cancel()
+			command := &cobra.Command{}
+			command.SetContext(ctx)
+			command.SetOut(io.Discard)
+			command.SetErr(io.Discard)
+			guide := []byte("guide\n")
+			if mode == "cooperative" {
+				null, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
+				require.NoError(t, err)
+				t.Cleanup(func() { require.NoError(t, null.Close()) })
+				command.SetOut(null)
+				command.SetErr(null)
+			} else {
+				// The viewer keeps the guide and output pipes open without reading.
+				guide = bytes.Repeat(guide, 1<<19)
+			}
+			finished := make(chan struct{})
+			var pagerErr error
+			go func() {
+				defer close(finished)
+				pagerErr = presentGuideThroughPager(command, defaultGuideDependencies(), pager, guide)
+			}()
+			t.Cleanup(func() {
+				// Also releases the viewer if a failing implementation orphans it.
+				if err := os.WriteFile(filepath.Join(dir, "release"), nil, 0o600); err != nil {
+					t.Error(err)
+				}
+				cancel()
+				select {
+				case <-finished:
+				case <-time.After(10 * time.Second):
+					t.Error("pager remained blocked after fixture cleanup")
+				}
+				if _, err := os.Stat(filepath.Join(dir, "started")); err == nil {
+					cleanup, finishCleanup := context.WithTimeout(context.WithoutCancel(t.Context()), 5*time.Second)
+					defer finishCleanup()
+					waitPagerSignalFile(cleanup, t, filepath.Join(dir, "viewer-done"))
+				}
+			})
+			waitPagerSignalFile(deadline, t, filepath.Join(dir, "started"))
+			waitPagerSignalFile(deadline, t, filepath.Join(dir, "ready"))
+			cancel()
+			select {
+			case <-finished:
+			case <-deadline.Done():
+				t.Fatal("pager cancellation remained blocked on the viewer's pipes")
+			}
+			if mode == "cooperative" {
+				reaped, err := os.ReadFile(filepath.Join(dir, "reaped"))
+				require.NoError(t, err, "wrapper must receive TERM and reap the viewer")
+				require.Equal(t, "reaped\n", string(reaped))
+				require.ErrorIs(t, pagerErr, context.Canceled)
+			} else {
+				var exitErr *exec.ExitError
+				require.ErrorAs(t, pagerErr, &exitErr)
+				status, ok := exitErr.Sys().(syscall.WaitStatus)
+				require.True(t, ok)
+				require.Equal(t, syscall.SIGKILL, status.Signal())
+			}
+		})
+	}
+}
 
 func TestGuidePagerWaitsThroughTerminalInterrupts(t *testing.T) {
 	t.Parallel()
@@ -130,7 +226,8 @@ func TestGuidePagerInterruptHelperProcess(t *testing.T) { //nolint:paralleltest 
 			},
 			Terminal: func(io.Writer) (bool, int) { return true, 80 },
 			Command: func(ctx context.Context, _ string, _ ...string) *exec.Cmd {
-				return exec.CommandContext(ctx, os.Args[0], "-test.run=^TestGuidePagerInterruptHelperProcess$", "--", "swys-pager-interrupt", "pager", directory)
+				return help.DefaultDependencies().Command(ctx, os.Args[0],
+					"-test.run=^TestGuidePagerInterruptHelperProcess$", "--", "swys-pager-interrupt", "pager", directory)
 			},
 		}, nil)
 		if err := root.Execute(); err != nil {

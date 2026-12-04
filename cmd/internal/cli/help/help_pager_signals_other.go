@@ -4,6 +4,8 @@ package help
 
 import "os"
 
+var pagerShutdownSignal = os.Kill
+
 func guidePagerInterruptSignals() []os.Signal {
 	return []os.Signal{os.Interrupt}
 }

@@ -28,6 +28,11 @@ Direct supported terminals use styled rendering automatically. Redirected output
 
 SwYS starts PAGER only when its original stdout is a terminal. The value is parsed as an executable plus quoted arguments without shell evaluation. Use a wrapper script when a pager setup needs pipelines, expansions, or redirections.
 
+On Unix, a wrapper that launches a single viewer can use **exec less "$@"**.
+When SwYS is terminated, it sends SIGTERM to the direct pager and allows one
+second for cleanup. A pipeline wrapper should trap TERM, signal its own
+children, and wait for them before exiting.
+
 ```fish
 env PAGER='less -R' swys help net --rich
 swys help net --rich | less -R

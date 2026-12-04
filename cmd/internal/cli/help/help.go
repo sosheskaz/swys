@@ -34,7 +34,7 @@ func DefaultDependencies() Dependencies {
 	return Dependencies{
 		Getenv:   os.LookupEnv,
 		Terminal: guideTerminal,
-		Command:  exec.CommandContext,
+		Command:  newPagerCommand,
 	}
 }
 
