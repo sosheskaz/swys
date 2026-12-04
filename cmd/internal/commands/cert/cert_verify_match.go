@@ -159,6 +159,9 @@ func validateCertVerifyFlags(cmd *cobra.Command) error {
 	if _, err := certVerificationTime(cmd); err != nil {
 		return err
 	}
+	if _, err := certVerificationHostname(cmd); err != nil {
+		return err
+	}
 	if err := validateCertificateChainInputSelection(cmd, "ca", certIntermediatesFlagName); err != nil {
 		return err
 	}
@@ -412,9 +415,9 @@ func certVerifyOptionsFromCommand(cmd *cobra.Command, intermediates *x509.CertPo
 	if err != nil {
 		return x509.VerifyOptions{}, err
 	}
-	hostname, err := cmd.Flags().GetString("hostname")
+	hostname, err := certVerificationHostname(cmd)
 	if err != nil {
-		return x509.VerifyOptions{}, fmt.Errorf("read hostname flag: %w", err)
+		return x509.VerifyOptions{}, err
 	}
 	return x509.VerifyOptions{
 		Roots: roots, Intermediates: intermediates, DNSName: hostname,
@@ -535,6 +538,17 @@ func certVerificationTime(cmd *cobra.Command) (time.Time, error) {
 		return time.Time{}, fmt.Errorf("%w: parse --at as RFC 3339: %w", errInvalidCertificateFlags, err)
 	}
 	return parsed, nil
+}
+
+func certVerificationHostname(cmd *cobra.Command) (string, error) {
+	name, err := cmd.Flags().GetString("hostname")
+	if err != nil {
+		return "", fmt.Errorf("read hostname flag: %w", err)
+	}
+	if name == "" && cmd.Flags().Changed("hostname") {
+		return "", fmt.Errorf("%w: --hostname requires a DNS name or IP address", errInvalidCertificateFlags)
+	}
+	return name, nil
 }
 
 func readCertificateBundle(cmd *cobra.Command, name, path string) ([]*x509.Certificate, error) {

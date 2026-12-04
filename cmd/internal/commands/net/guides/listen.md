@@ -63,7 +63,7 @@ Connect from the second terminal, trusting the test certificate explicitly:
 printf 'hello\n' | swys net connect --tls localhost:9443 --ca server-cert.pem
 ```
 
-TLS listener mode requires --cert and --key. Supplying --ca requires and verifies a client certificate; --system-ca combines system roots with that bundle. --alpn advertises application protocols without transforming payload bytes. TLS uses the TCP stream lifecycle and may use --recv-only. Listener setup waits indefinitely by default; a positive --connect-timeout (-c) bounds bind, accept, and handshake setup.
+TLS listener mode requires --cert and --key. Supplying --ca requires a verified client certificate. Pass a nonempty CA bundle path or - for stdin. Add --system-ca to trust system roots alongside that bundle. --alpn advertises application protocols without transforming payload bytes. TLS uses the TCP stream lifecycle and may use --recv-only. Listener setup waits indefinitely by default; a positive --connect-timeout (-c) bounds bind, accept, and handshake setup.
 
 SwYS loads and validates local TLS CA and identity files before opening the output destination or reading payload bytes. Local credential failures leave an existing output file unchanged. Later network, handshake, or stream failures may leave partial output.
 

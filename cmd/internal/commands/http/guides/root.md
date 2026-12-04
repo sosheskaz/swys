@@ -54,7 +54,7 @@ The default selection is body, and its default format is raw bytes. Select respo
 
 ## Use encoded TLS credentials
 
---ca supplies a trust bundle, while --cert and --key supply a matching client identity together. --ca-encoding, --cert-encoding, and --key-encoding independently decode outer credential bytes and default to raw. --input-encoding decodes request bytes; --encoding encodes response output. Credential decoding does not select HTTPS or change verification.
+--ca takes a nonempty trust bundle path or - for stdin. Use --cert and --key together to supply a matching client identity. --ca-encoding, --cert-encoding, and --key-encoding independently decode outer credential bytes and default to raw. --input-encoding decodes request bytes; --encoding encodes response output. Credential decoding does not select HTTPS or change verification.
 
 With a local HTTPS service running and an encoded CA bundle:
 
