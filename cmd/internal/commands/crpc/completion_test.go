@@ -244,7 +244,7 @@ func TestCRPCOptionCompletionOffersNoValuesAfterItsCap(t *testing.T) {
 	ctx, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
 	defer cancel()
 	for _, flag := range []string{"--stream", "--format"} {
-		root := cmd.NewCommand()
+		root := cmd.NewCommandWithCompletions()
 		root.SetContext(ctx)
 		stdout, _, err := testcmd.RunStreams(t, root, &unexpectedInput{t: t}, "__complete", "crpc", "http://127.0.0.1:1"+echoMethod, "-d", "{}", flag, "")
 		require.NoError(t, err)
@@ -267,7 +267,7 @@ func TestCRPCReflectionCompletionDeadlineAndQuietFailure(t *testing.T) {
 	// ceiling must stay below the default two-second budget.
 	for _, budget := range []string{"0", "500ms"} {
 		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-		root := cmd.NewCommand()
+		root := cmd.NewCommandWithCompletions()
 		root.SetContext(ctx)
 		started := time.Now()
 		output, diagnostics, err := testcmd.RunStreams(t, root, &unexpectedInput{t: t}, "__complete", "crpc", server.URL,

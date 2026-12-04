@@ -12,6 +12,7 @@ import (
 	"github.com/sosheskaz/swys/cmd/internal/cli/auth"
 	"github.com/sosheskaz/swys/cmd/internal/cli/commandio"
 	"github.com/sosheskaz/swys/cmd/internal/cli/encoding"
+	"github.com/sosheskaz/swys/cmd/internal/cli/flagcompletion"
 	"github.com/sosheskaz/swys/cmd/internal/cli/tlsconfig"
 )
 
@@ -97,7 +98,7 @@ func registerHTTPCompletions(cmd *cobra.Command, options *httpOptions) {
 }
 
 func mustRegisterHTTPCompletion(cmd *cobra.Command, name string, completion cobra.CompletionFunc) {
-	if err := cmd.RegisterFlagCompletionFunc(name, completion); err != nil {
+	if err := flagcompletion.Register(cmd, name, completion); err != nil {
 		panic(err)
 	}
 }

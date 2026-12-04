@@ -9,6 +9,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/sosheskaz/swys/cmd/internal/cli/encoding"
+	"github.com/sosheskaz/swys/cmd/internal/cli/flagcompletion"
 )
 
 // EncodingFlagName and its peers name shared encoding and format flags.
@@ -119,7 +120,7 @@ func CommandInput(command *cobra.Command, args []string) (io.Reader, error) {
 }
 
 func registerEncodingCompletion(command *cobra.Command, flagName string) {
-	if err := command.RegisterFlagCompletionFunc(flagName,
+	if err := flagcompletion.Register(command, flagName,
 		func(command *cobra.Command, _ []string, prefix string) ([]string, cobra.ShellCompDirective) {
 			if flag := command.Flag(flagName); flag != nil && flag.Hidden {
 				return nil, cobra.ShellCompDirectiveNoFileComp
@@ -138,7 +139,7 @@ func registerEncodingCompletion(command *cobra.Command, flagName string) {
 
 // RegisterFlagCompletion registers candidate values for a flag.
 func RegisterFlagCompletion(command *cobra.Command, name string, values func() []string) {
-	if err := command.RegisterFlagCompletionFunc(name, func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
+	if err := flagcompletion.Register(command, name, func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
 		return values(), cobra.ShellCompDirectiveNoFileComp
 	}); err != nil {
 		panic(err)
@@ -147,7 +148,7 @@ func RegisterFlagCompletion(command *cobra.Command, name string, values func() [
 
 // RegisterDescribedFlagCompletion adds descriptions to candidate values.
 func RegisterDescribedFlagCompletion(command *cobra.Command, name string, values func() []string, descriptions map[string]string) {
-	if err := command.RegisterFlagCompletionFunc(name, func(_ *cobra.Command, _ []string, prefix string) ([]string, cobra.ShellCompDirective) {
+	if err := flagcompletion.Register(command, name, func(_ *cobra.Command, _ []string, prefix string) ([]string, cobra.ShellCompDirective) {
 		matches := make([]string, 0)
 		for _, value := range values() {
 			if !strings.HasPrefix(value, prefix) {

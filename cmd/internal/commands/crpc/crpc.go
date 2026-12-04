@@ -85,6 +85,7 @@ func newCommand(lifecycle *commandio.Lifecycle) (*cobra.Command, *options) {
 	settings := &options{}
 	var pending *preparation
 	command := &cobra.Command{
+		Annotations:       lifecycle.FlagCompletions.Annotations(),
 		Use:               "crpc [URL] [SERVICE/METHOD]",
 		Aliases:           []string{"connectrpc"},
 		Short:             "Call Connect RPC services with JSON",

@@ -35,6 +35,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	rootcmd "github.com/sosheskaz/swys/cmd"
 	"github.com/sosheskaz/swys/cmd/internal/cli/encoding"
 	"github.com/sosheskaz/swys/internal/dnsquery"
 )
@@ -51,7 +52,7 @@ var (
 func TestEncryptedDNSRemovesTransportFlagAndRedirectOptIn(t *testing.T) {
 	t.Parallel()
 
-	root := newRootCmd()
+	root := rootcmd.NewCommandWithCompletions()
 	command, _, err := root.Find([]string{"dns"})
 	require.NoError(t, err)
 	for _, name := range []string{"transport", "follow-redirects", "redirect"} {
