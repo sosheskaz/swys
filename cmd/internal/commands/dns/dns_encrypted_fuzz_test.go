@@ -2,6 +2,7 @@ package dns_test
 
 import (
 	"bufio"
+	"context"
 	"crypto/tls"
 	"encoding/binary"
 	"errors"
@@ -129,6 +130,9 @@ func FuzzEncryptedDNSDoTFrameLengths(f *testing.F) {
 		if err == nil {
 			t.Fatalf("invalid frame delta=%d corrupt=%t succeeded", delta, corrupt)
 		}
+		if isDNSFuzzTimeout(err) {
+			t.Fatalf("invalid frame delta=%d corrupt=%t timed out: %v", delta, corrupt, err)
+		}
 		assertExistingDNSOutput(t, outputPath)
 	})
 }
@@ -196,8 +200,17 @@ func FuzzEncryptedDNSDoHResponseBoundaries(f *testing.F) {
 		if err == nil {
 			t.Fatalf("size=%d truncated=%t succeeded", size, truncated)
 		}
+		if isDNSFuzzTimeout(err) {
+			t.Fatalf("size=%d truncated=%t timed out: %v", size, truncated, err)
+		}
 		assertExistingDNSOutput(t, outputPath)
 	})
+}
+
+func isDNSFuzzTimeout(err error) bool {
+	var networkError net.Error
+	return errors.Is(err, context.DeadlineExceeded) ||
+		(errors.As(err, &networkError) && networkError.Timeout())
 }
 
 //nolint:gocritic // Identity is immutable fixture state.
