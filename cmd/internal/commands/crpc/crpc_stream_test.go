@@ -2,11 +2,15 @@ package crpc_test
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -20,6 +24,7 @@ import (
 	"google.golang.org/protobuf/types/known/structpb"
 
 	"github.com/sosheskaz/swys/cmd"
+	"github.com/sosheskaz/swys/cmd/internal/cli/commandio"
 	"github.com/sosheskaz/swys/cmd/internal/testcmd"
 )
 
@@ -98,10 +103,16 @@ func TestCRPCStreamKeepsMessagesOnFinalFailure(t *testing.T) {
 				require.ErrorIs(t, err, errBrokenOutput)
 				return
 			}
-			output, _, err := run(t, nil, args...)
+			output := filepath.Join(t.TempDir(), "replies.b64")
+			require.NoError(t, os.WriteFile(output, []byte("previous reply\n"), 0o600))
+			_, _, err := run(t, nil, append(args, "-o", output, "-e", "base64")...)
 			require.Error(t, err)
-			assert.JSONEq(t, `{"received":true}`, output)
 			assert.Equal(t, connect.CodeUnavailable, connect.CodeOf(err))
+			data, err := os.ReadFile(output)
+			require.NoError(t, err)
+			message, err := base64.StdEncoding.DecodeString(string(data))
+			require.NoError(t, err)
+			assert.JSONEq(t, `{"received":true}`, string(message))
 		})
 	}
 }
@@ -151,6 +162,76 @@ func TestCRPCClientStreamSendsNoInventedEmptyMessage(t *testing.T) {
 	output, _, err := run(t, nil, "crpc", server.URL+echoMethod, "--stream", "client", "--stdin", "never")
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"count":0}`, output)
+}
+
+func TestCRPCStreamPreservesOutputUntilFirstResponse(t *testing.T) {
+	t.Parallel()
+	server := streamingServer(t, "client", false)
+	output := filepath.Join(t.TempDir(), "reply.jsonl")
+	for _, existing := range []bool{false, true} {
+		if existing {
+			require.NoError(t, os.WriteFile(output, []byte("previous reply\n"), 0o600))
+		}
+		_, _, err := run(t, strings.NewReader("{\"text\":\n"), "crpc", server.URL+echoMethod,
+			"--stream", "client", "-o", output)
+		require.ErrorContains(t, err, "parse Connect JSON")
+		data, err := os.ReadFile(output)
+		if existing {
+			require.NoError(t, err)
+			assert.Equal(t, "previous reply\n", string(data))
+		} else {
+			assert.ErrorIs(t, err, os.ErrNotExist)
+		}
+	}
+}
+
+func TestCRPCStreamRejectsInvalidDestinationBeforeCall(t *testing.T) {
+	t.Parallel()
+	var calls atomic.Int32
+	server := streamHandlerServer(t, connect.StreamTypeServer, func(_ context.Context, _ connect.Spec, stream connect.ServerStream) error {
+		calls.Add(1)
+		return stream.Send(&structpb.Struct{})
+	})
+	args := []string{"crpc", server.URL + echoMethod, "--stream", "server", "-d", "{}"}
+	_, _, err := run(t, nil, append(args, "-o", t.TempDir())...)
+	require.ErrorIs(t, err, commandio.ErrOutputIsDirectory)
+	if runtime.GOOS != "windows" {
+		_, _, err = run(t, nil, append(args, "-o", os.DevNull, "--mode", "0600")...)
+		require.ErrorIs(t, err, commandio.ErrModeRequiresRegularOutput)
+	}
+	assert.Zero(t, calls.Load())
+}
+
+func TestCRPCStreamPreservesOutputOnEarlyStatus(t *testing.T) {
+	t.Parallel()
+	server := streamHandlerServer(t, connect.StreamTypeServer, func(_ context.Context, _ connect.Spec, stream connect.ServerStream) error {
+		if err := stream.Receive(&structpb.Struct{}); err != nil {
+			return fmt.Errorf("receive fixture request: %w", err)
+		}
+		return connect.NewError(connect.CodeUnavailable, "fixture unavailable")
+	})
+	output := filepath.Join(t.TempDir(), "reply.jsonl")
+	require.NoError(t, os.WriteFile(output, []byte("previous reply\n"), 0o600))
+	_, _, err := run(t, nil, "crpc", server.URL+echoMethod, "--stream", "server", "-d", "{}", "-o", output)
+	require.Error(t, err)
+	assert.Equal(t, connect.CodeUnavailable, connect.CodeOf(err))
+	data, err := os.ReadFile(output)
+	require.NoError(t, err)
+	assert.Equal(t, "previous reply\n", string(data))
+}
+
+func TestCRPCStreamReplacesOutputOnEmptySuccess(t *testing.T) {
+	t.Parallel()
+	server := streamHandlerServer(t, connect.StreamTypeServer, func(_ context.Context, _ connect.Spec, stream connect.ServerStream) error {
+		return stream.Receive(&structpb.Struct{})
+	})
+	output := filepath.Join(t.TempDir(), "reply.jsonl")
+	require.NoError(t, os.WriteFile(output, []byte("previous reply\n"), 0o600))
+	_, _, err := run(t, nil, "crpc", server.URL+echoMethod, "--stream", "server", "-d", "{}", "-o", output)
+	require.NoError(t, err)
+	data, err := os.ReadFile(output)
+	require.NoError(t, err)
+	assert.Empty(t, data)
 }
 
 func TestCRPCStreamRequiresTerminalStatus(t *testing.T) {

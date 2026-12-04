@@ -1,6 +1,7 @@
 package commandio
 
 import (
+	"context"
 	"io"
 
 	"github.com/spf13/cobra"
@@ -20,6 +21,7 @@ type Behavior struct {
 	OutputEncoder         func(string) (encoding.OutputEncoder, error)
 	Sensitive             func(*cobra.Command) (bool, error)
 	SkipIOIf              func(*cobra.Command, []string) bool
+	DeferredOutputContext func() context.Context // Scope deferred output to the prepared operation.
 	SkipIO                bool
 	InputPrepared         bool
 	ClearInheritedStreams bool
