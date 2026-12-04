@@ -425,6 +425,7 @@ jobs:
           !cancelled() && runner.os == 'Windows' &&
           (steps.native_tests.outcome == 'success' || steps.native_tests.outcome == 'failure')
         env:
+          CGO_ENABLED: ${{ matrix.race && '1' || '0' }}
           GOFLAGS: ${{ matrix.race && '-race' || '' }}
           SWYS_TEST_WINDOWS_UDP_ASSIGNED_LOOPBACK: "1"
         run: |
