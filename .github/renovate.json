@@ -15,9 +15,11 @@
   "separateMajorMinor": true,
   "minimumReleaseAgeBehaviour": "timestamp-required",
   "automerge": false,
-  "dependencyDashboard": true,
+  "dependencyDashboard": {
+    "enabled": true,
+    "osvVulnerabilitySummary": "unresolved"
+  },
   "osvVulnerabilityAlerts": true,
-  "dependencyDashboardOSVVulnerabilitySummary": "unresolved",
   "vulnerabilityAlerts": {
     "automerge": false,
     "prConcurrentLimit": 0
