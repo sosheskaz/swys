@@ -33,6 +33,9 @@ Tracing writes connection and timing diagnostics to stderr, leaving ordinary bod
 
 ## Authenticate
 
+If a URL cannot be parsed, the diagnostic omits the URL and any embedded
+credentials.
+
 --auth-bearer-file, --auth-bearer-env, and --auth-bearer send the token alone as Authorization: Bearer. The matching --auth-basic forms take USER:PASSWORD and send Basic credentials. Prefer the file and environment forms; literal values are visible to other local users in process listings and shell history. One trailing line ending is removed from a credential file.
 
 ```sh

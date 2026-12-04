@@ -607,7 +607,7 @@ func exchangeHTTPS(ctx context.Context, q *externalDNS.Msg, e Endpoint, c *tls.C
 	}
 	defer func() { retErr = errors.Join(retErr, resp.Body.Close()) }()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("%w: %s", errDoHStatus, resp.Status)
+		return nil, fmt.Errorf("%w: HTTP %d", errDoHStatus, resp.StatusCode)
 	}
 	mt, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type"))
 	if err != nil || mt != dnsMessageMediaType {

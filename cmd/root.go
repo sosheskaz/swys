@@ -125,7 +125,15 @@ func executeCommand(root *cobra.Command) error {
 func ExecuteContextWithDiagnostics(ctx context.Context) error {
 	root := newRootCmd()
 	root.SetContext(ctx)
+	return executeCommandWithDiagnostics(root)
+}
+
+func executeCommandWithDiagnostics(root *cobra.Command) error {
+	ctx := root.Context()
 	command, runErr := root.ExecuteC()
+	if runErr != nil && command == root && root.CalledAs() == "" {
+		runErr = presentation.CommandLookupError{Err: runErr}
+	}
 	err := errors.Join(runErr, commandio.Close(command))
 	if err == nil {
 		return nil
