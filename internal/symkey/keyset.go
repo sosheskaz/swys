@@ -36,6 +36,7 @@ var (
 	errAmbiguous = errors.New("multiple Tink keys require --key-id")
 	errDisabled  = errors.New("selected Tink key is not enabled")
 	errMissing   = errors.New("selected Tink key does not exist")
+	errNoMatch   = errors.New("no enabled Tink key matches the requested parameters")
 )
 
 // Parameters are the Tink AES-GCM-HKDF streaming parameters.
@@ -153,15 +154,18 @@ func parseKey(entry *tinkpb.Keyset_Key) (*aespb.AesGcmHkdfStreamingKey, error) {
 	if key.GetVersion() != 0 {
 		return nil, fmt.Errorf("%w %d", errVersion, key.GetVersion())
 	}
-	params := Parameters{
+	if err := validateParams(key.GetKeyValue(), streamingParameters(key)); err != nil {
+		return nil, err
+	}
+	return key, nil
+}
+
+func streamingParameters(key *aespb.AesGcmHkdfStreamingKey) Parameters {
+	return Parameters{
 		SegmentSize:    key.GetParams().GetCiphertextSegmentSize(),
 		Hash:           key.GetParams().GetHkdfHashType(),
 		DerivedKeyBits: int(key.GetParams().GetDerivedKeySize()) * 8,
 	}
-	if err := validateParams(key.GetKeyValue(), params); err != nil {
-		return nil, err
-	}
-	return key, nil
 }
 
 func validateParams(raw []byte, params Parameters) error {
@@ -237,12 +241,39 @@ func PrimaryParameters(handle *keyset.Handle) (Parameters, error) {
 		if err != nil {
 			return Parameters{}, err
 		}
-		return Parameters{
-			SegmentSize: key.Params.CiphertextSegmentSize,
-			Hash:        key.Params.HkdfHashType, DerivedKeyBits: int(key.Params.DerivedKeySize) * 8,
-		}, nil
+		return streamingParameters(key), nil
 	}
 	return Parameters{}, errMissing
+}
+
+// DecryptionKeyset keeps every enabled key whose parameters match. The native
+// Tink reader then selects among those keys by authenticating the ciphertext.
+func DecryptionKeyset(handle *keyset.Handle, matches func(Parameters) bool) (*keyset.Handle, error) {
+	material := insecurecleartextkeyset.KeysetMaterial(handle)
+	selected := new(tinkpb.Keyset)
+	for _, entry := range material.Key {
+		if entry.Status != tinkpb.KeyStatusType_ENABLED {
+			continue
+		}
+		key, err := parseKey(entry)
+		if err != nil {
+			return nil, err
+		}
+		if matches(streamingParameters(key)) {
+			// Tink requires a primary even on a decryption-only handle.
+			if len(selected.Key) == 0 || entry.KeyId == material.PrimaryKeyId {
+				selected.PrimaryKeyId = entry.KeyId
+			}
+			selected.Key = append(selected.Key, entry)
+		}
+	}
+	if len(selected.Key) == 0 {
+		return nil, errNoMatch
+	}
+	if len(selected.Key) == len(material.Key) {
+		return handle, nil
+	}
+	return validate(selected)
 }
 
 // Inspect returns keyset metadata without key bytes.

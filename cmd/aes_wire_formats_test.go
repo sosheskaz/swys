@@ -13,6 +13,8 @@ import (
 
 	"github.com/ProtonMail/go-crypto/openpgp/packet"
 	"github.com/stretchr/testify/require"
+	aespb "github.com/tink-crypto/tink-go/v2/proto/aes_gcm_hkdf_streaming_go_proto"
+	commonpb "github.com/tink-crypto/tink-go/v2/proto/common_go_proto"
 	"github.com/tink-crypto/tink-go/v2/proto/tink_go_proto"
 	"github.com/tink-crypto/tink-go/v2/streamingaead"
 	"github.com/tink-crypto/tink-go/v2/streamingaead/subtle"
@@ -142,7 +144,14 @@ func TestAESTinkKeysetUsesNativePrimaryAndParameters(t *testing.T) {
 		Key: []*tink_go_proto.Keyset_Key{
 			fixtureAESKey(t, 101, material, tink_go_proto.KeyStatusType_ENABLED),
 			fixtureAESKey(t, 202, bytes.Repeat([]byte{0x52}, 16), tink_go_proto.KeyStatusType_ENABLED),
+			fixtureAESKey(t, 303, bytes.Repeat([]byte{0x53}, 16), tink_go_proto.KeyStatusType_ENABLED),
 		},
+	}
+	for _, entry := range fixture.Key[1:] {
+		changeAESFixtureKey(t, entry, func(key *aespb.AesGcmHkdfStreamingKey) {
+			key.Params.CiphertextSegmentSize = 4096
+			key.Params.HkdfHashType = commonpb.HashType_SHA512
+		})
 	}
 	keyPath := writeAESKeysetFixture(t, fixture)
 	primitive, err := streamingaead.New(readNativeAESKeyset(t, keyPath, "tink-json"))
@@ -162,7 +171,7 @@ func TestAESTinkKeysetUsesNativePrimaryAndParameters(t *testing.T) {
 
 	rotated := new(tink_go_proto.Keyset)
 	proto.Merge(rotated, fixture)
-	rotated.PrimaryKeyId = 202
+	rotated.PrimaryKeyId = 303
 	rotatedPath := writeAESKeysetFixture(t, rotated)
 	rotatedPrimitive, err := streamingaead.New(readNativeAESKeyset(t, rotatedPath, "tink-json"))
 	require.NoError(t, err)
@@ -177,6 +186,45 @@ func TestAESTinkKeysetUsesNativePrimaryAndParameters(t *testing.T) {
 		"--aad", string(aad))
 	require.NoError(t, err)
 	require.Equal(t, plaintext, opened)
+
+	disabled := cloneAESFixtureKeyset(t, fixture)
+	disabled.Key[2].Status = tink_go_proto.KeyStatusType_DISABLED
+	disabledPath := writeAESKeysetFixture(t, disabled)
+	for _, tc := range []struct {
+		name  string
+		path  string
+		flags []string
+		valid bool
+	}{
+		{
+			name: "all matching enabled keys", path: keyPath, valid: true,
+			flags: []string{"--chunk-size", "4KiB", "--hkdf-hash", "sha512", "--derived-key-bits", "128"},
+		},
+		{name: "one explicit parameter", path: keyPath, flags: []string{"--hkdf-hash", "sha512"}, valid: true},
+		{name: "primary segment size", path: keyPath, flags: []string{"--chunk-size", "1MiB"}},
+		{name: "primary hash", path: keyPath, flags: []string{"--hkdf-hash", "sha256"}},
+		{name: "primary derived size", path: keyPath, flags: []string{"--derived-key-bits", "256"}},
+		{name: "parameters from different entries", path: keyPath, flags: []string{"--chunk-size", "4KiB", "--hkdf-hash", "sha256"}},
+		{name: "disabled matching key", path: disabledPath, flags: []string{"--hkdf-hash", "sha512"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			output := filepath.Join(t.TempDir(), "output")
+			want := []byte("preserve")
+			require.NoError(t, os.WriteFile(output, want, 0o600))
+			args := []string{"aes", "decrypt", "--wire-format", "tink", "--key", tc.path, "--aad", string(aad), "--output", output}
+			_, _, err := testcmd.RunStreams(t, rootcmd.NewCommand(), bytes.NewReader(nativeWire.Bytes()), append(args, tc.flags...)...)
+			if tc.valid {
+				require.NoError(t, err)
+				want = plaintext
+			} else {
+				require.Error(t, err)
+			}
+			data, err := os.ReadFile(output)
+			require.NoError(t, err)
+			require.Equal(t, want, data)
+		})
+	}
 
 	_, _, err = testcmd.RunStreams(t, rootcmd.NewCommand(), bytes.NewReader(plaintext),
 		"aes", "encrypt", "--wire-format", "tink", "--key", keyPath,
