@@ -15,9 +15,11 @@
   "separateMajorMinor": true,
   "minimumReleaseAgeBehaviour": "timestamp-required",
   "automerge": false,
-  "dependencyDashboard": true,
+  "dependencyDashboard": {
+    "enabled": true,
+    "osvVulnerabilitySummary": "unresolved"
+  },
   "osvVulnerabilityAlerts": true,
-  "dependencyDashboardOSVVulnerabilitySummary": "unresolved",
   "vulnerabilityAlerts": {
     "automerge": false,
     "prConcurrentLimit": 0
@@ -37,6 +39,13 @@
       "semanticCommitScope": "actions",
       "pinDigests": true,
       "versioning": "semver"
+    },
+    {
+      "description": "GitHub release attachment updates need an existing checksum to identify the asset.",
+      "matchManagers": ["github-actions"],
+      "matchDepTypes": ["uses-with"],
+      "matchDatasources": ["github-release-attachments"],
+      "pinDigests": false
     },
     {
       "matchManagers": ["gomod"],
