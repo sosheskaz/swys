@@ -65,26 +65,30 @@ func TestNetListenUDPAcceptsColonPortCompatibility(t *testing.T) {
 
 func TestNetListenUDPWildcardRepliesFromRequestDestination(t *testing.T) {
 	t.Parallel()
+	// A reply routed back to 127.0.0.1 normally comes from that address.
+	// The connected client accepts only the different IP it contacted.
+	var destination net.IP
 	switch runtime.GOOS {
-	case "darwin", "freebsd", "linux", "windows":
+	case "linux", "windows":
+		// Stay within the loopback network. Windows rejects routing from a
+		// loopback-bound client to an address on a physical interface.
+		destination = net.IPv4(127, 0, 0, 2)
+	case "darwin", "freebsd":
+		// BSDs ordinarily assign only 127.0.0.1 to loopback.
+		addresses, err := net.InterfaceAddrs()
+		require.NoError(t, err)
+		for _, address := range addresses {
+			ip, ok := address.(*net.IPNet)
+			if ok && ip.IP.To4() != nil && ip.IP.IsGlobalUnicast() {
+				destination = ip.IP
+				break
+			}
+		}
+		if destination == nil {
+			t.Skip("requires a second local IPv4 address")
+		}
 	default:
 		t.Skip("UDP reply source selection is unavailable on this platform")
-	}
-	// A loopback-bound client normally receives replies from loopback. Address
-	// its request to a different IP on this same host and let the connected
-	// socket enforce that the reply comes from that IP and listener port.
-	addresses, err := net.InterfaceAddrs()
-	require.NoError(t, err)
-	var destination net.IP
-	for _, address := range addresses {
-		ip, ok := address.(*net.IPNet)
-		if ok && ip.IP.To4() != nil && ip.IP.IsGlobalUnicast() {
-			destination = ip.IP
-			break
-		}
-	}
-	if destination == nil {
-		t.Skip("requires a second local IPv4 address")
 	}
 
 	run := startExampleListenCommand(t, strings.NewReader("reply"), "net", "listen", "--udp", ":0", "--verbose")
