@@ -19,15 +19,47 @@ on:
 permissions: {}
 
 env:
-  REF: ${{ inputs.release_tag || github.ref }}
   MISE_EXEC_AUTO_INSTALL: 'false'
   MISE_TASK_RUN_AUTO_INSTALL: 'false'
 
 jobs:
-  goreleaser:
-    name: GoReleaser + ko
+  resolve-tag:
+    name: Verify release tag
     if: >-
       github.ref == 'refs/heads/main' && toJSON(github.event.repository.private) == 'false' && vars.RELEASE_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      commit: ${{ steps.resolve.outputs.commit }}
+    steps:
+      - name: Check out current main and its release tags
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/heads/main
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Resolve an exact release tag in main's history
+        id: resolve
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.+-]+)?$ ]]; then
+            echo "Expected a version tag such as v1.2.3." >&2
+            exit 1
+          fi
+          tag_object=$(git show-ref --hash --verify "refs/tags/$RELEASE_TAG")
+          commit=$(git rev-parse --verify "${tag_object}^{commit}")
+          if ! git merge-base --is-ancestor "$commit" HEAD; then
+            echo "The release tag must belong to main's history." >&2
+            exit 1
+          fi
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+
+  goreleaser:
+    name: GoReleaser + ko
+    needs: resolve-tag
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     # Serialize releases: concurrent runs would race on the ghcr.io
@@ -45,9 +77,16 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          ref: ${{ env.REF }}
+          ref: ${{ needs.resolve-tag.outputs.commit }}
           fetch-depth: 0
           fetch-tags: true
+
+      - name: Confirm the tag still points to the checked-out commit
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          tag_object=$(git show-ref --hash --verify "refs/tags/$RELEASE_TAG")
+          [[ "$(git rev-parse --verify "${tag_object}^{commit}")" == "$(git rev-parse HEAD)" ]]
 
       # cache: false — published artifacts must never be built from state a
       # PR-writable cache could have poisoned; releases pay for pristine
@@ -68,6 +107,7 @@ jobs:
 
       - name: Release
         env:
+          GORELEASER_CURRENT_TAG: ${{ inputs.release_tag }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAP_GITHUB_TOKEN: ${{ secrets.BREW_PAT }}
         run: |

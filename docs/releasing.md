@@ -148,6 +148,9 @@ GitHub Release, release asset, OCI tag, and tap commit can have different states
 Preserve verified artifacts; do not delete or move a published tag to rerun a
 job. Use the release workflow's explicit tag input to retry the intended
 artifact build only after checking the existing release and permissions.
+Supply the version tag itself, for example `v0.5.0`. The workflow verifies that
+the tag points into the current `main` history and builds that
+commit. If the tag moves before the build checkout, the job stops.
 
 Before replaying an older tag after a newer cask is published, confirm its
 configuration skips tap upload. An older stable release with `skip_upload: auto`
