@@ -1342,8 +1342,10 @@ func writeDoHTestResponseWithStatus(tb testing.TB, writer http.ResponseWriter, r
 }
 
 func standardDNSReply(request *dns.Msg) *dns.Msg {
-	response := new(dns.Msg)
-	dnsutil.SetReply(response, request)
+	response := dnsutil.SetReply(&dns.Msg{
+		MsgHeader: request.MsgHeader,
+		Question:  request.Question,
+	})
 	response.Answer = []dns.RR{&dns.A{
 		Hdr: dns.Header{Name: request.Question[0].Header().Name, Class: dns.ClassINET, TTL: 60},
 		A:   rdata.A{Addr: netip.MustParseAddr("192.0.2.44")},

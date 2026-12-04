@@ -1184,8 +1184,10 @@ func TestDNSRestoresCommandContext(t *testing.T) {
 type dnsTestContextKey struct{}
 
 func replyFor(request *dns.Msg) *dns.Msg {
-	response := new(dns.Msg)
-	dnsutil.SetReply(response, request)
+	response := dnsutil.SetReply(&dns.Msg{
+		MsgHeader: request.MsgHeader,
+		Question:  request.Question,
+	})
 	response.RecursionAvailable = true
 	return response
 }

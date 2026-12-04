@@ -698,8 +698,10 @@ func mustEndpoint(t *testing.T, raw string) dnsquery.Endpoint {
 }
 
 func replyFor(request *externalDNS.Msg) *externalDNS.Msg {
-	response := new(externalDNS.Msg)
-	dnsutil.SetReply(response, request)
+	response := dnsutil.SetReply(&externalDNS.Msg{
+		MsgHeader: request.MsgHeader,
+		Question:  request.Question,
+	})
 	response.RecursionAvailable = true
 	return response
 }

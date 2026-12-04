@@ -204,7 +204,8 @@ func packFuzzDNSMessage(f *testing.F, message *externalDNS.Msg) []byte {
 }
 
 func fuzzReplyFor(request *externalDNS.Msg) *externalDNS.Msg {
-	response := new(externalDNS.Msg)
-	dnsutil.SetReply(response, request)
-	return response
+	return dnsutil.SetReply(&externalDNS.Msg{
+		MsgHeader: request.MsgHeader,
+		Question:  request.Question,
+	})
 }
