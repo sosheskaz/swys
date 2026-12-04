@@ -42,6 +42,8 @@ printf 'hello' | swys net connect --udp localhost:9000
 
 SwYS writes the first received request datagram, then reads all decoded input as one response datagram to that peer, including an empty response. Input must reach EOF before sending. --connect-timeout bounds bind resolution and waiting for the first datagram; zero waits indefinitely. UDP listen does not accept --wait, --close-write, --duplex, or --recv-only.
 
+When listening on all addresses, SwYS replies to a unicast request from the local address the peer contacted on Linux, macOS, FreeBSD, and Windows. Broadcast and multicast requests receive a reply from a local unicast address.
+
 ## TLS stream
 
 In a fresh local directory, create a server certificate and matching private key for localhost. These are disposable local test credentials; no trust store is modified.

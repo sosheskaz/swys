@@ -186,7 +186,7 @@ func TestRespondUDPDatagramReturnsOutputFailureBeforeSending(t *testing.T) {
 	err := respondUDPDatagram(
 		t.Context(),
 		&net.UDPConn{},
-		&net.UDPAddr{},
+		netconn.UDPReplyAddr{},
 		[]byte("request"),
 		strings.NewReader("response"),
 		failingWriter{err: want},

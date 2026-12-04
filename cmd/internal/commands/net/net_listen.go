@@ -162,7 +162,7 @@ func receiveAndRespondUDPDatagram(
 		return errors.Join(err, listener.Close())
 	}
 	if verbose {
-		if err := writeUDPReceivedDetails(cmd.ErrOrStderr(), presentation.Diagnostics(cmd), listener.LocalAddr(), peer); err != nil {
+		if err := writeUDPReceivedDetails(cmd.ErrOrStderr(), presentation.Diagnostics(cmd), listener.LocalAddr(), peer.Remote); err != nil {
 			return errors.Join(err, listener.Close())
 		}
 	}
@@ -197,7 +197,7 @@ func networkDatagramListenOptionsFromCommand(cmd *cobra.Command) (networkDatagra
 func respondUDPDatagram(
 	ctx context.Context,
 	connection *net.UDPConn,
-	peer *net.UDPAddr,
+	peer netconn.UDPReplyAddr,
 	request []byte,
 	input io.Reader,
 	output io.Writer,
