@@ -16,6 +16,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/crypto/cryptobyte"
+	"golang.org/x/crypto/cryptobyte/asn1"
 	"golang.org/x/crypto/ssh"
 
 	"github.com/sosheskaz/swys/cmd/internal/cli/artifact"
@@ -438,6 +440,9 @@ func certFuzzCanonicalPEMKey(trimmed []byte) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w: parse key PEM: %w", errCertFuzzOracle, err)
 	}
+	if block.Type != "OPENSSH PRIVATE KEY" && !certFuzzSingleDERKey(block.Bytes) {
+		return nil, fmt.Errorf("%w: invalid key DER framing", errCertFuzzOracle)
+	}
 	return certFuzzMarshalPublicKey(material)
 }
 
@@ -587,6 +592,9 @@ func certFuzzParseDEROrSSHKey(data, trimmed []byte) (any, error) {
 	for _, parse := range parsers {
 		parsed, err := parse(data)
 		if err == nil {
+			if !certFuzzSingleDERKey(data) {
+				return nil, fmt.Errorf("%w: invalid key DER framing", errCertFuzzOracle)
+			}
 			return parsed, nil
 		}
 	}
@@ -599,6 +607,11 @@ func certFuzzParseDEROrSSHKey(data, trimmed []byte) (any, error) {
 		return nil, fmt.Errorf("%w: SSH key has no crypto public key", errCertFuzzOracle)
 	}
 	return cryptoKey.CryptoPublicKey(), nil
+}
+
+func certFuzzSingleDERKey(data []byte) bool {
+	der := cryptobyte.String(data)
+	return der.SkipASN1(asn1.SEQUENCE) && der.Empty()
 }
 
 func certFuzzMarshalPublicKey(material any) ([]byte, error) {

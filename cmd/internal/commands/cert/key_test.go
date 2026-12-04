@@ -2,6 +2,9 @@ package cert_test
 
 import (
 	"bytes"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
@@ -262,4 +265,40 @@ func TestKeyInspectionPreservesOutputOnMalformedInput(t *testing.T) {
 	remaining, err := os.ReadFile(output)
 	require.NoError(t, err)
 	assert.Equal(t, "sentinel", string(remaining))
+}
+
+func TestKeyConversionRequiresOneDERKey(t *testing.T) {
+	t.Parallel()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	pkcs8, err := x509.MarshalPKCS8PrivateKey(key)
+	require.NoError(t, err)
+	sec1, err := x509.MarshalECPrivateKey(key)
+	require.NoError(t, err)
+
+	t.Run("whitespace outside PEM body", func(t *testing.T) {
+		t.Parallel()
+		data := pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: sec1})
+		output, _, err := executeCertTestWithInput(t, append(data, ' ', '\n'), "cert", "key-convert", "--to", "pkcs8-der")
+		require.NoError(t, err)
+		assert.True(t, bytes.Equal([]byte(output), pkcs8), "conversion changed the key")
+	})
+
+	for _, test := range []struct {
+		name string
+		data []byte
+	}{
+		{name: "second DER object", data: append(pkcs8, sec1...)},
+		{name: "whitespace inside PEM body", data: pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: append(sec1, '\n')})},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			path := writeCertTestFile(t, t.TempDir(), "converted.key", []byte("original"))
+			_, _, convertErr := executeCertTestWithInput(t, test.data, "cert", "key-convert", "--to", "pkcs8-der", "--output", path)
+			output, err := os.ReadFile(path)
+			require.NoError(t, err)
+			assert.True(t, bytes.Equal(output, []byte("original")), "conversion changed the output file")
+			require.ErrorIs(t, convertErr, asym.ErrTrailingKeyData)
+		})
+	}
 }

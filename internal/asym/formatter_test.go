@@ -170,11 +170,12 @@ func TestTextFormatter(t *testing.T) {
 	assert.Contains(t, output, "Chains:")
 }
 
-func TestTextFormatterHandlesUnknownPublicKeyAlgorithm(t *testing.T) {
+func TestTextFormatterHandlesMissingPublicKey(t *testing.T) {
 	t.Parallel()
 	cert := generateTestCert(t)
 	cert.PublicKeyAlgorithm = x509.UnknownPublicKeyAlgorithm
 	cert.PublicKey = nil
+	cert.RawSubjectPublicKeyInfo = nil
 	info := NewCertInfo(cert)
 
 	var buf bytes.Buffer
