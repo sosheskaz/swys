@@ -11,6 +11,8 @@ swys cert create --key private.pem --dns localhost --output localhost.pem
 
 The private key is PKCS#8 PEM and goes to --output/-o, or stdout when omitted. --public-out/-P optionally writes the matching public key to a separate file. --public-format selects pkix-pem (default), pkix-der, or openssh for that public key. Private output is sensitive; existing files must have acceptable permissions.
 
+The two destinations must name different files, including when stdout is a file. If an independent public output fails, the command reports the failure and retains the private key it wrote.
+
 ## Choose an algorithm or public container
 
 - **ed25519** is the default signing key.

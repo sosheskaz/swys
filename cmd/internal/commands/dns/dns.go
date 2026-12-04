@@ -148,6 +148,7 @@ certificates by default.`,
 	}
 	lifecycle.Register(command, commandio.Behavior{
 		SupportsOutput: true,
+		UsesStdin:      tlsconfig.UsesStdin,
 		BeforeIO: func(cmd *cobra.Command, args []string) (func(error) error, error) {
 			queries, err := parseDNSQueries(cmd, args, options)
 			if err != nil {

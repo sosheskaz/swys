@@ -45,6 +45,8 @@ Setup timeouts use --connect-timeout (-c), whole-operation timeouts use --timeou
 
 Commands that process bytes commonly read stdin and write stdout. Use the input and output flags to select files where those flags apply. An exact - selects the configured stdin or stdout; use ./- to name a file literally called -. Omitted flags keep each command's documented defaults, which can differ for commands that prepare request bodies.
 
+When a command reads stdin from a regular file, --output must select a different file. SwYS checks this even when the shell opened stdin.
+
 Choose your next step
 
   swys help net

@@ -41,7 +41,10 @@ func NewCommand(lifecycle *commandio.Lifecycle) *cobra.Command {
 		prepareCertificateCompletion(command, args, create)
 		prepareCertificateArtifactEncodingCompletion(command, args)
 	})
-	lifecycle.Register(keygen, commandio.Behavior{SupportsOutput: true, Validate: validateCertificateFlags(validateCertKeygenFlags)})
+	lifecycle.Register(keygen, commandio.Behavior{
+		SupportsOutput: true, Validate: validateCertificateFlags(validateCertKeygenFlags),
+		Destination: &commandio.DestinationBehavior{Prepare: prepareGeneratedPublicOutput},
+	})
 	lifecycle.Register(keyPublic, commandio.Behavior{
 		SupportsInput:  true,
 		SupportsOutput: true,
@@ -74,13 +77,13 @@ func NewCommand(lifecycle *commandio.Lifecycle) *cobra.Command {
 			return nil
 		},
 		Prepare: prepareKeyConversionOutput,
-		Sensitive: func(cmd *cobra.Command) (bool, error) {
+		Destination: &commandio.DestinationBehavior{Sensitive: func(cmd *cobra.Command) (bool, error) {
 			target, err := keyConversionTargetFromCommand(cmd)
 			if err != nil {
 				return false, err
 			}
 			return !isPublicKeyFormat(target), nil
-		},
+		}},
 	})
 	lifecycle.Register(inspect, commandio.Behavior{
 		SupportsInput:  true,
@@ -90,6 +93,7 @@ func NewCommand(lifecycle *commandio.Lifecycle) *cobra.Command {
 	})
 	lifecycle.Register(connect, commandio.Behavior{
 		SupportsOutput: true,
+		UsesStdin:      func(cmd *cobra.Command) bool { return certificateStdinOwnedByOtherFlag(cmd, "") },
 		Validate: func(cmd *cobra.Command) error {
 			if err := commandio.ValidateNetworkTimeout(cmd); err != nil {
 				return fmt.Errorf("validate network flags: %w", err)
@@ -101,18 +105,21 @@ func NewCommand(lifecycle *commandio.Lifecycle) *cobra.Command {
 	lifecycle.Register(create, commandio.Behavior{
 		SupportsInput:  true,
 		SupportsOutput: true,
+		UsesStdin:      certificateOperandUsesStdin,
 		Validate:       validateCertificateFlags(validateCertificateCreateFlags),
 		Prepare:        prepareCertificateOutput,
 	})
 	lifecycle.Register(csr, commandio.Behavior{
 		SupportsInput:  true,
 		SupportsOutput: true,
+		UsesStdin:      certificateOperandUsesStdin,
 		Validate:       validateCertificateFlags(validateCertificateCSRFlags),
 		Prepare:        prepareCertificateRequestOutput,
 	})
 	lifecycle.Register(verify, commandio.Behavior{
 		SupportsInput:  true,
 		SupportsOutput: true,
+		UsesStdin:      func(cmd *cobra.Command) bool { return certificateStdinOwnedByOtherFlag(cmd, "") },
 		Validate:       validateCertificateFlags(validateCertVerifyFlags),
 		Prepare: func(cmd *cobra.Command, input io.Reader) ([]byte, error) {
 			return prepareCertificateReport(cmd, input, prepareCertVerifyReport)
@@ -121,6 +128,7 @@ func NewCommand(lifecycle *commandio.Lifecycle) *cobra.Command {
 	lifecycle.Register(match, commandio.Behavior{
 		SupportsInput:  true,
 		SupportsOutput: true,
+		UsesStdin:      certificateOperandUsesStdin,
 		Validate:       validateCertificateFlags(validateCertMatchFlags),
 		Prepare: func(cmd *cobra.Command, input io.Reader) ([]byte, error) {
 			return prepareCertificateReport(cmd, input, prepareCertMatchReport)

@@ -5,9 +5,11 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -89,4 +91,60 @@ func TestHashRejectsSameFileAndHardLinkWithoutTruncation(t *testing.T) {
 			assert.Equal(t, original, contents, "input contents after rejection")
 		})
 	}
+}
+
+func TestHashProtectsSelectedFileBackedStdin(t *testing.T) {
+	t.Parallel()
+	target := filepath.Join(t.TempDir(), "message")
+	const original = "message to hash"
+	require.NoError(t, os.WriteFile(target, []byte(original), 0o600))
+	input, err := os.Open(target)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, input.Close()) })
+
+	root := NewCommand()
+	root.SetIn(input)
+	_, _, err = executeRootCommandStreams(t, root, "hash", "sha256", "--input-encoding", "raw", "--output", target)
+	require.ErrorIs(t, err, commandio.ErrSameInputOutput)
+	contents, err := os.ReadFile(target)
+	require.NoError(t, err)
+	assert.Equal(t, original, string(contents))
+}
+
+func TestOutputChecksOpenedFileAfterInputPreparation(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	original := filepath.Join(dir, "input")
+	destination := filepath.Join(dir, "output")
+	require.NoError(t, os.WriteFile(original, []byte("preserve"), 0o600))
+	input, err := os.Open(original)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, input.Close()) })
+	before, err := input.Stat()
+	require.NoError(t, err)
+
+	// Preparation publishes a second name for its input after pathname preflight.
+	// Opening the output must still compare the live file identities.
+	lifecycle := commandio.NewLifecycle()
+	command := &cobra.Command{Use: "prepare", PreRunE: lifecycle.PreRun, Run: func(*cobra.Command, []string) {}}
+	commandio.AddRootFlags(command)
+	lifecycle.Register(command, commandio.Behavior{
+		SupportsInput: true, SupportsOutput: true,
+		Prepare: func(*cobra.Command, io.Reader) ([]byte, error) {
+			return []byte("result"), os.Link(original, destination)
+		},
+	})
+	command.SetIn(input)
+	args := []string{"--output", destination}
+	if runtime.GOOS != "windows" {
+		args = append(args, "--mode", "0640")
+	}
+	_, _, err = executeRootCommandStreams(t, command, args...)
+	require.ErrorIs(t, err, commandio.ErrSameInputOutput)
+	contents, err := os.ReadFile(destination)
+	require.NoError(t, err)
+	assert.Equal(t, "preserve", string(contents))
+	after, err := input.Stat()
+	require.NoError(t, err)
+	assert.Equal(t, before.Mode(), after.Mode())
 }

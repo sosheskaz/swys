@@ -209,6 +209,7 @@ func newGRPCCommand(lifecycle *commandio.Lifecycle) (*cobra.Command, *grpcOption
 	lifecycle.Register(command, commandio.Behavior{
 		SupportsInput:  true,
 		SupportsOutput: true,
+		UsesStdin:      grpcUsesStdin,
 		BeforeIO: func(cmd *cobra.Command, args []string) (func(error) error, error) {
 			prepared, pending = nil, nil
 			result, err := prepareGRPC(cmd, args, options)
@@ -723,6 +724,14 @@ func grpcTransportCredentials(cmd *cobra.Command, endpoint string, options *grpc
 	}
 	options.tlsConfig = config
 	return credentials.NewTLS(config), nil
+}
+
+func grpcUsesStdin(cmd *cobra.Command) bool {
+	args := cmd.Flags().Args()
+	invokes := len(args) == 2 && args[1] != ""
+	dials := invokes || !cmd.Flags().Changed("protoset")
+	return auth.UsesStdin(cmd.Flags()) || dials && tlsconfig.UsesStdin(cmd) ||
+		invokes && grpcRequestUsesStdin(cmd)
 }
 
 func grpcRequestUsesStdin(cmd *cobra.Command) bool {

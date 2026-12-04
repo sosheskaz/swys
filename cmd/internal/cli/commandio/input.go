@@ -40,6 +40,10 @@ func RejectSameFile(inputPath, outputPath string) error {
 	if err != nil {
 		return fmt.Errorf("stat input %q: %w", inputPath, err)
 	}
+	return rejectSameExistingOutput(inputInfo, outputPath)
+}
+
+func rejectSameExistingOutput(inputInfo os.FileInfo, outputPath string) error {
 	outputInfo, err := os.Stat(outputPath)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -47,8 +51,12 @@ func RejectSameFile(inputPath, outputPath string) error {
 	if err != nil {
 		return fmt.Errorf("stat output %q: %w", outputPath, err)
 	}
-	if os.SameFile(inputInfo, outputInfo) {
-		return fmt.Errorf("%w: %q", ErrSameInputOutput, inputPath)
+	return rejectSameOpenedOutput(inputInfo, outputInfo, outputPath)
+}
+
+func rejectSameOpenedOutput(input, output os.FileInfo, outputPath string) error {
+	if os.SameFile(input, output) {
+		return fmt.Errorf("%w: %q", ErrSameInputOutput, outputPath)
 	}
 	return nil
 }
