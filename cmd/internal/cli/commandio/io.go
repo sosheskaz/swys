@@ -1,12 +1,15 @@
 package commandio
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strconv"
+	"sync"
 
 	"github.com/spf13/cobra"
 
@@ -91,21 +94,58 @@ func configureIO(cmd *cobra.Command, behavior *Behavior, preflight *ioSetup) (fu
 	}
 
 	var preparedOutput []byte
-	if behavior != nil && behavior.Prepare != nil {
+	if preparesOutput {
 		preparedOutput, err = behavior.Prepare(cmd, input)
 	}
 	if err != nil {
 		return fail(err)
 	}
 
-	output, outputClosers, err := openEncodedOutput(cmd, setup, originalOut)
-	if err != nil {
-		return fail(err)
+	openOutput := func(ctx context.Context) (io.Writer, error) {
+		output, outputClosers, openErr := openEncodedOutput(ctx, setup, originalOut)
+		closers = append(closers, outputClosers...)
+		return output, openErr
 	}
-	closers = append(closers, outputClosers...)
+	var output io.Writer
+	if setup.deferred {
+		ctx := behavior.DeferredOutputContext()
+		output = deferredOutput(sync.OnceValues(func() (io.Writer, error) { return openOutput(ctx) }))
+	} else {
+		output, err = openOutput(originalContext)
+		if err != nil {
+			return fail(err)
+		}
+	}
 	setConfiguredOutput(cmd, output, preparesOutput)
 
 	return cleanup, preparedOutput, output, nil
+}
+
+type deferredOutput func() (io.Writer, error)
+
+func (open deferredOutput) Write(data []byte) (int, error) {
+	output, err := open()
+	if err != nil {
+		return 0, err
+	}
+	n, err := output.Write(data)
+	if err != nil {
+		return n, fmt.Errorf("write command output: %w", err)
+	}
+	return n, nil
+}
+
+// StreamOutput writes messages incrementally and commits a successful empty stream.
+func StreamOutput(cmd *cobra.Command, stream func(io.Writer) error) error {
+	output := cmd.OutOrStdout()
+	if err := stream(output); err != nil {
+		return err
+	}
+	if open, ok := output.(deferredOutput); ok {
+		_, err := open()
+		return err
+	}
+	return nil
 }
 
 type ioSetup struct {
@@ -113,10 +153,11 @@ type ioSetup struct {
 	decoder               encoding.InputDecoder
 	encoder               encoding.OutputEncoder
 	outputOptions         OutputOptions
+	deferred              bool
 }
 
 func readIOSetup(cmd *cobra.Command, behavior *Behavior) (ioSetup, error) {
-	var setup ioSetup
+	setup := ioSetup{deferred: behavior != nil && behavior.DeferredOutputContext != nil}
 	var err error
 	if behavior == nil || !behavior.InputPrepared {
 		setup.inputPath, err = commandInputPath(cmd)
@@ -136,6 +177,11 @@ func readIOSetup(cmd *cobra.Command, behavior *Behavior) (ioSetup, error) {
 	if err := validateCommandOutputMode(setup.outputPath, setup.outputOptions); err != nil {
 		return ioSetup{}, err
 	}
+	if setup.deferred && setup.outputPath != "" {
+		if err := validateDeferredDestination(setup.outputPath, setup.outputOptions); err != nil {
+			return ioSetup{}, err
+		}
+	}
 	setup.decoder, setup.encoder, err = commandCodecs(cmd, behavior)
 	if err != nil {
 		return ioSetup{}, err
@@ -146,14 +192,24 @@ func readIOSetup(cmd *cobra.Command, behavior *Behavior) (ioSetup, error) {
 	return setup, nil
 }
 
-func openEncodedOutput(cmd *cobra.Command, setup ioSetup, original io.Writer) (io.Writer, []io.Closer, error) {
+func validateDeferredDestination(path string, options OutputOptions) error {
+	_, err := inspectOutput(path, options)
+	if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	// An absent destination can be created only when its parent exists.
+	if _, err := os.Stat(filepath.Dir(path)); err != nil {
+		return fmt.Errorf("inspect output directory: %w", err)
+	}
+	return nil
+}
+
+func openEncodedOutput(ctx context.Context, setup ioSetup, original io.Writer) (io.Writer, []io.Closer, error) {
 	output := original
 	var closers []io.Closer
 	if setup.outputPath != "" {
 		// The path is intentionally supplied by the CLI user.
-		opened, err := contextio.OpenFile(cmd.Context(), func() (*os.File, error) {
-			return OpenOutput(setup.outputPath, setup.outputOptions)
-		})
+		opened, err := openCommandDestination(ctx, setup)
 		if err != nil {
 			return nil, nil, err
 		}

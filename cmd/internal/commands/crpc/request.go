@@ -25,8 +25,10 @@ import (
 )
 
 type preparation struct {
-	run   func(io.Writer) error
-	close func() error
+	ctx    context.Context //nolint:containedctx // Shared by the streaming call and its deferred output until encoder cleanup.
+	cancel context.CancelFunc
+	run    func(io.Writer) error
+	close  func() error
 }
 
 // validatedLine is a command line that passed every check execution performs
@@ -94,7 +96,7 @@ func prepare(cmd *cobra.Command, args []string, settings *options) (*preparation
 			return nil, err
 		}
 		// Protobuf text, like JSON, reads a \u escape in a string as the rune it replaces.
-		return preparedBytes(textdisplay.EscapeJSONControls(output)), nil
+		return preparedBytes(cmd.Context(), textdisplay.EscapeJSONControls(output)), nil
 	}
 	return prepareInvocation(cmd, settings, target.endpoint, schema, connection, headers)
 }
@@ -115,19 +117,19 @@ func prepareInvocation(
 		if err != nil {
 			return nil, err
 		}
-		return preparedBytes(output), nil
+		return preparedBytes(cmd.Context(), output), nil
 	}
 	next, closeInput, err := prepareMessages(cmd, settings, kind, method, schema)
 	if err != nil {
 		client.Close()
 		return nil, err
 	}
+	ctx, cancel := commandio.NetworkSetupContext(cmd.Context(), settings.timeout)
+	ctx, call := callContext(ctx, headers)
 	return &preparation{
+		ctx: ctx, cancel: cancel,
 		close: func() error { client.Close(); return closeInput() },
 		run: func(output io.Writer) error {
-			ctx, cancel := commandio.NetworkSetupContext(cmd.Context(), settings.timeout)
-			defer cancel()
-			ctx, call := callContext(ctx, headers)
 			callErr := client.Stream(ctx, kind, next, func(message jsontext.Value) error {
 				if err := message.Compact(); err != nil {
 					return fmt.Errorf("format response JSON: %w", err)
@@ -164,8 +166,8 @@ func invocationMethod(
 	return method, kind, nil
 }
 
-func preparedBytes(data []byte) *preparation {
-	return &preparation{close: func() error { return nil }, run: func(writer io.Writer) error {
+func preparedBytes(ctx context.Context, data []byte) *preparation {
+	return &preparation{ctx: ctx, cancel: func() {}, close: func() error { return nil }, run: func(writer io.Writer) error {
 		if _, err := writer.Write(data); err != nil {
 			return fmt.Errorf("write Connect output: %w", err)
 		}

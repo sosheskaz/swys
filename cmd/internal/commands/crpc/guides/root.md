@@ -190,7 +190,13 @@ The response JSON goes to stdout. Raw C1 and bidirectional formatting
 controls in its strings are written as \u escapes, so the decoded JSON is
 unchanged. -v/--verbose writes RPC status, response metadata, and transport
 details to stderr. RPC and protocol failures exit
-nonzero. Request validation and unary failures preserve existing output files. Streaming outputs are written incrementally.
+nonzero. Request validation and unary failures preserve existing output files.
+A streaming call opens -o when the first response is ready and writes each
+response as it arrives. A later failure leaves those responses in the file.
+A successful stream with no responses creates an empty file or empties the
+existing file. SwYS checks the destination's file type before calling the
+service. On Unix, --timeout also bounds waiting for a reader or space in a
+named output pipe during a streaming call.
 
 ## Limits and timeouts
 
