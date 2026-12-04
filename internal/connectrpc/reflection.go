@@ -74,18 +74,51 @@ func endRequestAfterSend(next connect.ClientFunc) connect.ClientFunc {
 		if err != nil {
 			return nil, err
 		}
-		return requestEndingStream{stream}, nil
+		return &reflectionClientStream{
+			ClientStream: stream,
+			checkVersion: spec.Procedure == "/"+grpcreflect.ReflectV1ServiceName+"/ServerReflectionInfo",
+		}, nil
 	}
 }
 
-type requestEndingStream struct{ connect.ClientStream }
+type reflectionClientStream struct {
+	connect.ClientStream
+	checkVersion bool
+}
 
 // Send ends the request body after delivering message.
-func (stream requestEndingStream) Send(message any) error {
+func (stream *reflectionClientStream) Send(message any) error {
 	if err := stream.ClientStream.Send(message); err != nil {
 		return err //nolint:wrapcheck // grpcreflect inspects the stream's own errors
 	}
 	return stream.CloseSend() //nolint:wrapcheck // grpcreflect inspects the stream's own errors
+}
+
+// Receive gives grpcreflect's one-time v1alpha fallback the same status for
+// an in-band Unimplemented reply that it sees for a stream-level error. The
+// next receive belongs to Close, which must reject every reply following it.
+func (stream *reflectionClientStream) Receive(message any) error {
+	checkVersion := stream.checkVersion
+	stream.checkVersion = false
+	if err := stream.ClientStream.Receive(message); err != nil {
+		return err //nolint:wrapcheck // preserve EOF and transport status
+	}
+	msg, ok := message.(proto.Message)
+	if !ok || !checkVersion {
+		return nil
+	}
+	// grpcreflect's generated message types are internal to its module.
+	response := msg.ProtoReflect()
+	field := response.Descriptor().Fields().ByName("error_response")
+	if field != nil && response.Has(field) {
+		reply := response.Get(field).Message()
+		fields := reply.Descriptor().Fields()
+		if reply.Get(fields.ByName("error_code")).Int() == int64(connect.CodeUnimplemented) {
+			text := reply.Get(fields.ByName("error_message")).String()
+			return connect.NewError(connect.CodeUnimplemented, text).WithRemote() //nolint:wrapcheck // grpcreflect classifies this remote status
+		}
+	}
+	return nil
 }
 
 // reflectionStreams opens a stream per request because endRequestAfterSend
