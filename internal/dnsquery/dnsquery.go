@@ -377,7 +377,7 @@ func resolveDirect(ctx context.Context, r *Request, deps Dependencies) (Result, 
 			continue
 		}
 		e := candidate.endpoint
-		attempt, cancel := attemptContext(ctx, len(candidates)-i)
+		attempt, cancel := ResolverAttemptContext(ctx, len(candidates)-i)
 		response, used, err := exchange(attempt, request.Copy(), e, r, deps)
 		cancel()
 		if err != nil {
@@ -423,12 +423,14 @@ func requestEndpoints(r *Request, deps Dependencies) ([]endpointCandidate, error
 	return candidates, nil
 }
 
-func attemptContext(parent context.Context, n int) (context.Context, context.CancelFunc) {
-	d, ok := parent.Deadline()
-	if !ok {
+// ResolverAttemptContext gives the next resolver an equal share of the time left
+// for the remaining resolvers. A parent without a deadline supplies cancellation only.
+func ResolverAttemptContext(parent context.Context, remaining int) (context.Context, context.CancelFunc) {
+	deadline, ok := parent.Deadline()
+	if !ok || remaining <= 1 {
 		return context.WithCancel(parent)
 	}
-	return context.WithTimeout(parent, time.Until(d)/time.Duration(n))
+	return context.WithTimeout(parent, time.Until(deadline)/time.Duration(remaining))
 }
 
 func exchange(ctx context.Context, q *externalDNS.Msg, e Endpoint, r *Request, deps Dependencies) (*externalDNS.Msg, Transport, error) {

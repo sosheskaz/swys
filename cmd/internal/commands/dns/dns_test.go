@@ -15,6 +15,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"codeberg.org/miekg/dns"
 	"codeberg.org/miekg/dns/dnsutil"
@@ -191,6 +193,39 @@ func TestDNSMultipleResolverFailures(t *testing.T) {
 			assert.Equal(t, "192.0.2.44", results[0].Answers[0].Value)
 		})
 	}
+}
+
+func TestDNSExplicitResolversShareTheRemainingLookupTime(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		var budgets []time.Duration
+		root := newRootCmdWithDNSDependencies(dnsquery.Dependencies{
+			PlaintextExchange: func(ctx context.Context, request *dns.Msg, _ dnsquery.Transport, address string) (*dns.Msg, error) {
+				deadline, ok := ctx.Deadline()
+				require.True(t, ok)
+				budgets = append(budgets, time.Until(deadline))
+				if address == "192.0.2.1:53" {
+					<-ctx.Done()
+				}
+				if err := ctx.Err(); err != nil {
+					return nil, fmt.Errorf("fixture exchange: %w", err)
+				}
+				return standardDNSReply(request), nil
+			},
+		})
+		stdout, _, err := executeRootCommandStreams(t, root, "dns", "example.test", "@192.0.2.1", "@192.0.2.2", "@192.0.2.3", "-t", "12s", "--format", "json")
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		require.ErrorContains(t, err, "192.0.2.1:53")
+		assert.Equal(t, []time.Duration{4 * time.Second, 4 * time.Second, 8 * time.Second}, budgets)
+		var doc dnsJSONDocument
+		require.NoError(t, json.Unmarshal([]byte(stdout), &doc))
+		require.Len(t, doc.Results, 2)
+		for i, server := range []string{"192.0.2.2:53", "192.0.2.3:53"} {
+			require.NotNil(t, doc.Results[i].Server)
+			assert.Equal(t, server, *doc.Results[i].Server)
+		}
+	})
 }
 
 func TestDNSPartialFailurePreservesOutputErrors(t *testing.T) {
