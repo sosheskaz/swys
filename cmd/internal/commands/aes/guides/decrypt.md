@@ -26,7 +26,7 @@ swys aes decrypt --password --input message.pgp --output message.txt
 
 ## Decrypt Tink ciphertext
 
-Prerequisite: create payload.tink with the encryption guide's Tink workflow. Repeat the exact --aad value used at encryption. Tink keysets use enabled keys for decryption.
+Prerequisite: create payload.tink with the encryption guide's Tink workflow. Repeat the exact --aad value used at encryption. A Tink keyset can decrypt with any enabled key, including an older key after rotation. If you supply --chunk-size, --hkdf-hash, or --derived-key-bits, only enabled keys matching every supplied value are tried.
 
 ```sh
 swys aes decrypt --wire-format tink --key key.bin --aad production --input payload.tink
