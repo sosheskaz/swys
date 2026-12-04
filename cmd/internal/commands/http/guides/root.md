@@ -15,6 +15,8 @@ swys http example.com --select response
 
 An explicit body implies POST unless --method (-X) selects another method. Body selection includes --data (even an empty value), --json (-j), --input (-i), form/file fields, and --stdin always. The --stdin auto or never policy alone leaves a bare request as GET.
 
+Use --file name=path for a multipart field backed by a regular file. To stream a named pipe as the request body, use --input.
+
 The --json (-j) flag supplies the body and content type.
 
 ```sh

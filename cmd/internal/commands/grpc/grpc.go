@@ -320,7 +320,7 @@ func prepareGRPC(cmd *cobra.Command, args []string, options *grpcOptions) (*grpc
 	var schema *grpcSchema
 	var reflectionDetails grpcCallDetails
 	if cmd.Flags().Changed("protoset") {
-		schema, err = loadGRPCProtoset(options.protoset)
+		schema, err = loadGRPCProtoset(ctx, options.protoset)
 	} else {
 		conn, tlsCapture, err = dialGRPC(cmd, args[0], options)
 		if err == nil {
@@ -814,14 +814,17 @@ func newGRPCSchema(set *descriptorpb.FileDescriptorSet) (*grpcSchema, error) {
 	return &grpcSchema{files: schema.Files, fileSet: set, services: schema.Services}, nil
 }
 
-func loadGRPCProtoset(path string) (*grpcSchema, error) {
-	file, err := os.Open(path) //nolint:gosec // user-selected descriptor path
+func loadGRPCProtoset(ctx context.Context, path string) (*grpcSchema, error) {
+	file, err := commandio.OpenInput(ctx, path)
 	if err != nil {
 		return nil, fmt.Errorf("open gRPC protoset %q: %w", path, err)
 	}
-	defer file.Close() //nolint:errcheck // read/unmarshal result is authoritative
-	set, err := protoschema.Read(file)
+	input, err := contextio.NewOwnedFileReader(ctx, file)
 	if err != nil {
+		return nil, fmt.Errorf("prepare gRPC protoset: %w", err)
+	}
+	set, readErr := protoschema.Read(input)
+	if err := errors.Join(readErr, input.Close()); err != nil {
 		return nil, fmt.Errorf("read gRPC protoset: %w", err)
 	}
 	return newGRPCSchema(set)
