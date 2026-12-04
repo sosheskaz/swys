@@ -1,6 +1,7 @@
 package commandio
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -117,6 +118,19 @@ type ioSetup struct {
 	encoder               encoding.OutputEncoder
 	outputOptions         OutputOptions
 	inputFiles            []os.FileInfo
+}
+
+type preparedInputKey struct{}
+
+// Commands with InputPrepared open their selected request file during BeforeIO,
+// sometimes before a network call. Keep its identity until the output opens.
+func (setup *ioSetup) beforeIO(cmd *cobra.Command, args []string, behavior *Behavior) (func(error) error, error) {
+	if setup != nil && setup.outputPath != "" && behavior.InputPrepared {
+		ctx := cmd.Context()
+		cmd.SetContext(context.WithValue(ctx, preparedInputKey{}, setup))
+		defer cmd.SetContext(ctx)
+	}
+	return behavior.BeforeIO(cmd, args)
 }
 
 func (setup *ioSetup) protectInput(file *os.File) error {

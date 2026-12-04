@@ -781,7 +781,7 @@ func readGRPCRequestReader(ctx context.Context, reader io.Reader, limit int64) (
 }
 
 func readGRPCRequestFile(ctx context.Context, path string, limit int64) ([]byte, error) {
-	file, err := commandio.OpenInput(ctx, path)
+	file, err := commandio.OpenPreparedInput(ctx, path)
 	if err != nil {
 		return nil, fmt.Errorf("read gRPC request JSON: %w", err)
 	}

@@ -2,11 +2,15 @@ package cmd
 
 import (
 	"encoding/base64"
+	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/spf13/cobra"
@@ -147,4 +151,58 @@ func TestOutputChecksOpenedFileAfterInputPreparation(t *testing.T) {
 	after, err := input.Stat()
 	require.NoError(t, err)
 	assert.Equal(t, before.Mode(), after.Mode())
+}
+
+// Reading the fixture credential takes place after request-path validation and
+// before the selected request file opens.
+type linkRequestOnRead struct{ input, output string }
+
+func (r linkRequestOnRead) Read(buf []byte) (int, error) {
+	if err := os.Link(r.input, r.output); err != nil {
+		return 0, fmt.Errorf("create fixture output alias: %w", err)
+	}
+	return copy(buf, "x"), io.EOF
+}
+
+func TestPreparedCommandsRejectNewAliasWhenOpeningRequest(t *testing.T) {
+	t.Parallel()
+	var calls atomic.Int32
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		http.Error(w, "unexpected request", http.StatusBadRequest)
+	}))
+	server.Config.Protocols = new(http.Protocols)
+	server.Config.Protocols.SetHTTP1(true)
+	server.Config.Protocols.SetUnencryptedHTTP2(true)
+	server.Start()
+	t.Cleanup(func() {
+		server.Close()
+		assert.Zero(t, calls.Load(), "request sent despite file collision")
+	})
+	for name, command := range map[string][]string{
+		"Connect client": {"crpc", server.URL + "/example.Echo/Send", "--stream", "client", "-i", ""},
+		"Connect bidi":   {"crpc", server.URL + "/example.Echo/Send", "--stream", "bidi", "-i", ""},
+		"gRPC":           {"grpc", server.Listener.Addr().String(), "example.Echo/Send", "--plaintext", "-i", ""},
+		"HTTP":           {"http", server.URL, "-i", ""},
+		"HTTP multipart": {"http", server.URL, "--file", "document="},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			input, output := filepath.Join(dir, "input"), filepath.Join(dir, "output")
+			const message = `{"text":"original"}`
+			require.NoError(t, os.WriteFile(input, []byte(message), 0o600))
+			root := newRootCmd()
+			root.SetIn(linkRequestOnRead{input: input, output: output})
+			command[len(command)-1] += input
+			command = append(command, "--auth-bearer-file", "-", "--insecure-cleartext-auth", "-o", output)
+			_, _, err := executeRootCommandStreams(t, root, command...)
+			require.ErrorIs(t, err, commandio.ErrSameInputOutput)
+			content, err := os.ReadFile(output)
+			require.NoError(t, err)
+			if string(content) != message {
+				t.Errorf("request changed to %q", content)
+			}
+		})
+	}
 }
