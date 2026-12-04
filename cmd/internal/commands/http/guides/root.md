@@ -70,6 +70,8 @@ swys http https://localhost:8443 -X POST --data '@-' --ca - --ca-encoding base64
 
 TLS credentials also apply to HTTPS redirects from an initial HTTP URL. Explicit companion flags require their corresponding source; conflicting stdin sources fail before reads or requests.
 
+Standard HTTP proxy environment variables apply. SwYS verifies an HTTPS proxy's hostname with system roots. The server name override, custom roots, client identity, and insecure verification flags apply only to the destination server.
+
 For raw application bytes over a transport, use the network family.
 
 ```sh

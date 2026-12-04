@@ -592,7 +592,7 @@ func exchangeHTTPS(ctx context.Context, q *externalDNS.Msg, e Endpoint, c *tls.C
 	if err != nil {
 		return nil, err
 	}
-	tr := &http.Transport{Proxy: http.ProxyFromEnvironment, TLSClientConfig: config}
+	tr := netconn.WithEnvironmentProxy(&http.Transport{TLSClientConfig: config, ForceAttemptHTTP2: true})
 	defer tr.CloseIdleConnections()
 	client := &http.Client{Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.String(), bytes.NewReader(q.Data))
