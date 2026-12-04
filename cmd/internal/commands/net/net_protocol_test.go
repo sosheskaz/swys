@@ -265,29 +265,13 @@ func TestNetProtocolHelpDocumentsFullFlagUnion(t *testing.T) {
 			t.Parallel()
 			stdout, _, err := executeRootStreams(t, "net", test.verb, "--help")
 			require.NoError(t, err)
-			_, flagsAndLater, found := strings.Cut(stdout, "\nFlags:\n")
-			require.True(t, found, "help missing Flags listing:\n%s", stdout)
-			flagsListing, _, _ := strings.Cut(flagsAndLater, "\nGlobal Flags:")
-			listedFlags := make(map[string]bool)
-			for line := range strings.SplitSeq(flagsListing, "\n") {
-				fields := strings.Fields(line)
-				if len(fields) == 0 {
-					continue
-				}
-				flag := fields[0]
-				if strings.HasPrefix(flag, "-") && !strings.HasPrefix(flag, "--") && len(fields) > 1 {
-					flag = fields[1]
-				}
-				if strings.HasPrefix(flag, "--") {
-					listedFlags[strings.TrimSuffix(flag, ",")] = true
-				}
-			}
+			listedFlags := netHelpFlags(t, stdout)
 			for _, flag := range test.flags {
-				assert.True(t, listedFlags[flag], "Flags listing missing %s:\n%s", flag, stdout)
+				assert.Contains(t, listedFlags, flag, "Flags listing missing %s:\n%s", flag, stdout)
 			}
-			if listedFlags["--protocol"] || !strings.Contains(flagsListing, "-u, --udp") || !strings.Contains(flagsListing, "-T, --tls") {
-				t.Errorf("selector flags in help = %q, want -u/--udp and -T/--tls without --protocol", flagsListing)
-			}
+			assert.NotContains(t, listedFlags, "--protocol", "help lists the removed protocol flag")
+			assert.Equal(t, "-u", listedFlags["--udp"], "UDP shorthand in help")
+			assert.Equal(t, "-T", listedFlags["--tls"], "TLS shorthand in help")
 			for _, protocol := range []string{"tcp", "udp", "tls"} {
 				if strings.Contains(stdout, "Available Commands:") || strings.Contains(stdout, "\n  "+protocol+" ") {
 					t.Errorf("help still exposes %s as a subcommand:\n%s", protocol, stdout)
@@ -295,6 +279,29 @@ func TestNetProtocolHelpDocumentsFullFlagUnion(t *testing.T) {
 			}
 		})
 	}
+}
+
+func netHelpFlags(t *testing.T, stdout string) map[string]string {
+	t.Helper()
+	_, flagsAndLater, found := strings.Cut(stdout, "\nFlags:\n")
+	require.True(t, found, "help missing Flags listing:\n%s", stdout)
+	flagsListing, _, _ := strings.Cut(flagsAndLater, "\nGlobal Flags:")
+	flags := make(map[string]string)
+	for line := range strings.SplitSeq(flagsListing, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			continue
+		}
+		name, shorthand := fields[0], ""
+		if len(fields) > 1 && strings.HasPrefix(name, "-") && !strings.HasPrefix(name, "--") {
+			name, shorthand = fields[1], strings.TrimSuffix(name, ",")
+		}
+		if strings.HasPrefix(name, "--") {
+			// pflag v1.1.0 shows optional explicit values next to boolean flag names.
+			flags[strings.TrimSuffix(name, "[=true|false]")] = shorthand
+		}
+	}
+	return flags
 }
 
 func TestNetCompletionDoesNotSuggestLegacyTransportSubcommands(t *testing.T) {
