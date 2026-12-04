@@ -85,6 +85,10 @@ func NewCommand(lifecycle *commandio.Lifecycle) *cobra.Command {
 	for _, command := range []*cobra.Command{encrypt, decrypt} {
 		lifecycle.Register(command, commandio.Behavior{
 			SupportsInput: true, SupportsOutput: true, Validate: validateAESFlagsBeforeIO, PrepareInput: prepareAESOperation,
+			UsesStdin: func(cmd *cobra.Command) bool {
+				return commandio.NormalizeMainStreamPath(cmd.Flag("input").Value.String()) == "" &&
+					commandio.PositionalInputUsesStream(cmd.Flags().Args())
+			},
 		})
 	}
 	lifecycle.RegisterCompletion(prepareAESCompletion)
