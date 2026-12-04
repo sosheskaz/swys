@@ -181,7 +181,8 @@ insecure carve-out. Custom CAs replace system roots unless --system-ca is suppli
 have independent --ca-encoding, --cert-encoding, and --key-encoding flags;
 only one payload or artifact can own stdin. --resolve changes the connection
 address while preserving the URL's host and TLS identity. Standard HTTP proxy
-environment variables apply.
+environment variables apply. SwYS verifies an HTTPS proxy's hostname with system
+roots. Service trust overrides and client certificates apply only to the service.
 
 The response JSON goes to stdout. Raw C1 and bidirectional formatting
 controls in its strings are written as \u escapes, so the decoded JSON is
