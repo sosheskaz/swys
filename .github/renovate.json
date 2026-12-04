@@ -41,6 +41,13 @@
       "versioning": "semver"
     },
     {
+      "description": "GitHub release attachment updates need an existing checksum to identify the asset.",
+      "matchManagers": ["github-actions"],
+      "matchDepTypes": ["uses-with"],
+      "matchDatasources": ["github-release-attachments"],
+      "pinDigests": false
+    },
+    {
       "matchManagers": ["gomod"],
       "semanticCommitScope": "go",
       "addLabels": ["runtime"]
