@@ -87,7 +87,7 @@ func windowsUDPPacketAddress(header *windows.WSACMSGHDR, data []byte) (net.IP, u
 func writeUDPReply(connection *net.UDPConn, payload []byte, peer UDPReplyAddr) (int, error) {
 	n, _, err := connection.WriteMsgUDP(payload, peer.control, peer.Remote)
 	if err != nil {
-		return n, windowsUDPWriteError(err, len(payload), peer)
+		return n, windowsUDPWriteError(err, peer.control)
 	}
 	// Go 1.27.4 passes no byte-count pointer to WSASendMsg. Synchronous
 	// success can report zero even though UDP accepted the entire datagram.
@@ -97,17 +97,15 @@ func writeUDPReply(connection *net.UDPConn, payload []byte, peer UDPReplyAddr) (
 	return n, nil
 }
 
-func windowsUDPWriteError(err error, size int, peer UDPReplyAddr) error {
-	control := peer.control
+func windowsUDPWriteError(err error, control []byte) error {
 	if len(control) >= wsaHeaderSize {
 		header := (*windows.WSACMSGHDR)(unsafe.Pointer(&control[0]))
 		if header.Len >= uintptr(wsaHeaderSize) && header.Len <= uintptr(len(control)) {
 			source, ifIndex := windowsUDPPacketAddress(header, control[wsaHeaderSize:header.Len])
 			if source != nil {
-				return fmt.Errorf("write %d-byte UDP reply from %s on interface %d to %s (packet info level %d, %d bytes): %w",
-					size, source, ifIndex, peer.Remote.AddrPort(), header.Level, len(control), err)
+				return fmt.Errorf("write UDP reply from %s on interface %d: %w", source, ifIndex, err)
 			}
 		}
 	}
-	return fmt.Errorf("write %d-byte UDP reply with unrecognized %d-byte packet info: %w", size, len(control), err)
+	return err
 }

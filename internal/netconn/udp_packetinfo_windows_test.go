@@ -42,7 +42,7 @@ func TestWindowsUDPReplyErrorIncludesSelectedSource(t *testing.T) {
 	}
 	_, err = writeUDPReply(socket, []byte("reply"), peer)
 	require.ErrorIs(t, err, net.ErrClosed)
-	require.ErrorContains(t, err, "5-byte UDP reply from 127.0.0.2 on interface 9 to 127.0.0.1:12345")
+	require.ErrorContains(t, err, "write UDP reply from 127.0.0.2 on interface 9")
 }
 
 func testWindowsPacketInfo(ip netip.Addr, ifIndex uint32) []byte {

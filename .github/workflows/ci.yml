@@ -420,18 +420,19 @@ jobs:
           TEST_TASK: ${{ matrix.race && 'test:race' || 'test:unit' }}
         run: mise run "$TEST_TASK" -- -shuffle=on
 
-      - name: Trace the connected Windows UDP listener after a test failure
-        if: failure() && runner.os == 'Windows' && steps.native_tests.outcome == 'failure'
-        env:
-          SWYS_TEST_WINDOWS_UDP_SOURCE_ANCHOR: "1"
-        run: go test -count=1 -v -run '^TestNetListenUDPWildcardRepliesFromRequestDestination$' ./cmd/internal/commands/net
-
       - name: Exercise Windows UDP replies from an assigned loopback address
         if: >-
           !cancelled() && runner.os == 'Windows' &&
           (steps.native_tests.outcome == 'success' || steps.native_tests.outcome == 'failure')
-        shell: pwsh
-        run: ./.github/scripts/test-windows-udp-source.ps1
+        env:
+          GOFLAGS: ${{ matrix.race && '-race' || '' }}
+          SWYS_TEST_WINDOWS_UDP_ASSIGNED_LOOPBACK: "1"
+        run: |
+          test_name=TestNetListenUDPWildcardRepliesFromRequestDestination
+          events=$(mktemp)
+          trap 'rm -f "$events"' EXIT
+          go test -count=1 -json -run "^${test_name}$" ./cmd/internal/commands/net | tee "$events"
+          jq -es --arg test "$test_name" 'any(.[]; .Test == $test and .Action == "pass")' "$events"
 
   freebsd:
     name: Go native (freebsd/amd64)
