@@ -44,35 +44,39 @@ func udpReplyControl(control []byte, flags int) []byte {
 		if header.Len < uintptr(wsaHeaderSize) || header.Len > uintptr(len(control)) {
 			return nil
 		}
-		data := control[wsaHeaderSize:header.Len]
 		size := min((int(header.Len)+wsaAlignment-1)&^(wsaAlignment-1), len(control))
 		message := control[:size]
 		control = control[size:]
-		if prepareWindowsReplyInfo(header, data) {
-			return message
+		if reply := windowsUDPReplyMessage(header, message); reply != nil {
+			return reply
 		}
 	}
 	return nil
 }
 
-func prepareWindowsReplyInfo(header *windows.WSACMSGHDR, data []byte) bool {
+func windowsUDPReplyMessage(header *windows.WSACMSGHDR, message []byte) []byte {
+	data := message[wsaHeaderSize:header.Len]
 	var ip net.IP
 	switch {
 	case header.Level == windows.IPPROTO_IP && header.Type == windows.IP_PKTINFO && len(data) == int(unsafe.Sizeof(windows.IN_PKTINFO{})):
 		ip = net.IP(data[:net.IPv4len])
 	case header.Level == windows.IPPROTO_IPV6 && header.Type == windows.IPV6_PKTINFO && len(data) == int(unsafe.Sizeof(windows.IN6_PKTINFO{})):
 		ip = net.IP(data[:net.IPv6len])
-		if ip.To4() != nil {
-			return false // WSASendMsg requires IPv4 packet info for a mapped peer
-		}
 	default:
-		return false
+		return nil
 	}
 	if ip.IsUnspecified() || ip.IsMulticast() || ip.Equal(net.IPv4bcast) {
-		return false
+		return nil
 	}
-	if header.Level == windows.IPPROTO_IP || !ip.IsLinkLocalUnicast() {
-		clear(data[len(ip):]) // let the source address determine routing
+	if ipv4 := ip.To4(); ipv4 != nil && header.Level == windows.IPPROTO_IPV6 {
+		// A dual-stack socket can receive mapped IPv6 packet info, but
+		// WSASendMsg needs IPv4 packet info to select an IPv4 source.
+		incoming := (*windows.IN6_PKTINFO)(unsafe.Pointer(&data[0]))
+		outgoing := windows.IN_PKTINFO{Addr: [net.IPv4len]byte(ipv4), Ifindex: incoming.Ifindex}
+		*(*windows.IN_PKTINFO)(unsafe.Pointer(&data[0])) = outgoing
+		header.Level, header.Type = windows.IPPROTO_IP, windows.IP_PKTINFO
+		header.Len = uintptr(wsaHeaderSize) + unsafe.Sizeof(outgoing)
+		return message[:header.Len] // WSACMSGHDR plus IN_PKTINFO is already aligned
 	}
-	return true
+	return message
 }

@@ -91,7 +91,8 @@ func TestNetListenUDPWildcardRepliesFromRequestDestination(t *testing.T) {
 		t.Skip("UDP reply source selection is unavailable on this platform")
 	}
 
-	run := startExampleListenCommand(t, strings.NewReader("reply"), "net", "listen", "--udp", ":0", "--verbose")
+	run := startExampleListenCommand(t, strings.NewReader("reply"), "net", "listen", "--udp", ":0",
+		"--verbose", "--connect-timeout", "3s")
 	local := readExampleListeningAddress(t, run.stderr, "listening udp ")
 	stderr := drainExampleStderr(run.stderr)
 	peer, err := net.ResolveUDPAddr("udp", local)
@@ -103,16 +104,21 @@ func TestNetListenUDPWildcardRepliesFromRequestDestination(t *testing.T) {
 	require.NoError(t, client.SetDeadline(time.Now().Add(3*time.Second)))
 	_, err = client.Write([]byte("request"))
 	require.NoError(t, err)
+	select {
+	case listenerErr := <-run.done:
+		require.NoError(t, listenerErr, "listener received %q (stderr %q)", run.stdout.String(), <-stderr)
+	case <-time.After(5 * time.Second):
+		t.Fatal("listener did not finish after the request was sent")
+	}
+	assert.Equal(t, "request", run.stdout.String())
+	require.NoError(t, client.SetReadDeadline(time.Now().Add(3*time.Second)))
 	response := make([]byte, 32)
 	n, err := client.Read(response)
 	if errors.Is(err, os.ErrDeadlineExceeded) {
-		t.Fatal("connected client received no reply from the requested local address")
+		t.Fatalf("connected client received no reply from %s after the listener finished successfully", peer)
 	}
 	require.NoError(t, err)
 	assert.Equal(t, "reply", string(response[:n]))
-	require.NoError(t, <-run.done)
-	assert.Equal(t, "request", run.stdout.String())
-	<-stderr
 }
 
 func TestNetListenUDPIPv6Loopback(t *testing.T) {
