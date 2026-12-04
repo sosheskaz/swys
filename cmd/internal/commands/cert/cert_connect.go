@@ -280,6 +280,10 @@ func addConnectVerificationRoots(cmd *cobra.Command, options *x509.VerifyOptions
 	if caPath == "" && caData == "" {
 		return nil
 	}
-	options.Roots, err = certVerificationRoots(cmd)
-	return err
+	trust, err := certVerificationRoots(cmd, nil)
+	if err != nil {
+		return err
+	}
+	options.Roots = trust.roots
+	return nil
 }
