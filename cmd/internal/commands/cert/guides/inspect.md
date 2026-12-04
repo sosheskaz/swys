@@ -29,7 +29,8 @@ For a reachable TLS endpoint, decode an encoded certificate export directly:
 swys cert connect api.example.com:443 --select leaf -f pem -e base64 | swys cert inspect --input-encoding base64
 ```
 
-The default **text** format displays detailed certificate metadata, validity dates, key usage, CA status, and fingerprints.
+The public-key fingerprint is the SHA-256 digest of the certificate's encoded
+SubjectPublicKeyInfo. JSON also includes those bytes in **public_key_base64**.
 
 **--select leaf|chain|fullchain|root** (or **-s**) chooses the certificate material independently of **--format text|plain|json|pem**. **leaf** selects the first supplied certificate; **chain** excludes the first certificate; **fullchain** preserves all supplied certificates. These positional selections work for unrelated bundles. **root** exports the supplied self-signed CA only when all supplied certificates form a complete leaf-first signature chain. Unavailable selections return an error and preserve existing output files.
 

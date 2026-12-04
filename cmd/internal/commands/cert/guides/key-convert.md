@@ -4,6 +4,9 @@ Convert a supported key to another standard container without changing whether i
 
 Inputs accept one unencrypted PKCS#8, PKCS#1, or SEC1 private key or a PKIX public key in PEM or DER, or one unencrypted OpenSSH private key or authorized_keys public entry.
 
+Raw DER and the decoded body of a PEM block must end with the key. Whitespace
+around the PEM block is allowed.
+
 ## Convert an OpenSSH public key to PKIX PEM
 
 Use an existing id_ed25519.pub, or generate the example files first.

@@ -4,6 +4,9 @@ Read one supported private or public key and report its algorithm, size, and pub
 
 Inputs accept one unencrypted PKCS#8, PKCS#1, or SEC1 private key or a PKIX public key in PEM or DER, or one unencrypted OpenSSH private key or authorized_keys public entry.
 
+Raw DER and the decoded body of a PEM block must end with the key. Whitespace
+around the PEM block is allowed.
+
 SwYS reads and formats the complete key metadata before opening the output destination. Invalid key input leaves an existing output file unchanged.
 
 Human reports default to **text**, with restrained styling on supported terminals. **--format plain** keeps the same layout without generated ANSI controls. **--style auto|rich|plain** overrides human text styling; the plain format takes precedence. Values remain intact and use terminal wrapping. File and encoded output default to plain presentation.
