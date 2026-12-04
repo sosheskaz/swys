@@ -1,9 +1,11 @@
 package connectrpc
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"sort"
@@ -11,6 +13,7 @@ import (
 
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
+	"connectrpc.com/connect/v2/connectproto"
 	"connectrpc.com/grpcreflect/v2"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
@@ -37,6 +40,7 @@ func Reflect(parent context.Context, base *url.URL, options Options, symbol stri
 	media := &mediaTypeRecorder{next: httpClient.Transport}
 	httpClient.Transport = media
 	wire := connecthttp.NewTransport(httpClient, base.Scheme+"://"+base.Host,
+		connecthttp.WithCodecs(reflectionCodec{connectproto.NewBinaryCodec(), protoschema.NewDecoder()}, connectproto.NewJSONCodec()),
 		connecthttp.WithReadMaxBytes(protoschema.MaxBytes+64<<10),
 		connecthttp.WithSendMaxBytes(protoschema.MaxBytes),
 	)
@@ -46,6 +50,29 @@ func Reflect(parent context.Context, base *url.URL, options Options, symbol stri
 		err = fmt.Errorf("%w: %w", ErrReflectionProtocol, err)
 	}
 	return schema, err
+}
+
+// reflectionCodec shares the distinct-file budget across a symbol and its
+// imports. Check the response before grpcreflect allocates individual files.
+type reflectionCodec struct {
+	*connectproto.BinaryCodec
+	decoder *protoschema.Decoder
+}
+
+// UnmarshalRead receives one transport-bounded, decompressed message.
+func (codec reflectionCodec) UnmarshalRead(ctx context.Context, src io.Reader, target any) error {
+	message, ok := target.(proto.Message)
+	if !ok {
+		return codec.BinaryCodec.UnmarshalRead(ctx, src, target) //nolint:wrapcheck // preserve the native codec's type error
+	}
+	if buf, buffered := src.(*bytes.Buffer); buffered {
+		return codec.decoder.UnmarshalReflection(buf.Next(buf.Len()), message)
+	}
+	data, err := io.ReadAll(src)
+	if err != nil {
+		return fmt.Errorf("read reflection response: %w", err)
+	}
+	return codec.decoder.UnmarshalReflection(data, message)
 }
 
 // mediaTypeRecorder notes HTTP 415 responses, which Connect-Go reports only as
