@@ -116,7 +116,7 @@ func parseGuide(source []byte) ([]guideBlock, error) {
 		return nil, err
 	}
 	document := parser.New(
-		parser.WithExtensions(extension.TableParser),
+		parser.WithExtensions(extension.NewTableParser()),
 		parser.WithBlockParsers(util.Prioritized[parser.BlockParser](
 			guideHTMLBlockParser{BlockParser: parser.NewHTMLBlockParser()}, 950,
 		)),
