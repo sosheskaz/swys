@@ -259,10 +259,9 @@ func TestNetTLSCompletionDoesNotChangeNormalHelp(t *testing.T) {
 		args := append([]string{"net", "connect", "--tls"}, flags...)
 		stdout, _, err := executeRootStreams(t, append(args, "--help")...)
 		require.NoError(t, err)
+		listedFlags := netHelpFlags(t, stdout)
 		for _, name := range []string{"--ca", "--system-ca", "--insecure", "--insecure-no-verify"} {
-			if !strings.Contains(stdout, "\n      "+name+" ") {
-				t.Errorf("help after %q omits %s", flags, name)
-			}
+			assert.Contains(t, listedFlags, name, "help after %q omits %s", flags, name)
 		}
 	}
 	helpArgs := []string{"net", "connect", "--tls", "--ca", "ca.pem", "--help"}
