@@ -85,6 +85,36 @@ func TestHTTPMethodRouting(t *testing.T) {
 	}
 }
 
+func TestHTTPProtectsFileBackedStdinWhenItSuppliesTheRequest(t *testing.T) {
+	t.Parallel()
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		writeHTTPTestString(t, w, "response")
+	}))
+	t.Cleanup(server.Close)
+	path := filepath.Join(t.TempDir(), "message")
+	require.NoError(t, os.WriteFile(path, []byte("request"), 0o600))
+	input, err := os.Open(path)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, input.Close()) })
+
+	_, _, err = executeHTTPStreamsWithInput(t, input, "http", server.URL, "--method", "POST", "--output", path)
+	require.ErrorIs(t, err, commandio.ErrSameInputOutput)
+	assert.Zero(t, requests.Load())
+	contents, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, "request", string(contents))
+
+	// GET leaves stdin unused, so its response may replace this file.
+	_, _, err = executeHTTPStreamsWithInput(t, input, "http", server.URL, "--output", path)
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, requests.Load())
+	contents, err = os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, "response", string(contents))
+}
+
 func TestBareHTTPShowsHelpWithoutOpeningIO(t *testing.T) {
 	t.Parallel()
 

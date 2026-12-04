@@ -59,7 +59,7 @@ available local IPv4 and IPv6 addresses.`,
 	commandio.AddShape(command, netProtocolShape)
 	command.Args = netProtocolAddressArgs(nil, true)
 	lifecycle.Register(command, commandio.Behavior{
-		SupportsInput: true, SupportsOutput: true, Validate: validateNetCommand,
+		SupportsInput: true, SupportsOutput: true, Validate: validateNetCommand, UsesStdin: netUsesStdin,
 		BeforeIO: prepareNetTLSBeforeIO(prepareNetListenTLS),
 	})
 	return command

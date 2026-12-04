@@ -209,6 +209,7 @@ func newGRPCCommand(lifecycle *commandio.Lifecycle) (*cobra.Command, *grpcOption
 	lifecycle.Register(command, commandio.Behavior{
 		SupportsInput:  true,
 		SupportsOutput: true,
+		UsesStdin:      grpcUsesStdin,
 		BeforeIO: func(cmd *cobra.Command, args []string) (func(error) error, error) {
 			prepared, pending = nil, nil
 			result, err := prepareGRPC(cmd, args, options)
@@ -725,6 +726,14 @@ func grpcTransportCredentials(cmd *cobra.Command, endpoint string, options *grpc
 	return credentials.NewTLS(config), nil
 }
 
+func grpcUsesStdin(cmd *cobra.Command) bool {
+	args := cmd.Flags().Args()
+	invokes := len(args) == 2 && args[1] != ""
+	dials := invokes || !cmd.Flags().Changed("protoset")
+	return auth.UsesStdin(cmd.Flags()) || dials && tlsconfig.UsesStdin(cmd) ||
+		invokes && grpcRequestUsesStdin(cmd)
+}
+
 func grpcRequestUsesStdin(cmd *cobra.Command) bool {
 	if cmd.Flags().Changed("data") {
 		return false
@@ -772,7 +781,7 @@ func readGRPCRequestReader(ctx context.Context, reader io.Reader, limit int64) (
 }
 
 func readGRPCRequestFile(ctx context.Context, path string, limit int64) ([]byte, error) {
-	file, err := commandio.OpenInput(ctx, path)
+	file, err := commandio.OpenPreparedInput(ctx, path)
 	if err != nil {
 		return nil, fmt.Errorf("read gRPC request JSON: %w", err)
 	}

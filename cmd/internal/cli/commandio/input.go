@@ -31,6 +31,31 @@ func OpenInput(ctx context.Context, path string) (*os.File, error) {
 	})
 }
 
+// OpenPreparedInput opens a request file during BeforeIO and protects that
+// actual file from being selected as the command's output.
+func OpenPreparedInput(ctx context.Context, path string) (*os.File, error) {
+	file, err := OpenInput(ctx, path)
+	if err != nil {
+		return nil, err
+	}
+	if err := ProtectPreparedInput(ctx, file); err != nil {
+		return nil, errors.Join(err, file.Close())
+	}
+	return file, nil
+}
+
+// ProtectPreparedInput records an already-open request file during BeforeIO.
+// The caller retains ownership of the file.
+func ProtectPreparedInput(ctx context.Context, file *os.File) error {
+	if ctx == nil {
+		return nil
+	}
+	if setup, ok := ctx.Value(preparedInputKey{}).(*ioSetup); ok {
+		return setup.protectInput(file)
+	}
+	return nil
+}
+
 // RejectSameFile prevents truncation of an input selected as output.
 func RejectSameFile(inputPath, outputPath string) error {
 	if inputPath == "" || outputPath == "" {
@@ -40,6 +65,10 @@ func RejectSameFile(inputPath, outputPath string) error {
 	if err != nil {
 		return fmt.Errorf("stat input %q: %w", inputPath, err)
 	}
+	return rejectSameExistingOutput(inputInfo, outputPath)
+}
+
+func rejectSameExistingOutput(inputInfo os.FileInfo, outputPath string) error {
 	outputInfo, err := os.Stat(outputPath)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -47,8 +76,12 @@ func RejectSameFile(inputPath, outputPath string) error {
 	if err != nil {
 		return fmt.Errorf("stat output %q: %w", outputPath, err)
 	}
-	if os.SameFile(inputInfo, outputInfo) {
-		return fmt.Errorf("%w: %q", ErrSameInputOutput, inputPath)
+	return rejectSameOpenedOutput(inputInfo, outputInfo, outputPath)
+}
+
+func rejectSameOpenedOutput(input, output os.FileInfo, outputPath string) error {
+	if os.SameFile(input, output) {
+		return fmt.Errorf("%w: %q", ErrSameInputOutput, outputPath)
 	}
 	return nil
 }

@@ -1,11 +1,13 @@
 package commandio
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
 	"runtime"
 
+	"github.com/sosheskaz/swys/internal/contextio"
 	"github.com/sosheskaz/swys/internal/securefile"
 )
 
@@ -21,9 +23,17 @@ type OutputOptions struct {
 	Sensitive bool
 }
 
-// OpenOutput validates the selected path before opening it, then streams
-// directly to the file. Stat follows symlinks like shell redirection.
-func OpenOutput(outputPath string, options OutputOptions) (*os.File, error) {
+// OutputFile holds the opened destination so identity checks and subsequent
+// permission changes, truncation, and writes all operate on the same file.
+type OutputFile struct {
+	*os.File
+	Info os.FileInfo
+	mode *os.FileMode
+}
+
+// OpenOutput opens or creates a destination without changing existing contents
+// or permissions. The caller must call BeginWrite before writing, and close it.
+func OpenOutput(ctx context.Context, outputPath string, options OutputOptions) (*OutputFile, error) {
 	info, err := os.Stat(outputPath)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
@@ -34,29 +44,35 @@ func OpenOutput(outputPath string, options OutputOptions) (*os.File, error) {
 	case options.Mode != nil && !info.Mode().IsRegular():
 		return nil, fmt.Errorf("%w: %q is not a regular file", ErrModeRequiresRegularOutput, outputPath)
 	}
-	output, err := openOutputFile(outputPath, options)
+	output, err := contextio.OpenFile(ctx, func() (*os.File, error) {
+		return openOutputFile(outputPath, options)
+	})
 	if err != nil {
 		return nil, err
 	}
-	fail := func(err error) (*os.File, error) { return nil, errors.Join(err, output.Close()) }
 	info, err = output.Stat()
 	if err != nil {
-		return fail(fmt.Errorf("inspect opened output %q: %w", outputPath, err))
+		return nil, errors.Join(fmt.Errorf("inspect opened output %q: %w", outputPath, err), output.Close())
 	}
-	if options.Mode != nil {
-		if !info.Mode().IsRegular() {
-			return fail(fmt.Errorf("%w: %q is not a regular file", ErrModeRequiresRegularOutput, outputPath))
-		}
-		if err := output.Chmod(*options.Mode); err != nil {
-			return fail(fmt.Errorf("set output %q permissions: %w", outputPath, err))
+	if options.Mode != nil && !info.Mode().IsRegular() {
+		return nil, errors.Join(fmt.Errorf("%w: %q is not a regular file", ErrModeRequiresRegularOutput, outputPath), output.Close())
+	}
+	return &OutputFile{File: output, Info: info, mode: options.Mode}, nil
+}
+
+// BeginWrite applies the requested mode and clears a regular destination.
+func (output *OutputFile) BeginWrite() error {
+	if output.mode != nil {
+		if err := output.Chmod(*output.mode); err != nil {
+			return fmt.Errorf("set output %q permissions: %w", output.Name(), err)
 		}
 	}
-	if info.Mode().IsRegular() {
+	if output.Info.Mode().IsRegular() {
 		if err := output.Truncate(0); err != nil {
-			return fail(fmt.Errorf("truncate output %q: %w", outputPath, err))
+			return fmt.Errorf("truncate output %q: %w", output.Name(), err)
 		}
 	}
-	return output, nil
+	return nil
 }
 
 func openOutputFile(outputPath string, options OutputOptions) (*os.File, error) {
