@@ -25,6 +25,7 @@ import (
 const (
 	pagerSignalHelperEnvironment = "SWYS_TEST_PAGER_SIGNAL_HELPER"
 	pagerSignalRaceEnvironment   = "SWYS_TEST_PAGER_SIGNAL_RACE"
+	pagerInterruptReceivedFile   = "interrupt-received"
 )
 
 // Hold the root signal handler before it records the first signal or its
@@ -218,7 +219,20 @@ func TestPagerEndsWithSwYSAfterTerminationSignals(t *testing.T) {
 				if i == len(test.signals)-1 {
 					break
 				}
-				// Ctrl-C belongs to the pager, so both processes must keep running.
+				// Wait until the root records Ctrl-C and stops its signal
+				// subscription before sending the next signal.
+				acknowledged := filepath.Join(directory, pagerInterruptReceivedFile)
+				waitUntil(t, func() bool {
+					select {
+					case err := <-done:
+						t.Fatalf("%v ended the run before acknowledging Ctrl-C: %v", signal, err)
+					default:
+					}
+					_, err := os.Stat(acknowledged)
+					return err == nil
+				}, "helper did not acknowledge Ctrl-C")
+
+				// Both processes must survive beyond the backstop grace period.
 				select {
 				case err := <-done:
 					t.Fatalf("%v ended the run: %v", signal, err)
@@ -250,6 +264,13 @@ func TestPagerSignalHelperProcess(t *testing.T) { //nolint:paralleltest // subpr
 		return
 	}
 	ctx, stop := interrupt.NewBackstopSignalContext(t.Context(), 100*time.Millisecond, os.Stderr, os.Exit)
+	context.AfterFunc(ctx, func() {
+		if received := interrupt.Of(ctx); received != nil && received.Signal() == os.Interrupt {
+			if err := os.WriteFile(filepath.Join(directory, pagerInterruptReceivedFile), nil, 0o600); err != nil {
+				os.Exit(91)
+			}
+		}
+	})
 	err := interrupt.Attribute(ctx, runSignalGuide(ctx, directory, "release"))
 	if err != nil {
 		// Like main, report on stderr, which the stalled-stderr case has filled.
