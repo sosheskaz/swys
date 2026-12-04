@@ -4,6 +4,8 @@ Encryption defaults to binary, uncompressed OpenPGP RFC 9580 AES-GCM. Supply a r
 
 ## Encrypt with a raw key file
 
+On Unix, --key can read a named pipe. Interrupting the command stops the wait for the key and preserves an existing output file.
+
 ```sh
 swys aes keygen --output key.bin
 printf 'deploy at 09:00' | swys aes encrypt --key key.bin --output message.pgp
