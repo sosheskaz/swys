@@ -3,7 +3,6 @@ package asym
 import (
 	"bytes"
 	"crypto"
-	"crypto/dsa" //nolint:staticcheck // DSA is intentionally used to verify unsupported-key rejection.
 	"crypto/ecdh"
 	"crypto/ecdsa"
 	"crypto/ed25519"
@@ -12,12 +11,14 @@ import (
 	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
 	"math/big"
+	"os"
 	"strconv"
 	"strings"
 	"testing"
@@ -166,15 +167,27 @@ func TestParseKeyRejectsInvalidOpenSSHInputs(t *testing.T) {
 func TestParseKeyRejectsUnsupportedOpenSSHTypes(t *testing.T) {
 	t.Parallel()
 
-	var parameters dsa.Parameters
-	require.NoError(t, dsa.GenerateParameters(&parameters, rand.Reader, dsa.L1024N160))
-	privateKey := &dsa.PrivateKey{PublicKey: dsa.PublicKey{Parameters: parameters}}
-	require.NoError(t, dsa.GenerateKey(privateKey, rand.Reader))
-	publicKey, err := ssh.NewPublicKey(&privateKey.PublicKey)
+	publicLine, err := os.ReadFile("testdata/openssh-dsa.pub")
 	require.NoError(t, err)
-	if _, err := ParseKey(ssh.MarshalAuthorizedKey(publicKey)); !errors.Is(err, ErrUnsupportedKeyType) || errors.Is(err, ErrMalformedKey) {
-		t.Fatalf("DSA public error = %v, want only unsupported key type", err)
+	_, encodedPublicKey, ok := bytes.Cut(bytes.TrimSpace(publicLine), []byte{' '})
+	require.True(t, ok, "DSA fixture is missing its public blob")
+	publicKey, err := base64.StdEncoding.DecodeString(string(encodedPublicKey))
+	require.NoError(t, err)
+
+	for _, line := range [][]byte{
+		publicLine,
+		append([]byte("restrict,command=\"test with spaces\" "), publicLine...),
+	} {
+		_, err := ParseKey(line)
+		require.ErrorIs(t, err, ErrUnsupportedKeyType)
+		require.NotErrorIs(t, err, ErrMalformedKey)
 	}
+	_, err = ParseKey(append(bytes.Clone(publicLine), publicLine...))
+	require.ErrorIs(t, err, ErrTrailingKeyData)
+	_, err = ParseKey([]byte("ssh-dss AAAAB3NzaC1kc3M="))
+	require.ErrorIs(t, err, ErrMalformedKey)
+	require.NotErrorIs(t, err, ErrUnsupportedKeyType)
+
 	unsupportedDERKey, err := ecdh.X25519().GenerateKey(rand.Reader)
 	require.NoError(t, err)
 	publicDER, err := x509.MarshalPKIXPublicKey(unsupportedDERKey.PublicKey())
@@ -189,7 +202,7 @@ func TestParseKeyRejectsUnsupportedOpenSSHTypes(t *testing.T) {
 		Check2 uint32
 		Type   string
 		Rest   []byte `ssh:"rest"`
-	}{Check1: 1, Check2: 1, Type: ssh.InsecureKeyAlgoDSA} //nolint:staticcheck // DSA is intentionally unsupported fixture data.
+	}{Check1: 1, Check2: 1, Type: "ssh-dss"}
 	envelope := struct { //nolint:govet // Field order is the fixture's OpenSSH envelope wire format.
 		CipherName   string
 		KDFName      string
@@ -199,7 +212,7 @@ func TestParseKeyRejectsUnsupportedOpenSSHTypes(t *testing.T) {
 		PrivateBlock []byte
 	}{
 		CipherName: "none", KDFName: "none", NumKeys: 1,
-		PublicKey: publicKey.Marshal(), PrivateBlock: ssh.Marshal(privateEnvelope),
+		PublicKey: publicKey, PrivateBlock: ssh.Marshal(privateEnvelope),
 	}
 	block := &pem.Block{Type: "OPENSSH PRIVATE KEY", Bytes: append([]byte(authMagic), ssh.Marshal(envelope)...)}
 	if _, err := ParseKey(pem.EncodeToMemory(block)); !errors.Is(err, ErrUnsupportedKeyType) || errors.Is(err, ErrMalformedKey) {
