@@ -4,6 +4,8 @@ Generate an Ed25519 private key by default. Use --algorithm for P-256, P-384, or
 
 Use --output to save the generated key and --mode to select file permissions. Key generation rejects --input because it has no payload to read.
 
+On Unix, a named pipe used for the private key must belong to the effective user and grant no group or other access. On macOS it must also be free of extended ACL entries. On FreeBSD, NFSv4 ACLs may grant data access or control over the pipe only to its owner entry. Use --mode only with regular files.
+
 ```sh
 swys cert keygen -o private.pem -P public.pem
 swys cert create --key private.pem --dns localhost --output localhost.pem

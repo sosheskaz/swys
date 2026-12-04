@@ -14,7 +14,13 @@ func validateUnixOwnerOnly(file *os.File) (bool, error) {
 		return false, fmt.Errorf("inspect owner-only file: %w", err)
 	}
 	if !info.Mode().IsRegular() {
-		return false, nil
+		if info.Mode()&os.ModeNamedPipe == 0 {
+			return false, nil
+		}
+		check, err := checkFIFOAccess(file)
+		if err != nil || !check {
+			return false, err
+		}
 	}
 	if info.Mode().Perm()&0o077 != 0 {
 		return true, fmt.Errorf("%w: group or other permissions are set", ErrNotOwnerOnly)

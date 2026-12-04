@@ -65,7 +65,7 @@ func openOutputFile(outputPath string, options OutputOptions) (*os.File, error) 
 		if errors.Is(err, securefile.ErrNotOwnerOnly) {
 			remediation := "secure or remove the destination"
 			if runtime.GOOS != "windows" {
-				remediation += ", or pass --mode to override"
+				remediation += ", or use --mode for a regular file"
 			}
 			return nil, fmt.Errorf("refuse sensitive output %q: %w; %s", outputPath, err, remediation)
 		}

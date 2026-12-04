@@ -4,6 +4,6 @@ package securefile
 
 import "errors"
 
-// ErrNotOwnerOnly reports that an existing regular file does not satisfy the
-// owner-only access policy.
+// ErrNotOwnerOnly reports that a destination does not satisfy the owner-only
+// access policy.
 var ErrNotOwnerOnly = errors.New("file is not owner-only")
