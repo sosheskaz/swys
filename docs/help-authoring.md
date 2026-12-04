@@ -94,7 +94,16 @@ SwYS honors a nonempty PAGER only when its original stdout is a terminal. It par
 
 A pager receives plain rendering unless rich is explicit. Pager startup failure warns on stderr and writes the rendered guide directly. After a pager starts, a successful early exit and its broken pipe are normal; other write failures and nonzero exits are errors and do not trigger duplicate direct output.
 
-While paging, the pager handles terminal interrupts such as Ctrl-C. SwYS stays alive to wait for and reap it, then restores its prior interrupt handling. Ctrl-C does not cancel the pager's process, and repeating it does not end SwYS or trigger the 5-second forced exit while the pager runs; SIGTERM or SIGHUP sent to SwYS alone does cancel it, so the pager does not outlive it.
+While paging, the pager shares the foreground job's terminal interrupts and
+suspension. SwYS waits for and reaps it, then restores its prior interrupt
+handling. Repeated Ctrl-C leaves the pager in charge and pauses SwYS's
+five-second forced exit while the pager runs.
+
+On Unix, SIGTERM or SIGHUP sent to SwYS cancels paging. SwYS sends SIGTERM to
+the direct pager and allows one second before forcing that process to exit.
+A wrapper can use `exec less "$@"` to replace itself with a single viewer.
+A pipeline wrapper owns its children. Start the jobs, record their PIDs, and
+wait with the shell's `wait` builtin so a TERM trap can signal and reap them.
 
 ## Add or update a guide
 

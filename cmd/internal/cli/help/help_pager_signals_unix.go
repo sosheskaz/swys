@@ -7,6 +7,9 @@ import (
 	"syscall"
 )
 
+// Signal only the direct pager so its wrapper can clean up its own children.
+const pagerShutdownSignal = syscall.SIGTERM
+
 func guidePagerInterruptSignals() []os.Signal {
 	return []os.Signal{os.Interrupt, syscall.SIGQUIT}
 }
