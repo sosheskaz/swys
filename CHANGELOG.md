@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.5.1](https://github.com/sosheskaz/swys/compare/v0.5.0...v0.5.1) (2026-12-04)
+
+
+### Dependencies
+
+* **go:** update Goldmark to v2.1.16 ([#186](https://github.com/sosheskaz/swys/issues/186)) ([b181bf2](https://github.com/sosheskaz/swys/commit/b181bf209553214f1a50d47329291f5a275a6fb9))
+* **go:** update miekg/dns to v0.6.148 ([#187](https://github.com/sosheskaz/swys/issues/187)) ([c75d167](https://github.com/sosheskaz/swys/commit/c75d167ef64ecb7d5dc5db69846011cd4ecafb21))
+* **go:** update module golang.org/x/net to v0.63.0 ([#183](https://github.com/sosheskaz/swys/issues/183)) ([61762be](https://github.com/sosheskaz/swys/commit/61762be38dc9362c671f2f60590839d71b616d76))
+* **go:** update module google.golang.org/grpc to v1.85.0 ([#167](https://github.com/sosheskaz/swys/issues/167)) ([432efbc](https://github.com/sosheskaz/swys/commit/432efbc7f1dd8c028c754239e4326f90dfab804b))
+* **go:** update pflag to v1.1.0 ([#185](https://github.com/sosheskaz/swys/issues/185)) ([e2e57fd](https://github.com/sosheskaz/swys/commit/e2e57fdf00c3bca2c644bbdac4332147459ef612))
+* **go:** update x/crypto to v0.59.0 with OpenSSH compatibility ([#179](https://github.com/sosheskaz/swys/issues/179)) ([22effef](https://github.com/sosheskaz/swys/commit/22effef71384e82f653b4107aab78b688fe9ab5a))
+
 ## [0.5.0](https://github.com/sosheskaz/swys/compare/v0.4.1...v0.5.0) (2026-10-30)
 
 
