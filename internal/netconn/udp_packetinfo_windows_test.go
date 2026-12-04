@@ -2,6 +2,7 @@ package netconn
 
 import (
 	"encoding/binary"
+	"net"
 	"net/netip"
 	"testing"
 	"unsafe"
@@ -28,6 +29,20 @@ func TestWindowsUDPReplyPacketInfo(t *testing.T) {
 		require.Empty(t, udpReplyControl(multicast, 0))
 		require.Empty(t, udpReplyControl(broadcast, windows.MSG_BCAST))
 	})
+}
+
+func TestWindowsUDPReplyErrorIncludesSelectedSource(t *testing.T) {
+	t.Parallel()
+	socket, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	require.NoError(t, err)
+	require.NoError(t, socket.Close())
+	peer := UDPReplyAddr{
+		Remote:  net.UDPAddrFromAddrPort(netip.MustParseAddrPort("127.0.0.1:12345")),
+		control: testWindowsPacketInfo(netip.MustParseAddr("127.0.0.2"), 9),
+	}
+	_, err = writeUDPReply(socket, []byte("reply"), peer)
+	require.ErrorIs(t, err, net.ErrClosed)
+	require.ErrorContains(t, err, "5-byte UDP reply from 127.0.0.2 on interface 9 to 127.0.0.1:12345")
 }
 
 func testWindowsPacketInfo(ip netip.Addr, ifIndex uint32) []byte {

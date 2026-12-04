@@ -63,7 +63,7 @@ func TestNetListenUDPAcceptsColonPortCompatibility(t *testing.T) {
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 }
 
-func TestNetListenUDPWildcardRepliesFromRequestDestination(t *testing.T) {
+func TestNetListenUDPWildcardRepliesFromRequestDestination(t *testing.T) { //nolint:tparallel // The Windows bind phases must run in sequence.
 	t.Parallel()
 	// A reply routed back to 127.0.0.1 normally comes from that address.
 	// The connected client accepts only the different IP it contacted.
@@ -91,6 +91,20 @@ func TestNetListenUDPWildcardRepliesFromRequestDestination(t *testing.T) {
 		t.Skip("UDP reply source selection is unavailable on this platform")
 	}
 
+	source := net.IPv4(127, 0, 0, 1)
+	if runtime.GOOS == "windows" {
+		udpTestInterfaceIndex(t, source)
+		udpTestInterfaceIndex(t, destination)
+		if os.Getenv("SWYS_TEST_WINDOWS_UDP_SOURCE_ANCHOR") == "1" {
+			traceWindowsUDPAlternateAddress(t, source, destination)
+			return
+		}
+	}
+	checkWildcardUDPReply(t, source, destination)
+}
+
+func checkWildcardUDPReply(t *testing.T, source, destination net.IP) {
+	t.Helper()
 	run := startExampleListenCommand(t, strings.NewReader("reply"), "net", "listen", "--udp", ":0",
 		"--verbose", "--connect-timeout", "3s")
 	local := readExampleListeningAddress(t, run.stderr, "listening udp ")
@@ -98,7 +112,7 @@ func TestNetListenUDPWildcardRepliesFromRequestDestination(t *testing.T) {
 	peer, err := net.ResolveUDPAddr("udp", local)
 	require.NoError(t, err)
 	peer.IP = destination
-	client, err := net.DialUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)}, peer)
+	client, err := net.DialUDP("udp4", &net.UDPAddr{IP: source}, peer)
 	require.NoError(t, err)
 	t.Cleanup(func() { closeUDPTest(t, client) })
 	require.NoError(t, client.SetDeadline(time.Now().Add(3*time.Second)))
@@ -119,6 +133,49 @@ func TestNetListenUDPWildcardRepliesFromRequestDestination(t *testing.T) {
 	}
 	require.NoError(t, err)
 	assert.Equal(t, "reply", string(response[:n]))
+}
+
+// This opt-in experiment runs the same connected CLI exchange before, during
+// and after an explicit bind, on an address unused by the regular suite.
+func traceWindowsUDPAlternateAddress(t *testing.T, source, ordinary net.IP) {
+	t.Helper()
+	// A failure on the ordinary destination must leave every phase visible.
+	t.Run("usual destination", func(t *testing.T) { checkWildcardUDPReply(t, source, ordinary) })
+	target := net.IPv4(127, 0, 0, 217)
+	require.Zero(t, udpTestInterfaceIndex(t, target), "diagnostic address must initially be unassigned")
+	t.Run("before explicit bind", func(t *testing.T) {
+		checkWildcardUDPReply(t, source, target)
+	})
+	t.Run("during explicit bind", func(t *testing.T) {
+		anchor, err := net.ListenUDP("udp4", &net.UDPAddr{IP: target})
+		require.NoError(t, err, "open control socket at %s", target)
+		t.Cleanup(func() { closeUDPTest(t, anchor) })
+		t.Logf("control socket is bound to %s", anchor.LocalAddr())
+		udpTestInterfaceIndex(t, target)
+		checkWildcardUDPReply(t, source, target)
+	})
+	t.Run("after explicit bind closes", func(t *testing.T) {
+		udpTestInterfaceIndex(t, target)
+		checkWildcardUDPReply(t, source, target)
+	})
+}
+
+func udpTestInterfaceIndex(t *testing.T, target net.IP) int {
+	t.Helper()
+	interfaces, err := net.Interfaces()
+	require.NoError(t, err)
+	for _, iface := range interfaces {
+		addresses, addrErr := iface.Addrs()
+		require.NoError(t, addrErr)
+		for _, address := range addresses {
+			if ip, ok := address.(*net.IPNet); ok && ip.IP.Equal(target) {
+				t.Logf("%s is assigned to interface %d", target, iface.Index)
+				return iface.Index
+			}
+		}
+	}
+	t.Logf("%s is absent from the local interface address list", target)
+	return 0
 }
 
 func TestNetListenUDPIPv6Loopback(t *testing.T) {

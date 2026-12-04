@@ -1,6 +1,7 @@
 package netconn
 
 import (
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"net"
@@ -56,27 +57,57 @@ func udpReplyControl(control []byte, flags int) []byte {
 
 func windowsUDPReplyMessage(header *windows.WSACMSGHDR, message []byte) []byte {
 	data := message[wsaHeaderSize:header.Len]
-	var ip net.IP
-	switch {
-	case header.Level == windows.IPPROTO_IP && header.Type == windows.IP_PKTINFO && len(data) == int(unsafe.Sizeof(windows.IN_PKTINFO{})):
-		ip = net.IP(data[:net.IPv4len])
-	case header.Level == windows.IPPROTO_IPV6 && header.Type == windows.IPV6_PKTINFO && len(data) == int(unsafe.Sizeof(windows.IN6_PKTINFO{})):
-		ip = net.IP(data[:net.IPv6len])
-	default:
-		return nil
-	}
-	if ip.IsUnspecified() || ip.IsMulticast() || ip.Equal(net.IPv4bcast) {
+	ip, ifIndex := windowsUDPPacketAddress(header, data)
+	if ip == nil || ip.IsUnspecified() || ip.IsMulticast() || ip.Equal(net.IPv4bcast) {
 		return nil
 	}
 	if ipv4 := ip.To4(); ipv4 != nil && header.Level == windows.IPPROTO_IPV6 {
 		// A dual-stack socket can receive mapped IPv6 packet info, but
 		// WSASendMsg needs IPv4 packet info to select an IPv4 source.
-		incoming := (*windows.IN6_PKTINFO)(unsafe.Pointer(&data[0]))
-		outgoing := windows.IN_PKTINFO{Addr: [net.IPv4len]byte(ipv4), Ifindex: incoming.Ifindex}
+		outgoing := windows.IN_PKTINFO{Addr: [net.IPv4len]byte(ipv4), Ifindex: ifIndex}
 		*(*windows.IN_PKTINFO)(unsafe.Pointer(&data[0])) = outgoing
 		header.Level, header.Type = windows.IPPROTO_IP, windows.IP_PKTINFO
 		header.Len = uintptr(wsaHeaderSize) + unsafe.Sizeof(outgoing)
 		return message[:header.Len] // WSACMSGHDR plus IN_PKTINFO is already aligned
 	}
 	return message
+}
+
+func windowsUDPPacketAddress(header *windows.WSACMSGHDR, data []byte) (net.IP, uint32) {
+	switch {
+	case header.Level == windows.IPPROTO_IP && header.Type == windows.IP_PKTINFO && len(data) == int(unsafe.Sizeof(windows.IN_PKTINFO{})):
+		return net.IP(data[:net.IPv4len]), binary.NativeEndian.Uint32(data[net.IPv4len:])
+	case header.Level == windows.IPPROTO_IPV6 && header.Type == windows.IPV6_PKTINFO && len(data) == int(unsafe.Sizeof(windows.IN6_PKTINFO{})):
+		return net.IP(data[:net.IPv6len]), binary.NativeEndian.Uint32(data[net.IPv6len:])
+	default:
+		return nil, 0
+	}
+}
+
+func writeUDPReply(connection *net.UDPConn, payload []byte, peer UDPReplyAddr) (int, error) {
+	n, _, err := connection.WriteMsgUDP(payload, peer.control, peer.Remote)
+	if err != nil {
+		return n, windowsUDPWriteError(err, len(payload), peer)
+	}
+	// Go 1.27.4 passes no byte-count pointer to WSASendMsg. Synchronous
+	// success can report zero even though UDP accepted the entire datagram.
+	if n == 0 {
+		return len(payload), nil
+	}
+	return n, nil
+}
+
+func windowsUDPWriteError(err error, size int, peer UDPReplyAddr) error {
+	control := peer.control
+	if len(control) >= wsaHeaderSize {
+		header := (*windows.WSACMSGHDR)(unsafe.Pointer(&control[0]))
+		if header.Len >= uintptr(wsaHeaderSize) && header.Len <= uintptr(len(control)) {
+			source, ifIndex := windowsUDPPacketAddress(header, control[wsaHeaderSize:header.Len])
+			if source != nil {
+				return fmt.Errorf("write %d-byte UDP reply from %s on interface %d to %s (packet info level %d, %d bytes): %w",
+					size, source, ifIndex, peer.Remote.AddrPort(), header.Level, len(control), err)
+			}
+		}
+	}
+	return fmt.Errorf("write %d-byte UDP reply with unrecognized %d-byte packet info: %w", size, len(control), err)
 }
