@@ -269,9 +269,9 @@ func connectServerNames(cmd *cobra.Command, host string) (string, string, error)
 // addConnectVerificationRoots keeps nil roots, and therefore the platform
 // verifier, unless custom anchors were supplied; --system-ca alone is that default.
 func addConnectVerificationRoots(cmd *cobra.Command, options *x509.VerifyOptions) error {
-	caPath, err := cmd.Flags().GetString("ca")
+	caPath, err := tlsconfig.CAPath(cmd)
 	if err != nil {
-		return fmt.Errorf("read ca flag: %w", err)
+		return err
 	}
 	caData, err := cmd.Flags().GetString(certCADataFlagName)
 	if err != nil {
