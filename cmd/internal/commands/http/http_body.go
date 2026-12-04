@@ -157,7 +157,11 @@ func httpFileBody(ctx context.Context, path string, decoder encoding.InputDecode
 			body.length = info.Size()
 		}
 		body.getBody = func() (io.ReadCloser, error) {
-			return httpFileBody(ctx, path, decoder, raw)
+			replayed, err := httpFileBody(ctx, path, decoder, raw)
+			if err != nil {
+				return nil, err
+			}
+			return replayed, nil
 		}
 	}
 	return body, nil
@@ -285,7 +289,11 @@ func httpMultipartBodyWithBoundary(options *httpOptions, boundary string) (*http
 	return &httpBody{
 		reader: read, length: -1, contentType: form.FormDataContentType(),
 		getBody: func() (io.ReadCloser, error) {
-			return httpMultipartBodyWithBoundary(options, form.Boundary())
+			replayed, err := httpMultipartBodyWithBoundary(options, form.Boundary())
+			if err != nil {
+				return nil, err
+			}
+			return replayed, nil
 		},
 		close: func() error {
 			// Serialize producer creation with cleanup before waiting for it.

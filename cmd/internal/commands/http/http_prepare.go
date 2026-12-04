@@ -24,8 +24,6 @@ type httpPreparedRequest struct {
 	body      *httpBody
 	tlsConfig *tls.Config
 	resolver  httpResolver
-	// authorized marks a flag-generated Authorization header for redirect policy.
-	authorized bool
 }
 
 func prepareHTTPRequest(cmd *cobra.Command, args []string, options *httpOptions) (*httpPreparedRequest, error) {
@@ -40,7 +38,7 @@ func prepareHTTPRequest(cmd *cobra.Command, args []string, options *httpOptions)
 	if err != nil {
 		return nil, err
 	}
-	headers, authorized, err := prepareHTTPHeaders(cmd, options, method, address)
+	headers, err := prepareHTTPHeaders(cmd, options, method, address)
 	if err != nil {
 		return nil, err
 	}
@@ -56,10 +54,11 @@ func prepareHTTPRequest(cmd *cobra.Command, args []string, options *httpOptions)
 	if err != nil {
 		return nil, errors.Join(fmt.Errorf("create HTTP request: %w", err), body.Close())
 	}
-	request.GetBody = body.getBody
 	request.ContentLength = body.length
 	if body.length == 0 {
 		request.Body = http.NoBody
+	} else {
+		request.GetBody = body.getBody
 	}
 	request.Header = headers
 	if _, supplied := headers["User-Agent"]; !supplied {
@@ -72,36 +71,36 @@ func prepareHTTPRequest(cmd *cobra.Command, args []string, options *httpOptions)
 	if body.contentType != "" && request.Header.Get("Content-Type") == "" {
 		request.Header.Set("Content-Type", body.contentType)
 	}
-	return &httpPreparedRequest{request: request, body: body, tlsConfig: config, resolver: resolver, authorized: authorized}, nil
+	return &httpPreparedRequest{request: request, body: body, tlsConfig: config, resolver: resolver}, nil
 }
 
 // prepareHTTPHeaders parses --header values and adds any flag-generated Authorization header.
-func prepareHTTPHeaders(cmd *cobra.Command, options *httpOptions, method string, address *url.URL) (http.Header, bool, error) {
+func prepareHTTPHeaders(cmd *cobra.Command, options *httpOptions, method string, address *url.URL) (http.Header, error) {
 	headers, err := parseHTTPHeaders(options.headers)
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	if len(options.files) != 0 && headers.Get("Content-Type") != "" {
-		return nil, false, fmt.Errorf("%w: multipart Content-Type is generated with its boundary", ErrInvalidFlags)
+		return nil, fmt.Errorf("%w: multipart Content-Type is generated with its boundary", ErrInvalidFlags)
 	}
 	if err := auth.Validate(cmd.Flags(), address.Scheme != httpsScheme, httpBodyUsesStdin(cmd, options, method), ErrInvalidFlags); err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	if err := auth.RejectHeader(cmd.Flags(), len(headers.Values("Authorization")) != 0, ErrInvalidFlags); err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	if source, selected := auth.Selected(cmd.Flags()); selected && address.User != nil {
 		// net/http applies URL credentials only when no Authorization header is present.
-		return nil, false, fmt.Errorf("%w: --%s cannot be combined with URL credentials", ErrInvalidFlags, source)
+		return nil, fmt.Errorf("%w: --%s cannot be combined with URL credentials", ErrInvalidFlags, source)
 	}
 	value, ok, err := auth.Value(cmd.Context(), cmd.InOrStdin(), cmd.Flags(), os.LookupEnv, ErrInvalidFlags)
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	if ok {
 		headers.Set("Authorization", value)
 	}
-	return headers, ok, nil
+	return headers, nil
 }
 
 func defaultHTTPUserAgent() string {
