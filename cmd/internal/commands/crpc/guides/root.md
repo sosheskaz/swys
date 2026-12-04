@@ -180,7 +180,8 @@ Credentials over http:// also need --insecure-cleartext-auth or --insecure.
 
 --insecure-no-verify lets a call proceed when the certificate or hostname
 fails verification; -v still reports the result. --insecure enables every
-insecure carve-out. Custom CAs replace system roots unless --system-ca is supplied. TLS artifacts
+insecure carve-out. --ca requires a nonempty trust bundle path or - for stdin.
+Custom CAs replace system roots unless --system-ca is supplied. TLS artifacts
 have independent --ca-encoding, --cert-encoding, and --key-encoding flags;
 only one payload or artifact can own stdin. --resolve changes the connection
 address while preserving the URL's host and TLS identity. Standard HTTP proxy

@@ -62,7 +62,7 @@ Unsupported output encodings and invalid **--mode** values are rejected before a
 
 ## Use encoded TLS credentials
 
-For DNS over TLS or HTTPS, --ca supplies a trust bundle; --cert and --key supply a matching client identity together. Each source has an independent raw-default companion: --ca-encoding, --cert-encoding, and --key-encoding. These decode the outer source bytes before certificate or key parsing. --encoding still selects lookup output encoding.
+For DNS over TLS or HTTPS, --ca takes a nonempty trust bundle path or - for stdin. The --cert and --key options supply a matching client identity together. Each source has an independent raw-default companion: --ca-encoding, --cert-encoding, and --key-encoding. These decode the outer source bytes before certificate or key parsing. --encoding still selects lookup output encoding.
 
 With a Base64-encoded CA bundle for a local encrypted resolver already running:
 

@@ -9,6 +9,7 @@ import (
 
 	"github.com/sosheskaz/swys/cmd/internal/cli/artifact"
 	"github.com/sosheskaz/swys/cmd/internal/cli/certinput"
+	"github.com/sosheskaz/swys/cmd/internal/cli/tlsconfig"
 )
 
 const certCADataFlagName = "ca-data"
@@ -27,6 +28,9 @@ func addCertificateCAFlags(cmd *cobra.Command) {
 }
 
 func validateCertificateCAFlags(cmd *cobra.Command) error {
+	if _, err := tlsconfig.CAPath(cmd); err != nil {
+		return fmt.Errorf("%w: %w", errInvalidCertificateFlags, err)
+	}
 	data, err := cmd.Flags().GetString(certCADataFlagName)
 	if err != nil {
 		return fmt.Errorf("read ca-data flag: %w", err)
@@ -75,9 +79,9 @@ type certificateTrust struct {
 }
 
 func certVerificationRoots(cmd *cobra.Command, nonterminal []*x509.Certificate) (certificateTrust, error) {
-	caPath, err := cmd.Flags().GetString("ca")
+	caPath, err := tlsconfig.CAPath(cmd)
 	if err != nil {
-		return certificateTrust{}, fmt.Errorf("read ca flag: %w", err)
+		return certificateTrust{}, err
 	}
 	caData, err := cmd.Flags().GetString(certCADataFlagName)
 	if err != nil {

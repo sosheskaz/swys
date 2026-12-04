@@ -48,6 +48,20 @@ func SkipVerifyFlag(flags *pflag.FlagSet) string {
 // ErrClientKeyMismatch identifies a client certificate whose public key differs from --key.
 var ErrClientKeyMismatch = errors.New("TLS client certificate and private key do not match")
 
+var errEmptyCAPath = errors.New("--ca requires a path or -")
+
+// CAPath returns an empty path only when no custom CA was selected.
+func CAPath(cmd *cobra.Command) (string, error) {
+	path, err := cmd.Flags().GetString(CAFlagName)
+	if err != nil {
+		return "", fmt.Errorf("read ca flag: %w", err)
+	}
+	if path == "" && cmd.Flags().Changed(CAFlagName) {
+		return "", errEmptyCAPath
+	}
+	return path, nil
+}
+
 // AddRootCAs replaces config.RootCAs only when --ca supplies a custom bundle.
 func AddRootCAs(cmd *cobra.Command, config *tls.Config) error {
 	roots, configured, err := CAPoolFromCommand(cmd)
@@ -63,9 +77,9 @@ func AddRootCAs(cmd *cobra.Command, config *tls.Config) error {
 // CAPoolFromCommand loads --ca, optionally adding system roots for --system-ca.
 // The boolean is false when --ca is absent, leaving the caller's trust policy intact.
 func CAPoolFromCommand(cmd *cobra.Command) (*x509.CertPool, bool, error) {
-	caPath, err := cmd.Flags().GetString(CAFlagName)
+	caPath, err := CAPath(cmd)
 	if err != nil {
-		return nil, false, fmt.Errorf("read ca flag: %w", err)
+		return nil, false, err
 	}
 	if caPath == "" {
 		return nil, false, nil
