@@ -21,6 +21,7 @@ import (
 
 	externalDNS "codeberg.org/miekg/dns"
 	"codeberg.org/miekg/dns/dnsutil"
+	"golang.org/x/net/dns/dnsmessage"
 
 	"github.com/sosheskaz/swys/internal/netconn"
 )
@@ -87,6 +88,7 @@ type SystemResolver interface {
 }
 
 // PlaintextExchange exchanges a DNS message over UDP or TCP.
+// Received wire messages retain their original bytes in Msg.Data for question validation.
 type PlaintextExchange func(context.Context, *externalDNS.Msg, Transport, string) (*externalDNS.Msg, error)
 
 // Dependencies supplies host and network integrations.
@@ -462,10 +464,29 @@ func validateResponse(q, r *externalDNS.Msg) error {
 		return ErrResponseMismatch
 	}
 	a, b := q.Question[0], r.Question[0]
-	if !strings.EqualFold(a.Header().Name, b.Header().Name) || externalDNS.RRToType(a) != externalDNS.RRToType(b) || a.Header().Class != b.Header().Class {
+	if externalDNS.RRToType(a) != externalDNS.RRToType(b) || a.Header().Class != b.Header().Class ||
+		!matchesQuestionName(a.Header().Name, b.Header().Name, r.Data) {
+
 		return ErrResponseMismatch
 	}
 	return nil
+}
+
+func matchesQuestionName(query, reply string, wire []byte) bool {
+	if !dnsutil.IsFqdn(reply) || !externalDNS.EqualName(query, reply) {
+		return false
+	}
+	if wire == nil {
+		return true
+	}
+	// Our query encoder uses every dot as a label separator. dnsmessage rejects a
+	// dot inside a wire label, which the record decoder flattens into the same text.
+	var parser dnsmessage.Parser
+	if _, err := parser.Start(wire); err != nil {
+		return false
+	}
+	question, err := parser.Question()
+	return err == nil && question.Name.String() == reply
 }
 
 func makeResult(q *Request, server string, t Transport, r *externalDNS.Msg) Result {
