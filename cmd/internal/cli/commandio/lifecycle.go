@@ -6,6 +6,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/sosheskaz/swys/cmd/internal/cli/encoding"
+	"github.com/sosheskaz/swys/cmd/internal/cli/flagcompletion"
 	"github.com/sosheskaz/swys/cmd/internal/cli/presentation"
 )
 
@@ -29,8 +30,9 @@ type Behavior struct {
 
 // Lifecycle binds command-specific behavior to one Cobra command tree.
 type Lifecycle struct {
-	behaviors   map[*cobra.Command]Behavior
-	completions []func(*cobra.Command, []string)
+	behaviors       map[*cobra.Command]Behavior
+	completions     []func(*cobra.Command, []string)
+	FlagCompletions flagcompletion.Mode
 }
 
 // RegisterCompletion adds a callback run before shell completion.

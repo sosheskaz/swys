@@ -14,6 +14,8 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	rootcmd "github.com/sosheskaz/swys/cmd"
 )
 
 func TestExampleHTTPJSONFileCompletion(t *testing.T) {
@@ -221,7 +223,7 @@ func TestHTTPFishCompletionHelper(t *testing.T) {
 	if separator < 0 {
 		os.Exit(2)
 	}
-	command := newRootCmd()
+	command := rootcmd.NewCommandWithCompletions()
 	command.SetArgs(os.Args[separator+1:])
 	if err := command.Execute(); err != nil {
 		os.Exit(1)

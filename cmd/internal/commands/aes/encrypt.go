@@ -7,9 +7,10 @@ import (
 	"github.com/sosheskaz/swys/internal/crypter"
 )
 
-func newEncryptCmd() *cobra.Command {
+func newEncryptCmd(lifecycle *commandio.Lifecycle) *cobra.Command {
 	cmd := commandio.BinaryOutputCommand(&cobra.Command{
-		Use: "encrypt [plaintext]", Short: "Encrypt using OpenPGP or Tink streaming AES",
+		Annotations: lifecycle.FlagCompletions.Annotations(),
+		Use:         "encrypt [plaintext]", Short: "Encrypt using OpenPGP or Tink streaming AES",
 		Aliases: []string{"enc", "e"},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			input, err := commandio.CommandInput(cmd, args)
