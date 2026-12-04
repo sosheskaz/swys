@@ -40,7 +40,8 @@ available local IPv4 and IPv6 addresses.`,
 	command.Flags().BoolP(netProtocolTLS, "T", false, "use a verified TLS stream instead of TCP")
 	command.Flags().Lookup(netCloseWriteFlagName).Usage += netStreamOnlyHelp
 	command.Flags().Lookup(netDuplexFlagName).Usage += netStreamOnlyHelp
-	command.Flags().Lookup(netWaitFlagName).Usage += " (TCP/TLS only; UDP listener uses --connect-timeout)"
+	command.Flags().Lookup(netWaitFlagName).Usage = "maximum TCP/TLS drain time after input EOF or from stream setup with --recv-only " +
+		"(0 waits indefinitely, expiry returns an error with partial output preserved, UDP uses --connect-timeout)"
 	command.Flags().BoolP(netRecvOnlyFlagName, "r", false, "receive peer data without reading or sending input (TCP/TLS only)")
 	command.Flags().String(tlsconfig.CertFlagName, "", "TLS server certificate chain PEM path (TLS only; required)")
 	command.Flags().StringP(tlsconfig.KeyFlagName, "k", "", "TLS server private key path (TLS only; required)")

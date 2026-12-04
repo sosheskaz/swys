@@ -233,27 +233,34 @@ func TestNetListenTCPCloseWriteSignalsInputEOF(t *testing.T) {
 
 func TestNetListenTCPDrainTimeoutPreservesPartialOutput(t *testing.T) {
 	t.Parallel()
-	run := startExampleListenCommand(
-		t,
-		strings.NewReader(""),
-		"net", "listen", "127.0.0.1:0",
-		"--verbose",
-		"--wait", "50ms",
-	)
-	address := readExampleListeningAddress(t, run.stderr, "listening tcp ")
-	stderr := drainExampleStderr(run.stderr)
-	connection := dialListenTestTCP(t, address)
-	if _, err := io.WriteString(connection, "partial response"); err != nil {
-		t.Fatal(err)
+	for _, test := range []struct {
+		name string
+		args []string
+	}{
+		{name: "after input EOF"},
+		{name: "receive only", args: []string{"--recv-only"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			args := append([]string{"net", "listen", "127.0.0.1:0", "--verbose", "--wait", "200ms"}, test.args...)
+			run := startExampleListenCommand(t, strings.NewReader(""), args...)
+			address := readExampleListeningAddress(t, run.stderr, "listening tcp ")
+			stderr := drainExampleStderr(run.stderr)
+			connection := dialListenTestTCP(t, address)
+			t.Cleanup(func() { closeListenTestTCP(t, connection) })
+			_, err := io.WriteString(connection, "partial response")
+			require.NoError(t, err)
+
+			select {
+			case err := <-run.done:
+				require.ErrorIs(t, err, netconn.ErrDrainTimeout)
+			case <-time.After(3 * time.Second):
+				t.Fatal("listener did not return when its drain timeout expired")
+			}
+			assert.Equal(t, "partial response", run.stdout.String())
+			<-stderr
+		})
 	}
-	if err := <-run.done; !errors.Is(err, netconn.ErrDrainTimeout) {
-		t.Fatalf("error = %v, want drain timeout", err)
-	}
-	if got := run.stdout.String(); got != "partial response" {
-		t.Fatalf("listener output = %q, want preserved partial response", got)
-	}
-	closeListenTestTCP(t, connection)
-	<-stderr
 }
 
 func TestNetListenTCPZeroWaitDrainsUntilPeerCloses(t *testing.T) {
