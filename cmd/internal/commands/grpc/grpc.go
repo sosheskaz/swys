@@ -25,6 +25,9 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
+	grpcencoding "google.golang.org/grpc/encoding"
+	grpcproto "google.golang.org/grpc/encoding/proto"
+	"google.golang.org/grpc/mem"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/peer"
 	reflectionv1 "google.golang.org/grpc/reflection/grpc_reflection_v1"
@@ -400,6 +403,7 @@ func prepareGRPC(cmd *cobra.Command, args []string, options *grpcOptions) (*grpc
 		grpc.Peer(&remotePeer),
 		grpc.MaxCallSendMsgSize(options.maxMessageSize),
 		grpc.MaxCallRecvMsgSize(options.maxMessageSize),
+		grpc.ForceCodecV2(grpcResponseCodec{CodecV2: grpcencoding.GetCodecV2(grpcproto.Name), types: types}),
 	)
 	details := grpcCallDetails{header: header, trailer: trailer, peer: remotePeer, status: status.Convert(err)}
 	applyGRPCTLSCapture(&details, tlsCapture)
@@ -429,6 +433,29 @@ func prepareGRPC(cmd *cobra.Command, args []string, options *grpcOptions) (*grpc
 		result.diagnostics = grpcDiagnostics(options, details)
 	}
 	return result, nil
+}
+
+// grpcResponseCodec keeps protobuf request marshaling and resolves extensions in
+// the unary response against the descriptors selected for this call.
+type grpcResponseCodec struct {
+	grpcencoding.CodecV2
+	types *dynamicpb.Types
+}
+
+// Name leaves the wire subtype empty so ForceCodecV2 preserves application/grpc.
+func (grpcResponseCodec) Name() string { return "" }
+
+// Unmarshal uses the call's resolver for dynamic replies and the stock codec's buffer lifetime.
+//
+//nolint:wrapcheck // gRPC wraps codec errors with decoding context and an RPC status.
+func (codec grpcResponseCodec) Unmarshal(data mem.BufferSlice, value any) error {
+	response, ok := value.(*dynamicpb.Message)
+	if !ok {
+		return codec.CodecV2.Unmarshal(data, value)
+	}
+	buf := data.MaterializeToBuffer(mem.DefaultBufferPool())
+	defer buf.Free()
+	return (proto.UnmarshalOptions{Resolver: codec.types}).Unmarshal(buf.ReadOnlyData(), response)
 }
 
 func requireUnaryGRPCMethod(method protoreflect.MethodDescriptor, selector string) error {
