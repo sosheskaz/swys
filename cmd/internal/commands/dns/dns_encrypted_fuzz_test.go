@@ -2,6 +2,7 @@ package dns_test
 
 import (
 	"bufio"
+	"context"
 	"crypto/tls"
 	"encoding/binary"
 	"errors"
@@ -79,7 +80,7 @@ func FuzzEncryptedDNSEndpointNormalization(f *testing.F) {
 		case 10:
 			endpoint = "@" + url.QueryEscape(token) + "@127.0.0.1"
 		}
-		args := []string{"dns", endpoint, "example.test", "--select", "values", "--timeout", "1s"}
+		args := []string{"dns", endpoint, "example.test", "--select", "values"}
 		if mode%11 < 7 {
 			args = append(args, "--ca", identity.caCertPath)
 		}
@@ -115,7 +116,7 @@ func FuzzEncryptedDNSDoTFrameLengths(f *testing.F) {
 		outputPath := writeExistingDNSOutput(t)
 		_, _, err := executeRootStreams(t,
 			"dns", endpoint, "example.test", "--ca", identity.caCertPath,
-			"--select", "values", "--output", outputPath, "--timeout", "1s")
+			"--select", "values", "--output", outputPath)
 		if delta == 0 && !corrupt {
 			if err != nil {
 				t.Fatal(err)
@@ -128,6 +129,9 @@ func FuzzEncryptedDNSDoTFrameLengths(f *testing.F) {
 		}
 		if err == nil {
 			t.Fatalf("invalid frame delta=%d corrupt=%t succeeded", delta, corrupt)
+		}
+		if isDNSFuzzTimeout(err) {
+			t.Fatalf("invalid frame delta=%d corrupt=%t timed out: %v", delta, corrupt, err)
 		}
 		assertExistingDNSOutput(t, outputPath)
 	})
@@ -182,7 +186,7 @@ func FuzzEncryptedDNSDoHResponseBoundaries(f *testing.F) {
 		outputPath := writeExistingDNSOutput(t)
 		_, _, err := executeRootStreams(t,
 			"dns", endpoint, "example.test", "--ca", identity.caCertPath,
-			"--select", "values", "--output", outputPath, "--timeout", "1s")
+			"--select", "values", "--output", outputPath)
 		if size <= dns.MaxMsgSize && !truncated {
 			if err != nil {
 				t.Fatal(err)
@@ -196,8 +200,17 @@ func FuzzEncryptedDNSDoHResponseBoundaries(f *testing.F) {
 		if err == nil {
 			t.Fatalf("size=%d truncated=%t succeeded", size, truncated)
 		}
+		if isDNSFuzzTimeout(err) {
+			t.Fatalf("size=%d truncated=%t timed out: %v", size, truncated, err)
+		}
 		assertExistingDNSOutput(t, outputPath)
 	})
+}
+
+func isDNSFuzzTimeout(err error) bool {
+	var networkError net.Error
+	return errors.Is(err, context.DeadlineExceeded) ||
+		(errors.As(err, &networkError) && networkError.Timeout())
 }
 
 //nolint:gocritic // Identity is immutable fixture state.
