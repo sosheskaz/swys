@@ -3,7 +3,7 @@ module github.com/sosheskaz/swys
 go 1.27.4
 
 require (
-	codeberg.org/miekg/dns v0.6.148
+	codeberg.org/miekg/dns v0.6.152
 	connectrpc.com/connect/v2 v2.0.2
 	connectrpc.com/grpcreflect/v2 v2.0.0
 	github.com/ProtonMail/go-crypto v1.5.2
