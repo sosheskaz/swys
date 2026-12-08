@@ -20,3 +20,4 @@ coverage-base.out
 .vscode/
 /.artifacts/bench/
 /.artifacts/completions/
+/.artifacts/vendor/
