@@ -10,6 +10,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/base64"
 	"encoding/binary"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -808,6 +809,49 @@ func TestDNSOverHTTPSRejectsEveryRedirectWithoutFollowing(t *testing.T) {
 		})
 	}
 	assert.Zero(t, targetHits.Load(), "redirect target hits")
+}
+
+func TestDNSOverHTTPSReportsRemainingTTL(t *testing.T) {
+	t.Parallel()
+
+	identity := newEncryptedDNSTestIdentity(t, []string{"localhost"}, nil)
+	for _, test := range []struct {
+		name string
+		ages []string
+		want uint32
+	}{
+		{"cached", []string{"25"}, 35},
+		{"expired", []string{"65"}, 0},
+		{"list uses first member", []string{", 20, 40"}, 40},
+		{"repeated fields", []string{"", "25"}, 35},
+		{"overflow", []string{"999999999999999999999"}, 0},
+		{"invalid first member", []string{"999999999999999999999s, 25"}, 60},
+		{"absent", nil, 60},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			server := startDoHTestServer(t, identity, false, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+				message, err := readDoHTestRequest(request)
+				if err != nil {
+					http.Error(writer, err.Error(), http.StatusBadRequest)
+					return
+				}
+				for _, field := range test.ages {
+					writer.Header().Add("Age", field)
+				}
+				writeDoHTestResponse(t, writer, standardDNSReply(message))
+			}))
+			stdout, _, err := executeRootStreams(t, "dns", server.endpoint("localhost", ""), "example.test", "--ca", identity.caCertPath, "--format", "json")
+			require.NoError(t, err)
+			var doc dnsJSONDocument
+			require.NoError(t, json.Unmarshal([]byte(stdout), &doc))
+			require.Len(t, doc.Results, 1)
+			require.Len(t, doc.Results[0].Answers, 1)
+			ttl := doc.Results[0].Answers[0].TTL
+			require.NotNil(t, ttl)
+			assert.Equal(t, test.want, *ttl)
+		})
+	}
 }
 
 func TestDNSOverHTTPSAcceptsSuccessfulStatuses(t *testing.T) {
