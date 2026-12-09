@@ -30,6 +30,8 @@ Multiple servers are queried in argument order, with a labeled report for each s
 
 Direct UDP retries a truncated response over TCP. A system lookup may follow operating-system search, hosts-file, or resolver policy that direct DNS bypasses.
 
+Direct replies must echo the question's name, type and class. Name matching preserves label boundaries and ignores differences in ASCII letter case.
+
 ## Use encrypted DNS
 
 Use a reachable DNS-over-TLS or DNS-over-HTTPS provider. Replace resolver.example with its hostname; the HTTPS path must be the provider's DNS query endpoint.

@@ -6,12 +6,12 @@ import (
 	"net"
 	"net/netip"
 	"strconv"
-	"strings"
 	"testing"
 
 	externalDNS "codeberg.org/miekg/dns"
 	"codeberg.org/miekg/dns/dnsutil"
 	"codeberg.org/miekg/dns/rdata"
+	"golang.org/x/net/dns/dnsmessage"
 
 	"github.com/sosheskaz/swys/internal/dnsquery"
 )
@@ -78,7 +78,12 @@ func FuzzResolveWireResponse(f *testing.F) {
 			}
 			return
 		}
-		if mismatch%8 != 0 {
+		var parser dnsmessage.Parser
+		if _, err := parser.Start(wire); err != nil {
+			t.Fatal(err)
+		}
+		wireQuestion, nameErr := parser.Question()
+		if mismatch%8 != 0 || nameErr != nil || wireQuestion.Name.String() != question.Header().Name {
 			if !errors.Is(resolveErr, dnsquery.ErrResponseMismatch) {
 				t.Fatalf("mismatch=%d error=%v, want ErrResponseMismatch", mismatch%8, resolveErr)
 			}
@@ -177,7 +182,7 @@ func mutateFuzzDNSResponse(response *externalDNS.Msg, mismatch uint8) {
 		response.Opcode = (response.Opcode + 1) & 0xf
 	case 5:
 		name := "mismatch.example."
-		if strings.EqualFold(response.Question[0].Header().Name, name) {
+		if externalDNS.EqualName(response.Question[0].Header().Name, name) {
 			name = "other-mismatch.example."
 		}
 		response.Question[0].Header().Name = name

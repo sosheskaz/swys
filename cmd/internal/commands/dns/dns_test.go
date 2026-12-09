@@ -1094,6 +1094,44 @@ func TestDNSDirectValuesAllowEmptyAnswers(t *testing.T) {
 	}
 }
 
+func TestDNSDirectMatchesQuestionLabels(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		name     string
+		query    string
+		wireName string
+		match    bool
+	}{
+		{"ASCII case and identical non-ASCII octets", "café.test", "\x05CAFé\x04TEST\x00", true},
+		{"different non-ASCII octets", "café.test", "\x05CAFÉ\x04test\x00", false},
+		{"dot within one label", "shop.web.test", "\x08shop.web\x04test\x00", false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			root := newRootCmdWithDNSDependencies(dnsquery.Dependencies{
+				PlaintextExchange: func(_ context.Context, request *dns.Msg, _ dnsquery.Transport, _ string) (*dns.Msg, error) {
+					reply := replyFor(request)
+					require.NoError(t, reply.Pack())
+					// Keep the reply header, QTYPE and QCLASS around the fixture's wire QNAME.
+					wire := append([]byte(nil), reply.Data[:dns.MsgHeaderSize]...)
+					wire = append(wire, test.wireName...)
+					wire = append(wire, reply.Data[len(reply.Data)-4:]...)
+					response := &dns.Msg{Data: wire}
+					require.NoError(t, response.Unpack())
+					return response, nil
+				},
+			})
+			_, _, err := executeRootCommandStreams(t, root, "dns", "@192.0.2.53", test.query)
+			if test.match {
+				require.NoError(t, err)
+			} else {
+				require.ErrorIs(t, err, dnsquery.ErrResponseMismatch)
+			}
+		})
+	}
+}
+
 func TestDNSDirectRejectsMismatchedResponse(t *testing.T) {
 	t.Parallel()
 	root := newRootCmdWithDNSDependencies(dnsquery.Dependencies{
