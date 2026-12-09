@@ -34,6 +34,8 @@ source swys.fish
 
 Regenerate the script after changing the installed SwYS version. Completion reflects the installed command tree.
 
+When BASH_COMP_DEBUG_FILE is set, the generated scripts log completion steps and omit typed arguments and candidate values. Regenerate and reload an older script to use this behavior.
+
 ## Next steps
 
 ```sh

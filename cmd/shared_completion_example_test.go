@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -28,6 +29,96 @@ func TestExampleBashCompletionWritesFile(t *testing.T) {
 	script, err := os.ReadFile(outputPath)
 	require.NoError(t, err)
 	assert.Contains(t, string(script), "# bash completion V2 for swys")
+}
+
+func TestGeneratedBashCompletionDebugOmitsCommandLine(t *testing.T) {
+	t.Parallel()
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("Bash is unavailable")
+	}
+	script, _, err := executeRootStreams(t, "completion", "bash", "--no-descriptions")
+	require.NoError(t, err)
+	dir := t.TempDir()
+	scriptPath := filepath.Join(dir, "swys.bash")
+	debugPath := filepath.Join(dir, "completion.log")
+	require.NoError(t, os.WriteFile(scriptPath, []byte(script), 0o600))
+	// Supply the words normally set by bash-completion, then use the generated
+	// entry point and the real SwYS completion handler.
+	process := exec.CommandContext(t.Context(), bash, "--noprofile", "--norc", "-c", `
+source "$1" || exit
+swys() { "$TEST_BINARY" -test.run='^TestAESNetPipeCommandProcess$' -- "$@"; }
+_init_completion() {
+    words=(swys http --header X-Test:swys-completion-input --select bo)
+    cword=5
+    cur=bo
+}
+__start_swys
+printf '%s\n' "${COMPREPLY[@]}"
+`, "bash", scriptPath)
+	process.Env = append(os.Environ(), "TEST_BINARY="+os.Args[0], "SWYS_NET_PIPE_COMMAND_PROCESS=1",
+		"BASH_COMP_DEBUG_FILE="+debugPath)
+	output, err := process.Output()
+	require.NoError(t, err)
+	assert.Contains(t, strings.Fields(string(output)), "body")
+	debug, err := os.ReadFile(debugPath)
+	require.NoError(t, err)
+	assert.Contains(t, string(debug), "starting completion logic")
+	assert.NotContains(t, string(debug), "swys-completion-input")
+}
+
+func TestGeneratedCompletionDebugUsesStaticMessages(t *testing.T) {
+	t.Parallel()
+	for _, shell := range []string{"bash", "fish", "powershell", "zsh"} {
+		t.Run(shell, func(t *testing.T) {
+			t.Parallel()
+			script, _, err := executeRootStreams(t, "completion", shell)
+			require.NoError(t, err)
+			assert.Contains(t, script, "starting completion logic")
+			// Inspect the generated artifact even on hosts without this shell.
+			for line := range strings.Lines(script) {
+				if shell == "powershell" && strings.TrimSpace(line) == "$null" {
+					t.Fatal("bare $null emits a spurious pipeline object")
+				}
+				args, ok := strings.CutPrefix(strings.TrimSpace(line), "__swys_debug ")
+				if ok && strings.ContainsAny(args, "$`") {
+					t.Fatalf("debug message expands shell values: %s", args)
+				}
+			}
+		})
+	}
+}
+
+func TestGeneratedPowerShellCompletionEmitsOnlyCandidates(t *testing.T) {
+	t.Parallel()
+	shell, err := exec.LookPath("pwsh")
+	if err != nil {
+		shell, err = exec.LookPath("powershell")
+		if err != nil {
+			t.Skip("PowerShell is unavailable")
+		}
+	}
+	script, _, err := executeRootStreams(t, "completion", "powershell")
+	require.NoError(t, err)
+	dir := t.TempDir()
+	scriptPath := filepath.Join(dir, "completion.ps1")
+	debugPath := filepath.Join(dir, "completion.log")
+	require.NoError(t, os.WriteFile(scriptPath, []byte(script), 0o600))
+	process := exec.CommandContext(t.Context(), shell, "-NoProfile", "-NonInteractive", "-Command", `
+$ErrorActionPreference = 'Stop'
+. $env:SWYS_COMPLETION_SCRIPT
+function swys { 'body'; ':4' }
+function Get-PSReadLineKeyHandler { [pscustomobject]@{Key='Tab'; Function='TabCompleteNext'} }
+$line = 'swys http --header X-Test:swys-completion-input --select bo'
+$ast = [System.Management.Automation.Language.Parser]::ParseInput($line, [ref]$null, [ref]$null)
+$commandAst = $ast.EndBlock.Statements[0].PipelineElements[0]
+$items = @(& ${__swysCompleterBlock} 'bo' $commandAst $line.Length)
+if ($items.Count -ne 1 -or $items[0].CompletionText -ne 'body') { exit 1 }
+if ((Get-Content $env:BASH_COMP_DEBUG_FILE -Raw).Contains('swys-completion-input')) { exit 2 }
+`)
+	process.Env = append(os.Environ(), "SWYS_COMPLETION_SCRIPT="+scriptPath, "BASH_COMP_DEBUG_FILE="+debugPath)
+	output, err := process.CombinedOutput()
+	require.NoError(t, err, "%s", output)
 }
 
 func TestExampleSharedPermissionCompletion(t *testing.T) {
