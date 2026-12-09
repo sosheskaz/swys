@@ -16,6 +16,7 @@ on:
       - skills/**
       - cmd/internal/commands/skill/**
       - .config/mise/tasks/test/release
+      - .config/mise/tasks/test/source-archive
       - .config/mise/tasks/build/notices
       - LICENSE
       - LICENSING.md
@@ -64,3 +65,6 @@ jobs:
 
       - name: Verify packaged notices, skill, and host binary
         run: mise run test:release
+
+      - name: Build and test the source archive offline
+        run: mise run test:source-archive

@@ -11,6 +11,9 @@ before:
       go run . completion bash > .artifacts/completions/swys.bash &&
       go run . completion zsh > .artifacts/completions/swys.zsh &&
       go run . completion fish > .artifacts/completions/swys.fish'
+    # For the source archive below. Written outside vendor/ so the release
+    # builds themselves stay in module mode.
+    - go mod vendor -o .artifacts/vendor
 
 builds:
   - binary: swys
@@ -57,6 +60,19 @@ archives:
     format_overrides:
       - goos: windows
         formats: [zip]
+
+# An offline-buildable source archive for distribution packaging, whose
+# builders have no network: the git tree plus vendor/. Listed in the checksums
+# file. sosheskaz/ubuntu-backports pins it by digest and uses it as the
+# .orig tarball for ppa:sosheskaz/ppa; Renovate finds the next release's
+# digest by replacing the version in the file name, so keep the version in it.
+source:
+  enabled: true
+  name_template: "{{ .ProjectName }}_{{ .Version }}_source"
+  prefix_template: "{{ .ProjectName }}-{{ .Version }}/"
+  files:
+    - src: .artifacts/vendor
+      dst: vendor
 
 changelog:
   sort: asc

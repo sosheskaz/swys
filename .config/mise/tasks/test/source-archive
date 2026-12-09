@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+#MISE description="Build and test the snapshot's source archive offline, as distribution builders do"
+# Run after `goreleaser release --snapshot`. Distribution builders such as
+# Launchpad's have no network, so the archive's vendor/ alone must satisfy
+# every import of the build and of the tests.
+set -euo pipefail
+
+archive=$(jq -er '
+  [.[] | select(.type == "Source")]
+  | if length == 1 then .[0].path else error("expected one source archive") end
+' dist/artifacts.json)
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT
+tar -xzf "$archive" -C "$scratch"
+mapfile -t roots < <(find "$scratch" -mindepth 1 -maxdepth 1)
+if ((${#roots[@]} != 1)) || [[ ! -f ${roots[0]}/go.mod ]]; then
+  printf '%s: expected a single top-level directory holding go.mod\n' "$archive" >&2
+  exit 1
+fi
+
+# An empty module cache and no proxy: anything missing from vendor/ fails.
+export GOFLAGS=-mod=vendor GOPROXY=off GOTOOLCHAIN=local GOWORK=off
+export GOMODCACHE="$scratch/modcache"
+cd "${roots[0]}"
+go build -trimpath -o "$scratch/bin/" .
+go test ./...
+for binary in "$scratch"/bin/*; do "$binary" --version; done
+printf 'Source archive builds and tests offline: %s\n' "$archive"
