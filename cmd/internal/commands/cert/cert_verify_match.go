@@ -273,7 +273,7 @@ func prepareCertVerifyReport(cmd *cobra.Command, input io.Reader) (certificateRe
 		Details:      details,
 		Fingerprints: map[string]string{
 			"certificate_sha256_fingerprint": fingerprint(certificates[0].Raw),
-			"public_key_sha256_fingerprint":  publicKeyFingerprint(certificates[0].PublicKey),
+			"public_key_sha256_fingerprint":  fingerprint(certificates[0].RawSubjectPublicKeyInfo),
 		},
 	}
 	return report, verified, nil
@@ -670,14 +670,6 @@ func encodeCertificateReport(cmd *cobra.Command, report certificateReport) ([]by
 	}
 	printer.Fields(fields)
 	return []byte(output.String()), printer.Err()
-}
-
-func publicKeyFingerprint(public any) string {
-	der, err := x509.MarshalPKIXPublicKey(public)
-	if err != nil {
-		return "unavailable"
-	}
-	return fingerprint(der)
 }
 
 func fingerprint(data []byte) string {

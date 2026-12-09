@@ -10,6 +10,7 @@ import (
 	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/x509"
+	"encoding/asn1"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -223,7 +224,7 @@ func ParseKey(data []byte) (*Key, error) {
 	if bytes.HasPrefix(trimmed, []byte("-----BEGIN ")) {
 		return parsePEMKey(trimmed)
 	}
-	key, derErr := parseDERKey(data)
+	key, derErr := parseDERKey(data, derKeyParsers...)
 	if derErr == nil {
 		return key, nil
 	}
@@ -422,42 +423,42 @@ func parsePEMKey(data []byte) (*Key, error) {
 		return nil, ErrEncryptedPrivateKey
 	}
 
-	var (
-		material any
-		err      error
-	)
-	switch block.Type {
-	case "PRIVATE KEY":
-		material, err = x509.ParsePKCS8PrivateKey(block.Bytes)
-	case "RSA PRIVATE KEY":
-		material, err = x509.ParsePKCS1PrivateKey(block.Bytes)
-	case "EC PRIVATE KEY":
-		material, err = x509.ParseECPrivateKey(block.Bytes)
-	case "PUBLIC KEY":
-		material, err = x509.ParsePKIXPublicKey(block.Bytes)
-	default:
-		return nil, fmt.Errorf("%w %q; expected PRIVATE KEY, RSA PRIVATE KEY, EC PRIVATE KEY, or PUBLIC KEY", ErrUnexpectedKeyPEMType, block.Type)
+	for _, parser := range derKeyParsers {
+		if parser.pemType == block.Type {
+			return parseDERKey(block.Bytes, parser)
+		}
 	}
-	if err != nil {
-		return nil, fmt.Errorf("%w: parse %s: %w", ErrMalformedKey, block.Type, err)
-	}
-	return NewKey(material)
+	return nil, fmt.Errorf("%w %q; expected PRIVATE KEY, RSA PRIVATE KEY, EC PRIVATE KEY, or PUBLIC KEY", ErrUnexpectedKeyPEMType, block.Type)
 }
 
-func parseDERKey(data []byte) (*Key, error) {
-	parsers := []struct {
-		parse func([]byte) (any, error)
-		name  string
-	}{
-		{name: "PKCS#8 private key", parse: x509.ParsePKCS8PrivateKey},
-		{name: "PKCS#1 RSA private key", parse: func(der []byte) (any, error) { return x509.ParsePKCS1PrivateKey(der) }},
-		{name: "SEC1 EC private key", parse: func(der []byte) (any, error) { return x509.ParseECPrivateKey(der) }},
-		{name: "PKIX public key", parse: x509.ParsePKIXPublicKey},
+type derKeyParser struct {
+	parse   func([]byte) (any, error)
+	pemType string
+	name    string
+}
+
+var derKeyParsers = []derKeyParser{
+	{pemType: "PRIVATE KEY", name: "PKCS#8 private key", parse: x509.ParsePKCS8PrivateKey},
+	{pemType: "RSA PRIVATE KEY", name: "PKCS#1 RSA private key", parse: func(der []byte) (any, error) { return x509.ParsePKCS1PrivateKey(der) }},
+	{pemType: "EC PRIVATE KEY", name: "SEC1 EC private key", parse: func(der []byte) (any, error) { return x509.ParseECPrivateKey(der) }},
+	{pemType: "PUBLIC KEY", name: "PKIX public key", parse: x509.ParsePKIXPublicKey},
+}
+
+func parseDERKey(data []byte, parsers ...derKeyParser) (*Key, error) {
+	var object asn1.RawValue
+	rest, err := asn1.Unmarshal(data, &object)
+	if err != nil {
+		return nil, fmt.Errorf("%w: parse key DER: %w", ErrMalformedKey, err)
 	}
 	parseErrors := make([]error, 0, len(parsers))
 	for _, parser := range parsers {
-		material, err := parser.parse(data)
+		material, err := parser.parse(object.FullBytes)
 		if err == nil {
+			// Some x509 key parsers accept trailing bytes. Check only after
+			// recognizing a key so other inputs can still be tried as OpenSSH.
+			if len(rest) != 0 {
+				return nil, ErrTrailingKeyData
+			}
 			return NewKey(material)
 		}
 		parseErrors = append(parseErrors, fmt.Errorf("parse as %s: %w", parser.name, err))

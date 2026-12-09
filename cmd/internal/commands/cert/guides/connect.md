@@ -45,6 +45,9 @@ swys cert connect example.com:443 --select 0 -f pem -e base64
 
 ## Inspect details or use JSON
 
+The public-key fingerprint is the SHA-256 digest of the certificate's encoded
+SubjectPublicKeyInfo. JSON also includes those bytes in **public_key_base64**.
+
 ```sh
 swys cert connect example.com:443 --select fullchain -f text
 swys cert connect example.com:443 --select root -f json
