@@ -29,6 +29,8 @@ swys http https://api.example.test/items -X PUT -d 'literal body'
 
 The --connect-timeout (-c) option bounds connection setup and TLS handshaking, with a ten-second default. The --timeout (-t) option bounds the whole request, including upload and response transfer; zero, the default, disables it.
 
+SwYS follows redirects by default. A 307 or 308 preserves the current method and body. If that hop still needs a body streamed from stdin, SwYS writes the redirect response and returns an error. Once a 301, 302, or 303 drops the body, later redirects continue without it. File and multipart uploads reopen their files only for a replay. Use --follow=false to return the first response.
+
 Tracing writes connection and timing diagnostics to stderr, leaving ordinary body output on stdout. TLS verification is enabled by default; use custom trust settings for private services instead of disabling verification when possible. --insecure-no-verify lets a request proceed when the certificate or hostname fails verification, and --trace still reports the result, including against --ca. --insecure enables every insecure carve-out, including cleartext credentials.
 
 ## Authenticate
@@ -40,7 +42,9 @@ swys http https://api.example.test/items --auth-bearer-file token.txt
 swys http https://api.example.test/items --auth-basic-env API_CREDENTIALS
 ```
 
-These flags own the Authorization header, so an Authorization --header (-H) or credentials in the URL are rejected alongside them. Credentials require HTTPS: an http:// URL also needs --insecure-cleartext-auth or the --insecure umbrella. A redirect chain drops the credential once it leaves HTTPS or reaches a host other than the original host or its subdomains. An exact - reads the credential file from stdin when no body or TLS credential owns it.
+These flags own the Authorization header, so an Authorization --header (-H) or credentials in the URL are rejected alongside them. Sending a flag-supplied credential over HTTP requires --insecure-cleartext-auth or --insecure. An exact - reads the credential file from stdin when no body or TLS credential owns it.
+
+Redirects forward the original Authorization header only to the original host or its subdomains. Once a redirect leaves HTTPS, SwYS omits Authorization and URL credentials for the rest of the chain. This also protects Authorization supplied with --header (-H).
 
 ## Compose the response
 

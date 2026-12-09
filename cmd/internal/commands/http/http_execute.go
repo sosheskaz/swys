@@ -8,7 +8,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"slices"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -38,14 +37,8 @@ func executeHTTPRequest(cmd *cobra.Command, options *httpOptions, prepared *http
 	stopBodyClose := closeHTTPBodyOnCancellation(request.Context(), prepared.body)
 	roundTripper, trace := httpTracingTransport(transport, options.trace)
 
-	checkRedirect, redirectError := httpRedirectChecker(options, prepared.authorized)
-	client := &http.Client{
-		Transport:     roundTripper,
-		CheckRedirect: checkRedirect,
-	}
-
-	response, requestErr := client.Do(request)
-	pendingErr := httpPendingError(options, response, errors.Join(redirectError(), requestErr))
+	response, requestErr := doHTTPWithRedirects(request, roundTripper, options)
+	pendingErr := httpPendingError(options, response, requestErr)
 	renderErr := writeHTTPResponse(cmd, options, request, response, pendingErr, trace)
 	var responseCloseErr error
 	if response != nil && response.Body != nil {
@@ -111,8 +104,48 @@ func httpTracingTransport(transport *http.Transport, enabled bool) (http.RoundTr
 	}), trace
 }
 
-func httpRedirectChecker(options *httpOptions, authorized bool) (func(*http.Request, []*http.Request) error, func() error) {
+func doHTTPWithRedirects(request *http.Request, transport http.RoundTripper, options *httpOptions) (*http.Response, error) {
+	getBody := request.GetBody
+	checkRedirect, redirectError := httpRedirectChecker(options, getBody != nil)
+	client := &http.Client{Transport: transport, CheckRedirect: checkRedirect}
+
+	if request.Body != nil && request.Body != http.NoBody {
+		// net/http consults the initial GetBody even after a hop drops the body,
+		// and calls it before CheckRedirect. Plan hops without opening a source.
+		request = request.WithContext(request.Context())
+		request.GetBody = func() (io.ReadCloser, error) { return &httpPendingReplay{http.NoBody}, nil }
+		client.Transport = httpReplayTransport(transport, getBody)
+	}
+	response, err := client.Do(request)
+	return response, errors.Join(redirectError(), err)
+}
+
+// httpPendingReplay stays empty until the redirect passes policy. The client
+// and transport can then both close the same upload, including on early responses.
+type httpPendingReplay struct{ io.ReadCloser }
+
+func httpReplayTransport(transport http.RoundTripper, getBody func() (io.ReadCloser, error)) http.RoundTripper {
+	return httpRoundTripperFunc(func(hop *http.Request) (*http.Response, error) {
+		if hop.GetBody == nil { // net/http dropped the body on an earlier hop.
+			return transport.RoundTrip(hop)
+		}
+		wire := hop.WithContext(hop.Context())
+		// Transport retries must see the source's actual replay capability.
+		wire.GetBody = getBody
+		if pending, ok := wire.Body.(*httpPendingReplay); ok {
+			body, err := getBody()
+			if err != nil {
+				return nil, fmt.Errorf("replay HTTP request body: %w", err)
+			}
+			pending.ReadCloser = body
+		}
+		return transport.RoundTrip(wire)
+	})
+}
+
+func httpRedirectChecker(options *httpOptions, replayable bool) (func(*http.Request, []*http.Request) error, func() error) {
 	var redirectErr error
+	var leftTLS bool
 	checker := func(request *http.Request, via []*http.Request) error {
 		if !options.follow {
 			return http.ErrUseLastResponse
@@ -121,47 +154,26 @@ func httpRedirectChecker(options *httpOptions, authorized bool) (func(*http.Requ
 			redirectErr = fmt.Errorf("%w: maximum of %d redirects exceeded", errHTTPRedirect, options.maxRedirects)
 			return http.ErrUseLastResponse
 		}
-		if authorized && httpRedirectLeftTLS(request, via) {
+		if request.GetBody != nil && !replayable {
+			redirectErr = fmt.Errorf("%w: %s response requires replaying a non-replayable request body",
+				errHTTPRedirect, asym.EscapeDiagnosticValue(request.Response.Status))
+			return http.ErrUseLastResponse
+		}
+		// Go copies initial headers onto subsequent hops and can synthesize
+		// Authorization from URL userinfo after CheckRedirect returns.
+		leftTLS = leftTLS || via[len(via)-1].URL.Scheme == httpsScheme && request.URL.Scheme != httpsScheme
+		if leftTLS {
 			request.Header.Del("Authorization")
+			request.URL.User = nil
 		}
 		return nil
 	}
 	return checker, func() error { return redirectErr }
 }
 
-// httpRedirectLeftTLS reports whether an HTTPS chain reached cleartext at any hop.
-// net/http copies the initial headers onto every hop and strips credentials only
-// on a hostname change, so the whole chain is checked each time.
-func httpRedirectLeftTLS(request *http.Request, via []*http.Request) bool {
-	if via[0].URL.Scheme != httpsScheme {
-		return false
-	}
-	return request.URL.Scheme != httpsScheme || slices.ContainsFunc(via[1:], func(hop *http.Request) bool {
-		return hop.URL.Scheme != httpsScheme
-	})
-}
-
 func httpPendingError(options *httpOptions, response *http.Response, pendingErr error) error {
-	if pendingErr == nil && options.follow && responseHasUnfollowedBodyRedirect(response) {
-		pendingErr = fmt.Errorf(
-			"%w: %s response requires replaying a non-replayable request body",
-			errHTTPRedirect,
-			asym.EscapeDiagnosticValue(response.Status),
-		)
-	}
 	if response != nil && options.fail && response.StatusCode >= http.StatusBadRequest && response.StatusCode <= 599 {
 		pendingErr = errors.Join(pendingErr, fmt.Errorf("%w: %s", errHTTPStatus, asym.EscapeDiagnosticValue(response.Status)))
 	}
 	return pendingErr
-}
-
-func responseHasUnfollowedBodyRedirect(response *http.Response) bool {
-	if response == nil || response.Request == nil || response.Header.Get("Location") == "" {
-		return false
-	}
-	if response.StatusCode != http.StatusTemporaryRedirect && response.StatusCode != http.StatusPermanentRedirect {
-		return false
-	}
-	request := response.Request
-	return request.Body != nil && request.Body != http.NoBody && request.GetBody == nil
 }
