@@ -37,6 +37,9 @@ func AddArtifactEncodingFlags(cmd *cobra.Command, applicable func(*cobra.Command
 // ValidateArtifactSources rejects codecs and competing stdin owners before artifact I/O.
 // Each family supplies its effective payload ownership and its validation error identity.
 func ValidateArtifactSources(cmd *cobra.Command, applicable, payloadStdin bool, invalid error) error {
+	if _, err := CAPath(cmd); err != nil {
+		return fmt.Errorf("%w: %w", invalid, err)
+	}
 	owner := ""
 	if payloadStdin {
 		owner = "payload"
