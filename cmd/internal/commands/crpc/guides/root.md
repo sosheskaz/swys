@@ -112,8 +112,10 @@ requested symbol and imports, not every service. Connect-Go servers accept it;
 for gRPC-only servers, use swys grpc instead.
 --reflection-timeout defaults to 10 seconds for the whole lookup, including
 stream completion; it is separate from the invocation timeout. Schemas have
-independent limits of 16 MiB of descriptors, 1,024 files, and 100 nested message
-levels. --max-message-size controls RPC payloads only.
+independent limits of 16 MiB of descriptors, 1,024 files, and 100 levels of
+declared messages, including the top-level message. The file count includes
+imports across reflection replies. SwYS checks file counts and nesting before
+decoding the descriptors. --max-message-size controls RPC payloads only.
 
 ## Build a request from the schema
 
