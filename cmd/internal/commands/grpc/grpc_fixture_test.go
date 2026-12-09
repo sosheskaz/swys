@@ -155,6 +155,8 @@ type grpcFixtureRecorder struct {
 	callMetadata           metadata.MD
 	reflectionMetadata     metadata.MD
 	callDeadline           time.Time
+	reflectionDeadline     time.Time
+	reflectionSeen         time.Time
 	mu                     sync.Mutex
 	acceptDelay            time.Duration
 	connections            int
@@ -233,9 +235,14 @@ func (recorder *grpcFixtureRecorder) recordReflectionContextDone() {
 	}
 }
 
-func (recorder *grpcFixtureRecorder) recordReflection(method string, md metadata.MD) {
+func (recorder *grpcFixtureRecorder) recordReflection(ctx context.Context, method string) {
+	seen := time.Now()
+	md, _ := metadata.FromIncomingContext(ctx)
+	deadline, _ := ctx.Deadline()
 	recorder.mu.Lock()
 	recorder.reflectionMetadata = copyGRPCFixtureMetadata(md)
+	recorder.reflectionDeadline = deadline
+	recorder.reflectionSeen = seen
 	if method == "/grpc.reflection.v1.ServerReflection/ServerReflectionInfo" {
 		recorder.v1ReflectionCalls++
 	} else {
@@ -256,6 +263,14 @@ func (recorder *grpcFixtureRecorder) lastCallDeadline() time.Time {
 	recorder.mu.Lock()
 	defer recorder.mu.Unlock()
 	return recorder.callDeadline
+}
+
+// lastReflectionDeadline returns the deadline the server derived from the last
+// reflection call's grpc-timeout on receipt, and when the fixture saw the call.
+func (recorder *grpcFixtureRecorder) lastReflectionDeadline() (time.Time, time.Time) {
+	recorder.mu.Lock()
+	defer recorder.mu.Unlock()
+	return recorder.reflectionDeadline, recorder.reflectionSeen
 }
 
 func (recorder *grpcFixtureRecorder) snapshot() (int, metadata.MD, metadata.MD) {
@@ -387,8 +402,7 @@ func startGRPCFixtureWithSchemaModeAt(
 			isReflection := info.FullMethod == "/grpc.reflection.v1.ServerReflection/ServerReflectionInfo" ||
 				info.FullMethod == "/grpc.reflection.v1alpha.ServerReflection/ServerReflectionInfo"
 			if isReflection {
-				md, _ := metadata.FromIncomingContext(stream.Context())
-				record.recordReflection(info.FullMethod, md)
+				record.recordReflection(stream.Context(), info.FullMethod)
 				if err := stream.SetHeader(metadata.Pairs("fixture-reflection-header", "seen")); err != nil {
 					return fmt.Errorf("set fixture reflection header: %w", err)
 				}

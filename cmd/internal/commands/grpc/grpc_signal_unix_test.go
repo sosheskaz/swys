@@ -68,6 +68,7 @@ func TestGRPCExecuteSignalsCancelBlockingInput(t *testing.T) {
 				command, stderr := newGRPCSignalHelperCommand(ctx, args...)
 
 				var writer io.WriteCloser
+				releaseFIFOPlaceholder := func() {}
 				if source == "stdin" {
 					stdin, err := command.StdinPipe()
 					if err != nil {
@@ -81,46 +82,18 @@ func TestGRPCExecuteSignalsCancelBlockingInput(t *testing.T) {
 					}
 					args = append(args, "--input", fifo)
 					command, stderr = newGRPCSignalHelperCommand(ctx, args...)
+					writer, releaseFIFOPlaceholder = openGRPCFIFOWriterBeforeReader(t, fifo)
 				}
+				t.Cleanup(func() {
+					if err := writer.Close(); err != nil && !errors.Is(err, os.ErrClosed) {
+						t.Errorf("close %s input writer: %v", source, err)
+					}
+				})
 				if err := command.Start(); err != nil {
 					t.Fatal(err)
 				}
 				defer killGRPCSignalHelper(t, command)
 
-				if source == "fifo" {
-					fifo := args[len(args)-1]
-					opened := make(chan struct {
-						file *os.File
-						err  error
-					}, 1)
-					go func() {
-						file, err := os.OpenFile(fifo, os.O_WRONLY, 0)
-						opened <- struct {
-							file *os.File
-							err  error
-						}{file: file, err: err}
-					}()
-					select {
-					case result := <-opened:
-						if result.err != nil {
-							t.Fatalf("open FIFO writer after reader handshake: %v", result.err)
-						}
-						writer = result.file
-					case <-time.After(8 * time.Second):
-						// Stop short of the helper's context so it can still dump its goroutines.
-						quitErr := command.Process.Signal(syscall.SIGQUIT)
-						waitErr := command.Wait()
-						t.Fatalf("gRPC process did not open FIFO input (SIGQUIT: %v, exit: %v); helper stderr:\n%s",
-							quitErr, waitErr, stderr.String())
-					}
-				}
-				t.Cleanup(func() {
-					if writer != nil {
-						if err := writer.Close(); err != nil && !errors.Is(err, os.ErrClosed) {
-							t.Errorf("close %s input writer: %v", source, err)
-						}
-					}
-				})
 				writeDone := make(chan error, 1)
 				go func() {
 					_, err := writer.Write(bytes.Repeat([]byte{'x'}, grpcSignalInputSize))
@@ -131,9 +104,15 @@ func TestGRPCExecuteSignalsCancelBlockingInput(t *testing.T) {
 					if err != nil {
 						t.Fatalf("fill blocking %s input: %v", source, err)
 					}
-				case <-ctx.Done():
-					t.Fatalf("gRPC process did not drain %s input: %v", source, ctx.Err())
+				case <-time.After(8 * time.Second):
+					// Stop short of the helper's context so it can still dump its goroutines.
+					quitErr := command.Process.Signal(syscall.SIGQUIT)
+					waitErr := command.Wait()
+					t.Fatalf("gRPC process did not drain %s input (SIGQUIT: %v, exit: %v); helper stderr:\n%s",
+						source, quitErr, waitErr, stderr.String())
 				}
+				// Filling past the FIFO's capacity proves the helper opened its input.
+				releaseFIFOPlaceholder()
 
 				if err := command.Process.Signal(signalCase.signal); err != nil {
 					t.Fatal(err)
@@ -291,6 +270,12 @@ func TestGRPCRequestFileCancellationClosesFIFOReaderBeforeProcessExit(t *testing
 
 	fifo := filepath.Join(t.TempDir(), "request.fifo")
 	require.NoError(t, syscall.Mkfifo(fifo, 0o600))
+	writer, releaseFIFOPlaceholder := openGRPCFIFOWriterBeforeReader(t, fifo)
+	t.Cleanup(func() {
+		if err := writer.Close(); err != nil && !errors.Is(err, os.ErrClosed) {
+			t.Errorf("close FIFO lifecycle writer: %v", err)
+		}
+	})
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	// Filling the FIFO proves reads occurred; it does not measure cancellation latency.
@@ -301,32 +286,6 @@ func TestGRPCRequestFileCancellationClosesFIFOReaderBeforeProcessExit(t *testing
 		_, err := grpccommand.ExportReadRequestFile(ctx, fifo, 2*grpcSignalInputSize)
 		readResult <- err
 	}()
-	opened := make(chan struct {
-		file *os.File
-		err  error
-	}, 1)
-	go func() {
-		file, err := os.OpenFile(fifo, os.O_WRONLY, 0)
-		opened <- struct {
-			file *os.File
-			err  error
-		}{file: file, err: err}
-	}()
-	var writer *os.File
-	select {
-	case result := <-opened:
-		if result.err != nil {
-			t.Fatalf("open FIFO lifecycle writer after reader handshake: %v", result.err)
-		}
-		writer = result.file
-	case <-setupDeadline.C:
-		t.Fatal("gRPC request reader did not open FIFO")
-	}
-	t.Cleanup(func() {
-		if err := writer.Close(); err != nil && !errors.Is(err, os.ErrClosed) {
-			t.Errorf("close FIFO lifecycle writer: %v", err)
-		}
-	})
 	writeDone := make(chan error, 1)
 	go func() {
 		_, err := io.Copy(writer, bytes.NewReader(bytes.Repeat([]byte{'x'}, grpcSignalInputSize)))
@@ -338,6 +297,8 @@ func TestGRPCRequestFileCancellationClosesFIFOReaderBeforeProcessExit(t *testing
 	case <-setupDeadline.C:
 		t.Fatal("gRPC request reader did not drain FIFO input")
 	}
+	// The fill proves the reader opened; without the placeholder, the probe below sees that reader alone.
+	releaseFIFOPlaceholder()
 	cancel()
 	select {
 	case err := <-readResult:
@@ -569,6 +530,39 @@ func blockGRPCSignalHelperStderr(markerPath string) (func(), error) {
 		os.Stderr = original
 		closePipe()
 	}, nil
+}
+
+// openGRPCFIFOWriterBeforeReader opens fifo's write end before the reader under
+// test opens it, so neither open sleeps in the kernel. A signal that interrupts a
+// sleeping FIFO open on Darwin makes fifo_open drop that end until Go retries the
+// open; a reader that opened meanwhile can then read a false EOF (xnu
+// bsd/miscfs/fifofs/fifo_vnops.c). A nonblocking placeholder reader lets the
+// nonblocking writer open. Release it once the reader under test has provably
+// opened, so later writes and probes see that reader alone; cleanup also releases
+// it, so a stalled write fails once the reader under test exits.
+func openGRPCFIFOWriterBeforeReader(t *testing.T, fifo string) (*os.File, func()) {
+	t.Helper()
+	placeholder, err := syscall.Open(fifo, syscall.O_RDONLY|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+	require.NoError(t, err, "open FIFO placeholder reader: %v", err)
+	released := false
+	release := func() {
+		if released {
+			return
+		}
+		released = true
+		if err := syscall.Close(placeholder); err != nil {
+			t.Errorf("close FIFO placeholder reader: %v", err)
+		}
+	}
+	t.Cleanup(release)
+	descriptor, err := syscall.Open(fifo, syscall.O_WRONLY|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+	require.NoError(t, err, "open FIFO writer: %v", err)
+	// Writes must wait for the reader to drain; os.NewFile then wraps a plain
+	// blocking descriptor on every platform.
+	if err := syscall.SetNonblock(descriptor, false); err != nil {
+		require.NoError(t, errors.Join(err, syscall.Close(descriptor)), "make FIFO writer blocking")
+	}
+	return os.NewFile(uintptr(descriptor), fifo), release
 }
 
 func newGRPCSignalHelperCommand(ctx context.Context, args ...string) (*exec.Cmd, *bytes.Buffer) {
