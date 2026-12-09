@@ -9,7 +9,6 @@ import (
 	"net"
 	"net/http"
 	"slices"
-	"time"
 
 	"github.com/spf13/cobra"
 
@@ -31,8 +30,8 @@ func executeHTTPRequest(cmd *cobra.Command, options *httpOptions, prepared *http
 	transport := newHTTPTransport(options, prepared.tlsConfig, prepared.resolver)
 	defer transport.CloseIdleConnections()
 
-	request, cancel := httpRequestWithTimeout(prepared.request, options.requestTimeout)
-	defer cancel()
+	request := prepared.request
+	defer prepared.cancel()
 	// An explicitly empty field opts out, while net/http otherwise treats it as absent.
 	transport.DisableCompression = len(request.Header.Values("Accept-Encoding")) != 0
 	stopBodyClose := closeHTTPBodyOnCancellation(request.Context(), prepared.body)
@@ -90,14 +89,6 @@ func newHTTPTransport(options *httpOptions, configuredTLS *tls.Config, resolver 
 		TLSClientConfig:     tlsConfig,
 		TLSHandshakeTimeout: options.timeout,
 	}
-}
-
-func httpRequestWithTimeout(request *http.Request, timeout time.Duration) (*http.Request, context.CancelFunc) {
-	if timeout <= 0 {
-		return request, func() {}
-	}
-	requestContext, cancel := context.WithTimeout(request.Context(), timeout)
-	return request.WithContext(requestContext), cancel
 }
 
 func httpTracingTransport(transport *http.Transport, enabled bool) (http.RoundTripper, *httpTrace) {

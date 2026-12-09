@@ -1,6 +1,7 @@
 package http
 
 import (
+	"context"
 	"crypto/tls"
 	"errors"
 	"fmt"
@@ -22,6 +23,7 @@ import (
 type httpPreparedRequest struct {
 	request   *http.Request
 	body      *httpBody
+	cancel    context.CancelFunc
 	tlsConfig *tls.Config
 	resolver  httpResolver
 	// authorized marks a flag-generated Authorization header for redirect policy.
@@ -48,12 +50,19 @@ func prepareHTTPRequest(cmd *cobra.Command, args []string, options *httpOptions)
 	if err != nil {
 		return nil, err
 	}
-	body, err := prepareHTTPBody(cmd, options, method)
+	ctx := cmd.Context()
+	cancel := context.CancelFunc(func() {})
+	if options.requestTimeout > 0 {
+		ctx, cancel = context.WithTimeout(ctx, options.requestTimeout)
+	}
+	body, err := prepareHTTPBody(ctx, cmd, options, method)
 	if err != nil {
+		cancel()
 		return nil, err
 	}
-	request, err := http.NewRequestWithContext(cmd.Context(), method, address.String(), body)
+	request, err := http.NewRequestWithContext(ctx, method, address.String(), body)
 	if err != nil {
+		cancel()
 		return nil, errors.Join(fmt.Errorf("create HTTP request: %w", err), body.Close())
 	}
 	request.GetBody = body.getBody
@@ -72,7 +81,7 @@ func prepareHTTPRequest(cmd *cobra.Command, args []string, options *httpOptions)
 	if body.contentType != "" && request.Header.Get("Content-Type") == "" {
 		request.Header.Set("Content-Type", body.contentType)
 	}
-	return &httpPreparedRequest{request: request, body: body, tlsConfig: config, resolver: resolver, authorized: authorized}, nil
+	return &httpPreparedRequest{request: request, body: body, cancel: cancel, tlsConfig: config, resolver: resolver, authorized: authorized}, nil
 }
 
 // prepareHTTPHeaders parses --header values and adds any flag-generated Authorization header.

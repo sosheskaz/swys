@@ -27,7 +27,7 @@ Use an explicit method to override POST, including GET, HEAD, or a custom method
 swys http https://api.example.test/items -X PUT -d 'literal body'
 ```
 
-The --connect-timeout (-c) option bounds connection setup and TLS handshaking, with a ten-second default. The --timeout (-t) option bounds the whole request, including upload and response transfer; zero, the default, disables it.
+The --connect-timeout (-c) option bounds connection setup and TLS handshaking, with a ten-second default. The --timeout (-t) option bounds the whole request, including a wait for upload input and the response transfer. Zero, the default, disables the whole-request timeout.
 
 Tracing writes connection and timing diagnostics to stderr, leaving ordinary body output on stdout. TLS verification is enabled by default; use custom trust settings for private services instead of disabling verification when possible. --insecure-no-verify lets a request proceed when the certificate or hostname fails verification, and --trace still reports the result, including against --ca. --insecure enables every insecure carve-out, including cleartext credentials.
 
