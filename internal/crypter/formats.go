@@ -251,6 +251,20 @@ func peekPacketTag(reader *bufio.Reader, allowed ...byte) (byte, error) {
 	return 0, fmt.Errorf("%w: unexpected tag %d", errOpenPGPPacket, tag)
 }
 
+// readOpenPGPPadding consumes one type 21 packet. Partial lengths are reserved
+// for literal, compressed, and encrypted data packets (RFC 9580 §4.2.1.4).
+func readOpenPGPPadding(reader *bufio.Reader) error {
+	value, err := packet.Read(reader)
+	if err != nil {
+		return fmt.Errorf("read OpenPGP padding: %w", err)
+	}
+	// go-crypto represents partial-length packets with a negative length.
+	if length, ok := value.(packet.Padding); !ok || length < 0 {
+		return fmt.Errorf("%w: padding requires a definite length", errOpenPGPPacket)
+	}
+	return nil
+}
+
 // CopyTo writes authenticated plaintext and verifies final tag and packet EOF.
 func (r *OpenPGPReader) CopyTo(output io.Writer) error {
 	_, copyErr := io.Copy(output, r.literal)
@@ -258,7 +272,16 @@ func (r *OpenPGPReader) CopyTo(output io.Writer) error {
 		return fmt.Errorf("read OpenPGP literal: %w", copyErr)
 	}
 	for i := len(r.readers) - 1; i > 0; i-- {
-		_, err := r.readers[i].Peek(1)
+		inner := r.readers[i]
+		header, err := inner.Peek(1)
+		// The SEIPDv2 body can end with one Padding packet after the message.
+		// Each compressed packet must end with the message it contains.
+		if i == 1 && err == nil && header[0] == 0xd5 {
+			if err := readOpenPGPPadding(inner); err != nil {
+				return err
+			}
+			_, err = inner.Peek(1)
+		}
 		if err != io.EOF {
 			if err == nil {
 				return fmt.Errorf("%w: extra inner packet", errOpenPGPPacket)
