@@ -850,6 +850,31 @@ func TestDNSDirectEscapesWireNames(t *testing.T) {
 	}
 }
 
+func TestDNSDirectAcceptsMaximumLengthNamesFromWire(t *testing.T) {
+	t.Parallel()
+	// Labels of 63, 63, 63, and 61 octets, their length octets, and the root
+	// label make a 255-octet wire name, the RFC 1035 maximum.
+	target := strings.Repeat("a", 63) + "." + strings.Repeat("b", 63) + "." +
+		strings.Repeat("c", 63) + "." + strings.Repeat("d", 61) + "."
+	host, port, connection, done := startUDPFixture(t, func(request *dns.Msg) *dns.Msg {
+		response := replyFor(request)
+		response.Answer = []dns.RR{&dns.CNAME{
+			Hdr:   dns.Header{Name: "fixture.example.", Class: dns.ClassINET, TTL: 30},
+			CNAME: rdata.CNAME{Target: target},
+		}}
+		return response
+	})
+	stdout, _, err := executeRootCommandStreams(t, newRootCmd(),
+		"dns", "@"+host, "fixture.example", "CNAME", "--port", port, "--select", "values")
+	// Close before draining so a command that fails before sending cannot block the test.
+	closeErr := connection.Close()
+	fixtureErr := <-done
+	require.NoError(t, err)
+	require.NoError(t, fixtureErr, "UDP DNS fixture")
+	require.NoError(t, closeErr, "close UDP DNS fixture")
+	assert.Equal(t, target+"\n", stdout)
+}
+
 func startUDPFixture(
 	t *testing.T,
 	reply func(*dns.Msg) *dns.Msg,
