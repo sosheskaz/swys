@@ -3,6 +3,7 @@ package presentation_test
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"testing"
 
@@ -73,7 +74,10 @@ func TestPresentationPolicy(t *testing.T) {
 	}
 }
 
-var errOperation = errors.New("operation failed")
+var (
+	errOperation  = errors.New("operation failed")
+	errPeerStatus = errors.New("peer\rstatus\ncontinued")
+)
 
 func TestFinalErrorOnlyStylesPrefix(t *testing.T) {
 	t.Parallel()
@@ -94,4 +98,15 @@ func TestFinalErrorOnlyStylesPrefix(t *testing.T) {
 		}
 		assert.Equal(t, want, output.String())
 	}
+}
+
+func TestFinalErrorEscapesControlsAndPreservesJoinedLines(t *testing.T) {
+	t.Parallel()
+	root := &cobra.Command{Use: "swys"}
+	root.SetContext(t.Context())
+	var output bytes.Buffer
+	root.SetErr(&output)
+	failure := fmt.Errorf("lookup: %w", errors.Join(errPeerStatus, errOperation))
+	require.NoError(t, presentation.WriteError(root, failure))
+	assert.Equal(t, "swys: lookup: peer\\rstatus\\ncontinued\noperation failed\n", output.String())
 }

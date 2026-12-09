@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
@@ -155,6 +156,13 @@ func commandDependencies(ctx context.Context) Dependencies {
 	return dependencies
 }
 
+// CommandLookupError identifies a failure from Cobra before command dispatch.
+// Cobra quotes the unknown argument and supplies the layout of its suggestions.
+type CommandLookupError struct{ Err error }
+
+func (e CommandLookupError) Error() string { return e.Err.Error() }
+func (e CommandLookupError) Unwrap() error { return e.Err }
+
 // WriteError reports a final error, styling only the existing prefix.
 func WriteError(command *cobra.Command, failure error) error {
 	style, err := Policy(command)
@@ -163,8 +171,41 @@ func WriteError(command *cobra.Command, failure error) error {
 	}
 	options := resolveStream(command.ErrOrStderr(), style, commandDependencies(command.Context()))
 	prefix := textdisplay.Style("swys:", textdisplay.Failure, options.Rich)
-	if _, err := fmt.Fprintf(command.ErrOrStderr(), "%s %v\n", prefix, failure); err != nil {
+	if _, err := fmt.Fprintf(command.ErrOrStderr(), "%s %s\n", prefix, diagnosticText(failure)); err != nil {
 		return fmt.Errorf("write final error: %w", err)
 	}
 	return nil
+}
+
+func diagnosticText(failure error) string {
+	message := failure.Error()
+	if !strings.ContainsRune(message, '\n') {
+		return textdisplay.Escape(message)
+	}
+	var causes []error
+	switch failure := failure.(type) { //nolint:errorlint // Inspect each visible node to preserve any redaction by its wrapper.
+	case CommandLookupError:
+		return message
+	case interface{ Unwrap() []error }:
+		causes = failure.Unwrap()
+	case interface{ Unwrap() error }:
+		if cause := failure.Unwrap(); cause != nil {
+			causes = []error{cause}
+		}
+	}
+	if len(causes) != 0 {
+		parts := make([]string, len(causes))
+		for i, cause := range causes {
+			parts[i] = cause.Error()
+		}
+		// Only render children that the wrapper actually displayed. An opaque
+		// wrapper may unwrap a cause for errors.Is/As while redacting its text.
+		if prefix, ok := strings.CutSuffix(message, strings.Join(parts, "\n")); ok {
+			for i, cause := range causes {
+				parts[i] = diagnosticText(cause)
+			}
+			return textdisplay.Escape(prefix) + strings.Join(parts, "\n")
+		}
+	}
+	return textdisplay.Escape(message)
 }

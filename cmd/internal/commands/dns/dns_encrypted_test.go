@@ -858,13 +858,18 @@ func TestDNSOverHTTPSRejectsInvalidHTTPResponsesBeforeOutput(t *testing.T) {
 			writer.Header().Set("Content-Type", "text/plain")
 			_, _ = writer.Write(response.Data) //nolint:errcheck // the client validates the resulting response
 		default:
-			http.Error(writer, "upstream failed", http.StatusInternalServerError)
+			// For a nonstandard code the HTTP/1 server sends the reason "status code 599".
+			http.Error(writer, "upstream failed", 599)
 		}
 	}))
 	for _, path := range []string{"/wrong-media-type", "/server-error"} {
 		outputPath := writeExistingDNSOutput(t)
 		_, _, err := executeRootStreams(t, "dns", server.endpoint("localhost", path), "example.test", "--ca", identity.caCertPath, "--output", outputPath)
 		require.Error(t, err, "invalid HTTP response from %s succeeded", path)
+		if path == "/server-error" {
+			require.ErrorContains(t, err, "unexpected DoH status: HTTP 599")
+			assert.NotContains(t, err.Error(), "status code 599")
+		}
 		assertExistingDNSOutput(t, outputPath)
 	}
 }
