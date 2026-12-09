@@ -1213,13 +1213,21 @@ func reflectGRPCV1(
 		return nil, nil, details, err
 	}
 	if symbol == "" {
-		services := make([]string, 0, len(response.GetListServicesResponse().GetService()))
-		for _, service := range response.GetListServicesResponse().GetService() {
+		list := response.GetListServicesResponse()
+		if list == nil {
+			return nil, nil, details, fmt.Errorf("%w: expected a service list", errInvalidReflection)
+		}
+		services := make([]string, 0, len(list.GetService()))
+		for _, service := range list.GetService() {
 			services = append(services, service.GetName())
 		}
 		return &descriptorpb.FileDescriptorSet{}, services, details, nil
 	}
-	set, err := decodeGRPCDescriptors(response.GetFileDescriptorResponse().GetFileDescriptorProto())
+	files := response.GetFileDescriptorResponse()
+	if files == nil {
+		return nil, nil, details, fmt.Errorf("%w: expected file descriptors", errInvalidReflection)
+	}
+	set, err := decodeGRPCDescriptors(files.GetFileDescriptorProto())
 	return set, nil, details, err
 }
 
@@ -1272,13 +1280,21 @@ func reflectGRPCV1Alpha(
 		return nil, nil, details, err
 	}
 	if symbol == "" {
-		services := make([]string, 0, len(response.GetListServicesResponse().GetService()))
-		for _, service := range response.GetListServicesResponse().GetService() {
+		list := response.GetListServicesResponse()
+		if list == nil {
+			return nil, nil, details, fmt.Errorf("%w: expected a service list", errInvalidReflection)
+		}
+		services := make([]string, 0, len(list.GetService()))
+		for _, service := range list.GetService() {
 			services = append(services, service.GetName())
 		}
 		return &descriptorpb.FileDescriptorSet{}, services, details, nil
 	}
-	set, err := decodeGRPCDescriptors(response.GetFileDescriptorResponse().GetFileDescriptorProto())
+	files := response.GetFileDescriptorResponse()
+	if files == nil {
+		return nil, nil, details, fmt.Errorf("%w: expected file descriptors", errInvalidReflection)
+	}
+	set, err := decodeGRPCDescriptors(files.GetFileDescriptorProto())
 	return set, nil, details, err
 }
 

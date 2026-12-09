@@ -99,7 +99,7 @@ The endpoint is still required syntactically for offline discovery; these protos
 
 Implicit terminal stdin and empty input mean an empty JSON object; use **--input -** to read a request explicitly from a terminal. **--data** and **--input** are mutually exclusive and require a method selector. SwYS collects request input before connecting or starting the overall timeout. SwYS's standard signal handling cancels input collection, including an opened FIFO, and later network work. Unknown fields and trailing JSON values are rejected before invocation.
 
-Reflection v1 is preferred and falls back to v1alpha only when the server reports Unimplemented.
+Reflection v1 is preferred and falls back to v1alpha only when the server reports Unimplemented. A service list may be empty. A different kind of reply to a listing request is a reflection error.
 
 The RPC message limit applies to invoked request and response protobuf messages. Local and reflected schemas allow 16 MiB of descriptors, 1,024 files, and 100 levels of declared messages, including the top-level message. SwYS checks the file count and nesting before decoding the descriptors. After request input, including FIFO input, is collected, one overall --timeout (-t) covers connection setup, reflection, and invocation. It defaults to ten seconds; zero disables it. Use an external process timeout when input collection must share the same fixed deadline as network work.
 

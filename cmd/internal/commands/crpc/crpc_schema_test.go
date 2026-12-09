@@ -237,6 +237,58 @@ func TestCRPCReflectionVersionFallbackAndScope(t *testing.T) {
 	}
 }
 
+func TestCRPCReflectionInBandVersionFallback(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name      string
+		v1, alpha connect.Code
+		wantAlpha int32
+		wantCode  connect.Code
+	}{
+		{name: "v1alpha succeeds", v1: connect.CodeUnimplemented, wantAlpha: 1},
+		{name: "both unavailable", v1: connect.CodeUnimplemented, alpha: connect.CodeUnimplemented, wantAlpha: 1, wantCode: connect.CodeUnimplemented},
+		{name: "service denies request", v1: connect.CodePermissionDenied, wantCode: connect.CodePermissionDenied},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			var v1, alpha atomic.Int32
+			server, _ := schemaServer(t, schemaSet(false), "", func(next connect.ServerFunc) connect.ServerFunc {
+				return func(ctx context.Context, spec connect.Spec, stream connect.ServerStream) error {
+					code := test.v1
+					if strings.HasPrefix(spec.Procedure, "/grpc.reflection.v1alpha.") {
+						alpha.Add(1)
+						code = test.alpha
+					} else {
+						v1.Add(1)
+					}
+					if code == 0 {
+						return next(ctx, spec, stream)
+					}
+					if err := stream.Receive(new(reflectionv1.ServerReflectionRequest)); err != nil {
+						return fmt.Errorf("receive reflection request: %w", err)
+					}
+					return stream.Send(&reflectionv1.ServerReflectionResponse{
+						MessageResponse: &reflectionv1.ServerReflectionResponse_ErrorResponse{
+							ErrorResponse: &reflectionv1.ErrorResponse{ErrorCode: int32(code), ErrorMessage: "version fixture"},
+						},
+					})
+				}
+			})
+			output, _, err := run(t, nil, "crpc", server.URL)
+			if test.wantCode == 0 {
+				require.NoError(t, err)
+				assert.Equal(t, "example.v1.EchoService\n", output)
+			} else {
+				require.Error(t, err)
+				assert.Equal(t, test.wantCode, connect.CodeOf(err))
+				assert.Empty(t, output)
+			}
+			assert.EqualValues(t, 1, v1.Load())
+			assert.Equal(t, test.wantAlpha, alpha.Load())
+		})
+	}
+}
+
 func TestCRPCExplicitSchemaFailurePreservesOutput(t *testing.T) {
 	t.Parallel()
 	server, calls := schemaServer(t, schemaSet(false), "")
@@ -313,6 +365,25 @@ func TestCRPCReflectionTimeoutIncludesFinalStatus(t *testing.T) {
 	require.Error(t, err)
 	assert.Equal(t, connect.CodeDeadlineExceeded, connect.CodeOf(err))
 	assert.Empty(t, output, "successful lookup must still finish the reflection stream")
+}
+
+func TestCRPCReflectionRejectsAnExtraReplyAfterTheServiceList(t *testing.T) {
+	t.Parallel()
+	server, _ := schemaServer(t, schemaSet(false), "", func(next connect.ServerFunc) connect.ServerFunc {
+		return func(ctx context.Context, spec connect.Spec, stream connect.ServerStream) error {
+			if err := next(ctx, spec, stream); err != nil {
+				return err
+			}
+			return stream.Send(&reflectionv1.ServerReflectionResponse{
+				MessageResponse: &reflectionv1.ServerReflectionResponse_ErrorResponse{
+					ErrorResponse: &reflectionv1.ErrorResponse{ErrorCode: int32(connect.CodeUnimplemented)},
+				},
+			})
+		}
+	})
+	output, _, err := run(t, nil, "crpc", server.URL)
+	require.ErrorContains(t, err, "unexpected response message")
+	assert.Empty(t, output)
 }
 
 func TestCRPCReflectionEndsEachRequestBeforeAwaitingItsResponse(t *testing.T) {

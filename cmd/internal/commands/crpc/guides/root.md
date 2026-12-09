@@ -107,9 +107,10 @@ swys crpc http://localhost:8080/example.v1.Events/Watch --protoset api.protoset 
 
 Reflection uses the Connect protocol, like calls, and requires HTTP/2, using
 cleartext HTTP/2 for http://. It queries the standard reflection service v1,
-falling back to v1alpha only when v1 reports Unimplemented, and fetches the
-requested symbol and imports, not every service. Connect-Go servers accept it;
-for gRPC-only servers, use swys grpc instead.
+and retries once with v1alpha when v1 reports Unimplemented in the reflection
+reply or the stream status. A symbol lookup fetches the requested symbol and
+its imports. Connect-Go servers accept these requests. For gRPC-only servers,
+use swys grpc instead.
 --reflection-timeout defaults to 10 seconds for the whole lookup, including
 stream completion; it is separate from the invocation timeout. Schemas have
 independent limits of 16 MiB of descriptors, 1,024 files, and 100 levels of
