@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -39,6 +40,7 @@ var (
 	// ErrCertificateReportNegative indicates a completed verification or matching report with a negative result.
 	ErrCertificateReportNegative = errors.New("certificate report completed with a negative result")
 	errCertificateChainOrder     = errors.New("input certificate chain is not leaf-first")
+	errUnverifiedSuppliedChain   = errors.New("no verified chain starts with the supplied certificates in order")
 )
 
 type certificateReportResultKey struct{}
@@ -230,31 +232,32 @@ func prepareCertVerifyReport(cmd *cobra.Command, input io.Reader) (certificateRe
 	if err != nil {
 		return certificateReport{}, false, fmt.Errorf("parse certificate input: %w", err)
 	}
-	intermediates := x509.NewCertPool()
-	for _, certificate := range certificates[1:] {
-		intermediates.AddCert(certificate)
-	}
-	intermediatePath, err := cmd.Flags().GetString(certIntermediatesFlagName)
-	if err != nil {
-		return certificateReport{}, false, fmt.Errorf("read intermediates flag: %w", err)
-	}
-	if intermediatePath != "" {
-		additional, readErr := readCertificateBundle(cmd, certIntermediatesFlagName, intermediatePath)
-		if readErr != nil {
-			return certificateReport{}, false, fmt.Errorf("read --intermediates: %w", readErr)
-		}
-		for _, certificate := range additional {
-			intermediates.AddCert(certificate)
-		}
-	}
-	options, err := certVerifyOptionsFromCommand(cmd, intermediates)
+	intermediates, err := certVerificationIntermediates(cmd, certificates[1:])
 	if err != nil {
 		return certificateReport{}, false, err
 	}
 	linkErr := validateSuppliedCertificateOrder(certificates)
+	var nonterminal []*x509.Certificate
+	if linkErr == nil {
+		nonterminal = certificates[:len(certificates)-1]
+	}
+	trust, err := certVerificationRoots(cmd, nonterminal)
+	if err != nil {
+		return certificateReport{}, false, err
+	}
+	options, err := certVerifyOptionsFromCommand(cmd, trust.roots, intermediates)
+	if err != nil {
+		return certificateReport{}, false, err
+	}
 	var verifyErr error
 	if linkErr == nil {
-		_, verifyErr = certificates[0].Verify(options)
+		var chains [][]*x509.Certificate
+		chains, verifyErr = certificates[0].Verify(options)
+		if verifyErr == nil && !trust.verifiesSuppliedChain(chains, certificates, &options) {
+			verifyErr = errUnverifiedSuppliedChain
+		} else if verifyErr != nil && trust.excludedAnchor {
+			verifyErr = fmt.Errorf("%w: %w", errUnverifiedSuppliedChain, verifyErr)
+		}
 	} else {
 		options.Intermediates.AddCert(certificates[0])
 		verifyErr = diagnoseSuppliedCertificateOrder(certificates, &options, linkErr)
@@ -274,6 +277,55 @@ func prepareCertVerifyReport(cmd *cobra.Command, input io.Reader) (certificateRe
 		},
 	}
 	return report, verified, nil
+}
+
+func certVerificationIntermediates(cmd *cobra.Command, supplied []*x509.Certificate) (*x509.CertPool, error) {
+	pool := x509.NewCertPool()
+	for _, certificate := range supplied {
+		pool.AddCert(certificate)
+	}
+	path, err := cmd.Flags().GetString(certIntermediatesFlagName)
+	if err != nil {
+		return nil, fmt.Errorf("read intermediates flag: %w", err)
+	}
+	if path == "" {
+		return pool, nil
+	}
+	additional, err := readCertificateBundle(cmd, certIntermediatesFlagName, path)
+	if err != nil {
+		return nil, fmt.Errorf("read --intermediates: %w", err)
+	}
+	for _, certificate := range additional {
+		pool.AddCert(certificate)
+	}
+	return pool, nil
+}
+
+func verifiedChainHasPrefix(chains [][]*x509.Certificate, supplied []*x509.Certificate) bool {
+	for _, chain := range chains {
+		if len(chain) >= len(supplied) && slices.EqualFunc(chain[:len(supplied)], supplied, (*x509.Certificate).Equal) {
+			return true
+		}
+	}
+	return false
+}
+
+func (trust certificateTrust) verifiesSuppliedChain(chains [][]*x509.Certificate, supplied []*x509.Certificate, opts *x509.VerifyOptions) bool {
+	if verifiedChainHasPrefix(chains, supplied) {
+		return true
+	}
+	// A native verifier may return only its preferred path. An independent
+	// explicit anchor can still prove the entire supplied chain.
+	if len(trust.explicit) == 0 {
+		return false
+	}
+	options := *opts
+	options.Roots = x509.NewCertPool()
+	for _, anchor := range trust.explicit {
+		options.Roots.AddCert(anchor)
+	}
+	alternatives, err := supplied[0].Verify(options)
+	return err == nil && verifiedChainHasPrefix(alternatives, supplied)
 }
 
 func validateSuppliedCertificateOrder(certificates []*x509.Certificate) error {
@@ -399,11 +451,7 @@ func suppliedCertificateIssuerDefect(certificates []*x509.Certificate) error {
 	return nil
 }
 
-func certVerifyOptionsFromCommand(cmd *cobra.Command, intermediates *x509.CertPool) (x509.VerifyOptions, error) {
-	roots, err := certVerificationRoots(cmd)
-	if err != nil {
-		return x509.VerifyOptions{}, err
-	}
+func certVerifyOptionsFromCommand(cmd *cobra.Command, roots, intermediates *x509.CertPool) (x509.VerifyOptions, error) {
 	purpose, err := certVerificationPurpose(cmd)
 	if err != nil {
 		return x509.VerifyOptions{}, err

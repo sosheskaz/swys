@@ -68,24 +68,30 @@ func validateCertificateChainInputSelection(cmd *cobra.Command, sources ...strin
 	return nil
 }
 
-func certVerificationRoots(cmd *cobra.Command) (*x509.CertPool, error) {
+type certificateTrust struct {
+	roots          *x509.CertPool
+	explicit       []*x509.Certificate
+	excludedAnchor bool
+}
+
+func certVerificationRoots(cmd *cobra.Command, nonterminal []*x509.Certificate) (certificateTrust, error) {
 	caPath, err := cmd.Flags().GetString("ca")
 	if err != nil {
-		return nil, fmt.Errorf("read ca flag: %w", err)
+		return certificateTrust{}, fmt.Errorf("read ca flag: %w", err)
 	}
 	caData, err := cmd.Flags().GetString(certCADataFlagName)
 	if err != nil {
-		return nil, fmt.Errorf("read ca-data flag: %w", err)
+		return certificateTrust{}, fmt.Errorf("read ca-data flag: %w", err)
 	}
 	includeSystem, err := cmd.Flags().GetBool("system-ca")
 	if err != nil {
-		return nil, fmt.Errorf("read system-ca flag: %w", err)
+		return certificateTrust{}, fmt.Errorf("read system-ca flag: %w", err)
 	}
 	var roots *x509.CertPool
 	if (caPath == "" && caData == "") || includeSystem {
 		roots, err = x509.SystemCertPool()
 		if err != nil {
-			return nil, fmt.Errorf("load system certificate pool: %w", err)
+			return certificateTrust{}, fmt.Errorf("load system certificate pool: %w", err)
 		}
 		roots = roots.Clone()
 	} else {
@@ -100,12 +106,33 @@ func certVerificationRoots(cmd *cobra.Command) (*x509.CertPool, error) {
 		certificates, err = readCertificateBundle(cmd, "ca", caPath)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("read --%s: %w", source, err)
+		return certificateTrust{}, fmt.Errorf("read --%s: %w", source, err)
 	}
-	for _, certificate := range certificates {
-		roots.AddCert(certificate)
+	trust := certificateTrust{roots: roots}
+	trust.addAnchors(certificates, nonterminal, includeSystem)
+	return trust, nil
+}
+
+func (trust *certificateTrust) addAnchors(anchors, nonterminal []*x509.Certificate, includeSystem bool) {
+	if len(anchors) == 0 {
+		return
 	}
-	return roots, nil
+	// A matching path cannot end before the last supplied certificate. In particular,
+	// trusting the leaf here would make Go stop without trying any of its issuers.
+	exclude := make(map[string]bool, len(nonterminal))
+	for _, certificate := range nonterminal {
+		exclude[string(certificate.Raw)] = true
+	}
+	for _, anchor := range anchors {
+		if exclude[string(anchor.Raw)] {
+			trust.excludedAnchor = true
+			continue
+		}
+		trust.roots.AddCert(anchor)
+		if includeSystem && len(nonterminal) > 0 {
+			trust.explicit = append(trust.explicit, anchor)
+		}
+	}
 }
 
 func readCertificateCAData(cmd *cobra.Command, value string) ([]*x509.Certificate, error) {
