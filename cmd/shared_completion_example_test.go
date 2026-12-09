@@ -149,9 +149,10 @@ func TestSharedMalformedCompletionRequestsAreQuiet(t *testing.T) {
 			args: []string{"__completeNoDesc", "hash", "sha256"}, trailing: []string{"--unknown=" + marker},
 		},
 		{
-			name:     "missing value before pending input",
-			args:     []string{"__complete", "grpc", "127.0.0.1:1", "--header", "X-SwYS-Test: " + marker},
-			trailing: []string{"--list", "--input"},
+			name: "missing value before pending input",
+			args: []string{"__complete", "grpc", "127.0.0.1:1", "--header", "X-SwYS-Test: " + marker},
+			// The dangling flag must keep taking a value; a boolean would parse.
+			trailing: []string{"--format", "--input"},
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
