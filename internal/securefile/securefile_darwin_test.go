@@ -5,6 +5,7 @@ package securefile
 import (
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"os/user"
@@ -28,6 +29,56 @@ func TestOpenOrCreateOwnerOnlyRejectsExistingDarwinACL(t *testing.T) {
 	data, err := os.ReadFile(path)
 	require.NoError(t, err)
 	assert.Equal(t, "preserve", string(data))
+}
+
+func TestDarwinOwnerOnlyFIFORejectsExtendedACL(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "private.fifo")
+	require.NoError(t, unix.Mkfifo(path, 0o600))
+	current, err := user.Current()
+	require.NoError(t, err)
+	addDarwinACL(t, path, current.Username+" allow read")
+	peer, err := os.OpenFile(path, os.O_RDONLY|unix.O_NONBLOCK, 0)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, peer.Close()) })
+	file, err := OpenOrCreateOwnerOnly(path)
+	if file != nil {
+		require.NoError(t, file.Close())
+	}
+	require.ErrorIs(t, err, ErrNotOwnerOnly)
+}
+
+func TestDarwinOwnerOnlyOutputSupportsAnonymousPipeDescriptor(t *testing.T) {
+	t.Parallel()
+	reader, writer, err := os.Pipe()
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, reader.Close()) })
+	t.Cleanup(func() { assert.NoError(t, writer.Close()) })
+	file, err := OpenOrCreateOwnerOnly(fmt.Sprintf("/dev/fd/%d", writer.Fd()))
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, file.Close()) })
+	_, err = file.WriteString("x")
+	require.NoError(t, err)
+	var got [1]byte
+	_, err = reader.Read(got[:])
+	require.NoError(t, err)
+	assert.Equal(t, byte('x'), got[0])
+}
+
+func TestDarwinOwnerOnlyOutputChecksUnlinkedFilesystemFIFO(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "output.fifo")
+	require.NoError(t, unix.Mkfifo(path, 0o600))
+	require.NoError(t, os.Chmod(path, 0o640))
+	fifo, err := os.OpenFile(path, os.O_RDWR|unix.O_NONBLOCK, 0)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, fifo.Close()) })
+	require.NoError(t, os.Remove(path))
+	file, err := OpenOrCreateOwnerOnly(fmt.Sprintf("/dev/fd/%d", fifo.Fd()))
+	if file != nil {
+		require.NoError(t, file.Close())
+	}
+	require.ErrorIs(t, err, ErrNotOwnerOnly)
 }
 
 func TestOpenOrCreateOwnerOnlyRejectsCurrentUserDarwinACL(t *testing.T) {

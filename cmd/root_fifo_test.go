@@ -10,8 +10,28 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"github.com/sosheskaz/swys/cmd/internal/cli/commandio"
+	"github.com/sosheskaz/swys/internal/securefile"
 )
+
+func TestSensitiveOutputRequiresOwnerOnlyFIFO(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "output.fifo")
+	require.NoError(t, syscall.Mkfifo(path, 0o600))
+	require.NoError(t, os.Chmod(path, 0o640))
+	peer, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, peer.Close()) })
+
+	_, err = executeRoot(t, "aes", "keygen", "--output", path)
+	require.ErrorIs(t, err, securefile.ErrNotOwnerOnly)
+	info, err := peer.Stat()
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0o640), info.Mode().Perm())
+}
 
 func TestFIFOOutputStreamsDirectly(t *testing.T) {
 	t.Parallel()
