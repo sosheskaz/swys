@@ -4,7 +4,7 @@ Resolve common names through the operating system or query DNS servers directly.
 
 Use --output to save the lookup result and --mode to select file permissions. DNS reads its query from command arguments, so an explicit --input is an error.
 
-The --timeout (-t) option covers the whole lookup across all resolvers, with a ten-second default; zero disables it.
+The --timeout (-t) option covers the whole lookup across all resolvers and defaults to ten seconds. Each resolver gets an equal share of the time left for the remaining resolvers. Zero disables the lookup timeout.
 
 Human reports default to **text**, with restrained styling on supported terminals. **--format plain** keeps the same layout without generated ANSI controls. **--style auto|rich|plain** overrides human text styling; the plain format takes precedence. Values remain intact and use terminal wrapping. File and encoded output default to plain presentation.
 
