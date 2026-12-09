@@ -4,14 +4,14 @@ Encryption defaults to binary, uncompressed OpenPGP RFC 9580 AES-GCM. Supply a r
 
 ## Encrypt with a raw key file
 
-On Unix, --key can read a named pipe. Interrupting the command stops the wait for the key and preserves an existing output file.
-
 ```sh
 swys aes keygen --output key.bin
 printf 'deploy at 09:00' | swys aes encrypt --key key.bin --output message.pgp
 ```
 
 OpenPGP accepts power-of-two --chunk-size values from 64 bytes through 4 MiB, defaulting to 1 MiB. A Tink keyset uses its enabled primary key by default. Use --key-id to select another enabled key. OpenPGP does not use external --aad or Tink HKDF flags.
+
+On Unix, --key can read a named pipe. Interrupting the command stops the wait for the key and preserves an existing output file.
 
 ## Encrypt with a password
 

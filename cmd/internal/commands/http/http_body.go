@@ -239,7 +239,7 @@ type httpUpload struct {
 
 func requireHTTPUploadFile(info os.FileInfo, err error) error {
 	if err != nil {
-		return fmt.Errorf("stat HTTP upload: %w", err)
+		return err
 	}
 	if !info.Mode().IsRegular() {
 		return fmt.Errorf("%w: multipart uploads require regular files", ErrInvalidFlags)
@@ -248,21 +248,34 @@ func requireHTTPUploadFile(info os.FileInfo, err error) error {
 }
 
 func openHTTPUpload(ctx context.Context, path string) (*os.File, error) {
-	return contextio.OpenFile(ctx, func() (*os.File, error) {
+	file, err := contextio.OpenFile(ctx, func() (*os.File, error) {
 		if err := requireHTTPUploadFile(os.Stat(path)); err != nil {
 			return nil, err
 		}
-		// A FIFO can replace the path after Stat. Use a nonblocking open on
-		// Unix and verify the actual file before passing it to the encoder.
-		file, err := os.OpenFile(path, os.O_RDONLY|httpUploadOpenFlags, 0) //nolint:gosec // explicitly selected upload
-		if err != nil {
-			return nil, fmt.Errorf("open HTTP upload: %w", err)
-		}
-		if err := requireHTTPUploadFile(file.Stat()); err != nil {
-			return nil, errors.Join(err, file.Close())
-		}
-		return file, nil
+		return openRegularHTTPUpload(path)
 	})
+	if err != nil {
+		// Name the upload for every failure, including a canceled open.
+		return nil, fmt.Errorf("open HTTP upload %q: %w", path, err)
+	}
+	return file, nil
+}
+
+// openRegularHTTPUpload opens a path that was a regular file at Stat. A FIFO
+// can replace it afterward, so the Unix open does not wait for a FIFO peer, and
+// the opened file is verified before blocking reads are restored for the encoder.
+func openRegularHTTPUpload(path string) (*os.File, error) {
+	file, err := os.OpenFile(path, os.O_RDONLY|httpUploadOpenFlags, 0) //nolint:gosec // explicitly selected upload
+	if err != nil {
+		return nil, err //nolint:wrapcheck // openHTTPUpload names the upload
+	}
+	if err := requireHTTPUploadFile(file.Stat()); err != nil {
+		return nil, errors.Join(err, file.Close())
+	}
+	if err := restoreHTTPUploadBlocking(file); err != nil {
+		return nil, errors.Join(err, file.Close())
+	}
+	return file, nil
 }
 
 func httpMultipartBodyWithBoundary(ctx context.Context, options *httpOptions, boundary string) (*httpBody, error) {

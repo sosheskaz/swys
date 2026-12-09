@@ -55,6 +55,10 @@ func TestFIFOInputPreparationPreservesOutput(t *testing.T) {
 			deadline: true, writer: true, wantErr: context.DeadlineExceeded,
 		},
 		{
+			name: "deadline opening gRPC protoset", args: []string{"grpc", "127.0.0.1:1", "--timeout", "100ms", "--protoset"},
+			wantErr: context.DeadlineExceeded,
+		},
+		{
 			name: "deadline reading gRPC protoset", args: []string{"grpc", "127.0.0.1:1", "--timeout", "100ms", "--protoset"},
 			writer: true, wantErr: context.DeadlineExceeded,
 		},

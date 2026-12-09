@@ -815,7 +815,7 @@ func newGRPCSchema(set *descriptorpb.FileDescriptorSet) (*grpcSchema, error) {
 }
 
 func loadGRPCProtoset(ctx context.Context, path string) (*grpcSchema, error) {
-	file, err := commandio.OpenInput(ctx, path)
+	file, err := contextio.OpenFile(ctx, func() (*os.File, error) { return os.Open(path) }) //nolint:gosec // user-selected descriptor path
 	if err != nil {
 		return nil, fmt.Errorf("open gRPC protoset %q: %w", path, err)
 	}
