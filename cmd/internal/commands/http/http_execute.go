@@ -14,6 +14,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/sosheskaz/swys/internal/asym"
+	"github.com/sosheskaz/swys/internal/netconn"
 )
 
 type httpRoundTripperFunc func(*http.Request) (*http.Response, error)
@@ -29,14 +30,15 @@ func executeHTTPRequest(cmd *cobra.Command, options *httpOptions, prepared *http
 	}
 
 	transport := newHTTPTransport(options, prepared.tlsConfig, prepared.resolver)
-	defer transport.CloseIdleConnections()
 
 	request, cancel := httpRequestWithTimeout(prepared.request, options.requestTimeout)
 	defer cancel()
 	// An explicitly empty field opts out, while net/http otherwise treats it as absent.
 	transport.DisableCompression = len(request.Header.Values("Accept-Encoding")) != 0
+	routes := netconn.WithEnvironmentProxy(transport)
+	defer routes.CloseIdleConnections()
 	stopBodyClose := closeHTTPBodyOnCancellation(request.Context(), prepared.body)
-	roundTripper, trace := httpTracingTransport(transport, options.trace)
+	roundTripper, trace := httpTracingTransport(routes, transport.TLSClientConfig, options.trace)
 
 	checkRedirect, redirectError := httpRedirectChecker(options, prepared.authorized)
 	client := &http.Client{
@@ -84,7 +86,6 @@ func newHTTPTransport(options *httpOptions, configuredTLS *tls.Config, resolver 
 	}
 	dialer := &net.Dialer{Timeout: options.timeout}
 	return &http.Transport{
-		Proxy:               http.ProxyFromEnvironment,
 		DialContext:         resolver.DialContext(dialer, options.timeout),
 		ForceAttemptHTTP2:   true,
 		TLSClientConfig:     tlsConfig,
@@ -100,12 +101,12 @@ func httpRequestWithTimeout(request *http.Request, timeout time.Duration) (*http
 	return request.WithContext(requestContext), cancel
 }
 
-func httpTracingTransport(transport *http.Transport, enabled bool) (http.RoundTripper, *httpTrace) {
+func httpTracingTransport(transport http.RoundTripper, originTLS *tls.Config, enabled bool) (http.RoundTripper, *httpTrace) {
 	if !enabled {
 		return transport, nil
 	}
 	trace := newHTTPTrace()
-	trace.tlsConfig = transport.TLSClientConfig
+	trace.tlsConfig = originTLS
 	return httpRoundTripperFunc(func(request *http.Request) (*http.Response, error) {
 		return trace.roundTrip(request, transport)
 	}), trace

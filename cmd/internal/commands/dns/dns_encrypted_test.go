@@ -664,11 +664,14 @@ func TestDNSOverHTTPSMutualAuthentication(t *testing.T) {
 	assert.NotZero(t, <-peerCertificates, "DoH server received no client certificate")
 }
 
-func TestDNSOverHTTPSHonorsEnvironmentProxy(t *testing.T) {
+func TestDNSOverHTTPSNegotiatesHTTP2(t *testing.T) {
 	t.Parallel()
 
-	identity := newEncryptedDNSTestIdentity(t, []string{"resolver.test"}, nil)
-	target := startDoHTestServer(t, identity, false, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.ProtoMajor != 2 {
+			http.Error(writer, "HTTP/2 required", http.StatusHTTPVersionNotSupported)
+			return
+		}
 		message, err := readDoHTestRequest(request)
 		if err != nil {
 			http.Error(writer, err.Error(), http.StatusBadRequest)
@@ -676,58 +679,107 @@ func TestDNSOverHTTPSHonorsEnvironmentProxy(t *testing.T) {
 		}
 		writeDoHTestResponse(t, writer, standardDNSReply(message))
 	}))
-	var proxyHits atomic.Int32
-	proxy := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		if request.Method != http.MethodConnect {
-			http.Error(writer, "CONNECT required", http.StatusMethodNotAllowed)
-			return
-		}
-		proxyHits.Add(1)
-		hijacker, ok := writer.(http.Hijacker)
-		if !ok {
-			http.Error(writer, "hijacking unavailable", http.StatusInternalServerError)
-			return
-		}
-		client, _, err := hijacker.Hijack()
-		if err != nil {
-			return
-		}
-		upstream, err := (&net.Dialer{}).DialContext(request.Context(), "tcp", target.server.Listener.Addr().String())
-		if err != nil {
-			_ = client.Close() //nolint:errcheck // original proxy failure is authoritative
-			return
-		}
-		if _, err := io.WriteString(client, "HTTP/1.1 200 Connection Established\r\n\r\n"); err != nil {
-			_ = client.Close()   //nolint:errcheck // original write failure is authoritative
-			_ = upstream.Close() //nolint:errcheck // original write failure is authoritative
-			return
-		}
-		go func() {
-			_, _ = io.Copy(upstream, client) //nolint:errcheck // tunnel closure is expected
-			_ = upstream.Close()             //nolint:errcheck // terminates the paired copy
-		}()
-		go func() {
-			_, _ = io.Copy(client, upstream) //nolint:errcheck // tunnel closure is expected
-			_ = client.Close()               //nolint:errcheck // terminates the paired copy
-		}()
-	}))
-	t.Cleanup(proxy.Close)
+	server.EnableHTTP2 = true
+	server.StartTLS()
+	t.Cleanup(server.Close)
+	roots := filepath.Join(t.TempDir(), "roots.pem")
+	writePEMTestFile(t, roots, "CERTIFICATE", server.Certificate().Raw)
+	stdout, _, err := executeRootStreams(t, "dns", "@"+server.URL, "example.test", "--ca", roots, "--select", "values")
+	require.NoError(t, err)
+	assert.Equal(t, "192.0.2.44\n", stdout)
+}
 
-	command := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestEncryptedDNSDoHProxyChild$", "-test.count=1")
-	command.Env = append(os.Environ(),
-		"SWYS_DOH_PROXY_CHILD=1",
-		"SWYS_DOH_PROXY_ENDPOINT="+target.endpoint("resolver.test", ""),
-		"SWYS_DOH_PROXY_CA="+identity.caCertPath,
-		"HTTPS_PROXY="+proxy.URL,
-		"https_proxy="+proxy.URL,
-		"NO_PROXY=",
-		"no_proxy=",
-	)
-	output, err := command.CombinedOutput()
-	if err != nil {
-		t.Fatalf("proxied DoH child: %v\n%s", err, output)
+func TestDNSOverHTTPSHonorsEnvironmentProxy(t *testing.T) {
+	t.Parallel()
+
+	identity := newEncryptedDNSTestIdentity(t, []string{"resolver.test"}, nil)
+	target := startDoHTestServer(t, identity, true, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		assert.Equal(t, "resolver.test", request.TLS.ServerName)
+		message, err := readDoHTestRequest(request)
+		if err != nil {
+			http.Error(writer, err.Error(), http.StatusBadRequest)
+			return
+		}
+		writeDoHTestResponse(t, writer, standardDNSReply(message))
+	}))
+	for _, scheme := range []string{"http", "https"} {
+		t.Run(scheme, func(t *testing.T) {
+			t.Parallel()
+			var proxyHits atomic.Int32
+			proxy := httptest.NewUnstartedServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+				if request.TLS != nil {
+					assert.Equal(t, "localhost", request.TLS.ServerName)
+					assert.Empty(t, request.TLS.PeerCertificates, "proxy must authenticate independently of the resolver")
+				}
+				proxyHits.Add(1)
+				tunnelDoHTestRequest(writer, request, target.server.Listener.Addr().String())
+			}))
+			var proxyRoots string
+			if scheme == "https" {
+				proxyIdentity := newEncryptedDNSTestIdentity(t, []string{"localhost"}, nil)
+				proxy.TLS = &tls.Config{
+					MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{proxyIdentity.serverCert},
+					ClientAuth: tls.RequestClientCert,
+				}
+				proxyRoots = proxyIdentity.caCertPath
+				proxy.StartTLS()
+			} else {
+				proxy.Start()
+			}
+			t.Cleanup(proxy.Close)
+			_, port, err := net.SplitHostPort(proxy.Listener.Addr().String())
+			require.NoError(t, err)
+			proxyURL := scheme + "://" + net.JoinHostPort("localhost", port)
+			command := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestEncryptedDNSDoHProxyChild$", "-test.count=1")
+			command.Env = append(os.Environ(),
+				"SWYS_DOH_PROXY_CHILD=1",
+				"SWYS_DOH_PROXY_ENDPOINT="+target.endpoint("resolver.test", ""),
+				"SWYS_DOH_PROXY_CA="+identity.caCertPath,
+				"SWYS_DOH_PROXY_CERT="+identity.clientCertPath,
+				"SWYS_DOH_PROXY_KEY="+identity.clientKeyPath,
+				"SWYS_DOH_PROXY_SYSTEM_CA="+proxyRoots,
+				"GODEBUG=x509usefallbackroots=1",
+				"HTTPS_PROXY="+proxyURL, "https_proxy="+proxyURL, "NO_PROXY=", "no_proxy=",
+			)
+			output, err := command.CombinedOutput()
+			require.NoError(t, err, "proxied DoH child: %s", output)
+			assert.Equal(t, int32(1), proxyHits.Load(), "successful CONNECT count")
+		})
 	}
-	assert.Equal(t, int32(1), proxyHits.Load(), "HTTPS proxy CONNECT count")
+}
+
+func tunnelDoHTestRequest(writer http.ResponseWriter, request *http.Request, upstreamAddress string) {
+	if request.Method != http.MethodConnect {
+		http.Error(writer, "CONNECT required", http.StatusMethodNotAllowed)
+		return
+	}
+	hijacker, ok := writer.(http.Hijacker)
+	if !ok {
+		http.Error(writer, "hijacking unavailable", http.StatusInternalServerError)
+		return
+	}
+	client, _, err := hijacker.Hijack()
+	if err != nil {
+		return
+	}
+	upstream, err := (&net.Dialer{}).DialContext(request.Context(), "tcp", upstreamAddress)
+	if err != nil {
+		_ = client.Close() //nolint:errcheck // original proxy failure is authoritative
+		return
+	}
+	if _, err := io.WriteString(client, "HTTP/1.1 200 Connection Established\r\n\r\n"); err != nil {
+		_ = client.Close()   //nolint:errcheck // original write failure is authoritative
+		_ = upstream.Close() //nolint:errcheck // original write failure is authoritative
+		return
+	}
+	go func() {
+		_, _ = io.Copy(upstream, client) //nolint:errcheck // tunnel closure is expected
+		_ = upstream.Close()             //nolint:errcheck // terminates the paired copy
+	}()
+	go func() {
+		_, _ = io.Copy(client, upstream) //nolint:errcheck // tunnel closure is expected
+		_ = client.Close()               //nolint:errcheck // terminates the paired copy
+	}()
 }
 
 func TestEncryptedDNSDoHProxyChild(t *testing.T) {
@@ -736,10 +788,23 @@ func TestEncryptedDNSDoHProxyChild(t *testing.T) {
 	if os.Getenv("SWYS_DOH_PROXY_CHILD") != "1" {
 		return
 	}
+	if rootsFile := os.Getenv("SWYS_DOH_PROXY_SYSTEM_CA"); rootsFile != "" {
+		// Only the child changes system trust. Origin verification overrides still
+		// require a trusted proxy before an HTTP request can reach the resolver.
+		_, _, err := executeRootStreams(t, "dns", os.Getenv("SWYS_DOH_PROXY_ENDPOINT"), "example.test", "--insecure")
+		var verification *tls.CertificateVerificationError
+		assert.ErrorAs(t, err, &verification)
+		rootsPEM, err := os.ReadFile(rootsFile)
+		require.NoError(t, err)
+		roots := x509.NewCertPool()
+		require.True(t, roots.AppendCertsFromPEM(rootsPEM))
+		x509.SetFallbackRoots(roots)
+	}
 	stdout, _, err := executeRootStreams(
 		t,
 		"dns", os.Getenv("SWYS_DOH_PROXY_ENDPOINT"), "example.test", "--select", "values",
 		"--ca", os.Getenv("SWYS_DOH_PROXY_CA"),
+		"--cert", os.Getenv("SWYS_DOH_PROXY_CERT"), "--key", os.Getenv("SWYS_DOH_PROXY_KEY"),
 	)
 	require.NoError(t, err)
 	assert.Equal(t, "192.0.2.44\n", stdout)

@@ -33,7 +33,7 @@ type Options struct {
 // Client owns the HTTP connection pool for one command invocation.
 type Client struct {
 	client    *connect.Client
-	transport *http.Transport
+	transport *netconn.HTTPTransport
 	endpoint  Endpoint
 }
 
@@ -59,10 +59,9 @@ func wireReadLimit(limit int) int {
 	return limit + overhead
 }
 
-func newHTTPClient(endpoint Endpoint, options Options) (*http.Client, *http.Transport) {
+func newHTTPClient(endpoint Endpoint, options Options) (*http.Client, *netconn.HTTPTransport) {
 	dialer := &net.Dialer{Timeout: options.ConnectTimeout}
 	transport := &http.Transport{
-		Proxy:                  http.ProxyFromEnvironment,
 		DialContext:            options.Resolves.DialContext(dialer, options.ConnectTimeout),
 		TLSClientConfig:        options.TLS,
 		TLSHandshakeTimeout:    options.ConnectTimeout,
@@ -74,11 +73,12 @@ func newHTTPClient(endpoint Endpoint, options Options) (*http.Client, *http.Tran
 		transport.Protocols.SetHTTP2(true)
 		transport.Protocols.SetUnencryptedHTTP2(true)
 	}
+	routes := netconn.WithEnvironmentProxy(transport)
 	httpClient := &http.Client{
-		Transport:     &requestTransport{base: transport, endpoint: endpoint, setup: options.ConnectTimeout, requireHTTP2: options.RequireHTTP2},
+		Transport:     &requestTransport{base: routes, endpoint: endpoint, setup: options.ConnectTimeout, requireHTTP2: options.RequireHTTP2},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
-	return httpClient, transport
+	return httpClient, routes
 }
 
 // Close releases idle HTTP connections after the command completes.
