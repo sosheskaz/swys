@@ -24,7 +24,9 @@ Connect from the second terminal:
 printf 'hello from client\n' | swys net connect localhost:9000
 ```
 
-Input EOF half-closes sending by default, and response draining is unlimited. Peer EOF waits for unfinished local input by default. --duplex=false exits on peer EOF and may discard unsent input. --recv-only (-r) drains the peer without reading stdin or sending a response; the write half stays open until peer EOF. --wait (-w) limits response draining for TCP and TLS. Omit the host to listen on all available local IPv4 and IPv6 addresses; bind to a specific interface when broad exposure is not intended.
+Input EOF half-closes sending by default, and response draining is unlimited. Peer EOF waits for unfinished local input by default. --duplex=false exits on peer EOF and may discard unsent input. --recv-only (-r) leaves the write half open and drains the peer without reading stdin or sending a response.
+
+A positive --wait (-w) limits TCP and TLS draining after input EOF. With --recv-only, the limit starts when the stream is ready to receive. Expiry closes the connection and returns an error with received output preserved. Zero waits until peer EOF. Omit the host to listen on all available local IPv4 and IPv6 addresses, or bind to a specific interface to limit exposure.
 
 ## UDP datagram
 
