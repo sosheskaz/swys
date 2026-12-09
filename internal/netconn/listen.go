@@ -34,7 +34,11 @@ func ListenUDP(ctx context.Context, address string) (*net.UDPConn, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf("listen on UDP endpoint %q: %w", address, err)
 	}
-	connection, err := (&net.ListenConfig{}).ListenPacket(ctx, "udp", address)
+	var config net.ListenConfig
+	if udpPacketInfoSize > 0 {
+		config.Control = configureUDPReplySource
+	}
+	connection, err := config.ListenPacket(ctx, "udp", address)
 	if err != nil {
 		return nil, fmt.Errorf("listen on UDP endpoint %q: %w", address, err)
 	}
