@@ -649,6 +649,55 @@ func executeRootCommandStreamsRecover(root *cobra.Command, args ...string) (stri
 	return stdout, panicValue, executeErr
 }
 
+func TestDNSDirectRejectsOverlongMailboxNamesFromWire(t *testing.T) {
+	t.Parallel()
+	// The SOA mailbox is five 63-octet labels made entirely of dots: 321 octets,
+	// over the 255-octet name limit, and twice that with each dot escaped for
+	// presentation. The primary server is the root and the counters are zero.
+	soaData := "00" + strings.Repeat("3f"+strings.Repeat("2e", 63), 5) + "00" + strings.Repeat("00", 20)
+	reply := func(request *dns.Msg) *dns.Msg {
+		response := replyFor(request)
+		// A negative answer to any query type carries the zone's SOA.
+		response.Rcode = dns.RcodeNameError
+		response.Ns = []dns.RR{&dns.RFC3597{
+			Hdr:     dns.Header{Name: "fixture.example.", Class: dns.ClassINET, TTL: 30},
+			RFC3597: rdata.RFC3597{RRType: dns.TypeSOA, Data: soaData},
+		}}
+		return response
+	}
+
+	t.Run("UDP", func(t *testing.T) {
+		t.Parallel()
+		host, port, connection, done := startUDPFixture(t, reply)
+		stdout, panicValue, err := executeRootCommandStreamsRecover(newRootCmd(),
+			"dns", "@"+host, "fixture.example", "--port", port)
+		// Close before draining so a command that fails before sending cannot block the test.
+		closeErr := connection.Close()
+		fixtureErr := <-done
+		if panicValue != nil {
+			t.Fatalf("overlong mailbox name panicked: %v", panicValue)
+		}
+		require.Error(t, err)
+		// A timeout would mean the reply was never decoded.
+		require.NotErrorIs(t, err, context.DeadlineExceeded)
+		require.NoError(t, fixtureErr, "UDP DNS fixture")
+		require.NoError(t, closeErr, "close UDP DNS fixture")
+		assert.Empty(t, stdout)
+	})
+	t.Run("TLS", func(t *testing.T) {
+		t.Parallel()
+		identity := newEncryptedDNSTestIdentity(t, []string{"localhost"}, nil)
+		endpoint, _ := startDoTTestServer(t, identity, false, reply)
+		stdout, panicValue, err := executeRootCommandStreamsRecover(newRootCmd(),
+			"dns", endpoint, "fixture.example", "--ca", identity.caCertPath)
+		if panicValue != nil {
+			t.Fatalf("overlong mailbox name panicked: %v", panicValue)
+		}
+		require.ErrorContains(t, err, "unpack DNS-over-TLS response")
+		assert.Empty(t, stdout)
+	})
+}
+
 func TestDNSDirectServerPortNormalization(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
