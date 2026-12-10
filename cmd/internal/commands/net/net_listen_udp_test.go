@@ -266,7 +266,10 @@ func TestNetListenUDPTimeoutOnlyCoversSetupAndFirstDatagram(t *testing.T) {
 	address := readExampleListeningAddress(t, run.stderr, "listening udp ")
 	remainingStderr := drainExampleStderr(run.stderr)
 	client := dialUDPListenTest(t, address)
-	require.NoError(t, client.SetDeadline(time.Now().Add(5*time.Second)))
+	// A deadline armed before the deliberate delay below leaves a stalled host
+	// too little of it, so clear the helper's deadline and arm a read deadline
+	// only once the listener, which returns after sending, has finished.
+	require.NoError(t, client.SetDeadline(time.Time{}))
 	if _, err := client.Write([]byte("request")); err != nil {
 		t.Fatal(err)
 	}
@@ -275,13 +278,14 @@ func TestNetListenUDPTimeoutOnlyCoversSetupAndFirstDatagram(t *testing.T) {
 		t.Fatal(err)
 	}
 	require.NoError(t, responseWriter.Close())
+	require.NoError(t, <-run.done)
+	require.NoError(t, client.SetReadDeadline(time.Now().Add(10*time.Second)))
 	buffer := make([]byte, 64)
 	read, err := client.Read(buffer)
 	require.NoError(t, err)
 	if got := string(buffer[:read]); got != "delayed response" {
 		t.Fatalf("response = %q, want response after setup timeout elapsed", got)
 	}
-	require.NoError(t, <-run.done)
 	if got := run.stdout.String(); got != "request" {
 		t.Fatalf("listener output = %q, want request", got)
 	}

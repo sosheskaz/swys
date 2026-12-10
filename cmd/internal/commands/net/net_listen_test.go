@@ -178,7 +178,9 @@ func TestNetListenTCPTimeoutOnlyCoversSetup(t *testing.T) {
 		"net", "listen", "127.0.0.1:0",
 		"--connect-timeout", "1s",
 		"--verbose",
-		"--wait", "5s",
+		// The peer's close ends the drain; a --wait window would also have to
+		// cover the deliberate delay below, which a stalled host can exhaust.
+		"--wait", "0",
 	)
 	address := readExampleListeningAddress(t, run.stderr, "listening tcp ")
 	stderr := drainExampleStderr(run.stderr)
