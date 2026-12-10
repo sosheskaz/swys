@@ -100,6 +100,11 @@ func newCommand(lifecycle *commandio.Lifecycle) (*cobra.Command, *options) {
 	lifecycle.Register(command, commandio.Behavior{
 		SupportsInput: true, SupportsOutput: true,
 		InputPrepared: true, ClearInheritedStreams: true,
+		UsesStdin: func(cmd *cobra.Command) bool {
+			target, err := selectTarget(cmd.Flags().Args(), settings)
+			return auth.UsesStdin(cmd.Flags()) || tlsconfig.UsesStdin(cmd) ||
+				err == nil && !target.discovery && requestSourceUsesStdin(cmd, settings, pipedStdin(cmd))
+		},
 		BeforeIO: func(cmd *cobra.Command, args []string) (func(error) error, error) {
 			pending = nil
 			result, err := prepare(cmd, args, settings)
@@ -274,9 +279,10 @@ func pipedStdin(cmd *cobra.Command) func() bool {
 // selectsStdin reports whether the request comes from stdin, consulting
 // piped only when --stdin auto leaves the choice to stdin's state.
 func selectsStdin(cmd *cobra.Command, settings *options, piped func() bool) bool {
-	if settings.discovery {
-		return false
-	}
+	return !settings.discovery && requestSourceUsesStdin(cmd, settings, piped)
+}
+
+func requestSourceUsesStdin(cmd *cobra.Command, settings *options, piped func() bool) bool {
 	if cmd.Flags().Changed(flagInput) {
 		return cmd.Flag(flagInput).Value.String() == "-"
 	}

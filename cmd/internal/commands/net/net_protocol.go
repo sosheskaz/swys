@@ -222,6 +222,10 @@ func netPayloadUsesStdin(cmd *cobra.Command) bool {
 	return commandio.NormalizeMainStreamPath(input) == ""
 }
 
+func netUsesStdin(cmd *cobra.Command) bool {
+	return netPayloadUsesStdin(cmd) || tlsconfig.UsesStdin(cmd)
+}
+
 func netTLSCompletionApplicable(cmd *cobra.Command, _ []string) bool {
 	protocol, err := networkProtocolFromCommand(cmd)
 	return err == nil && protocol == netProtocolTLS

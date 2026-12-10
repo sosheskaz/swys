@@ -2,6 +2,7 @@ package commandio
 
 import (
 	"io"
+	"os"
 
 	"github.com/spf13/cobra"
 
@@ -9,22 +10,40 @@ import (
 	"github.com/sosheskaz/swys/cmd/internal/cli/presentation"
 )
 
+// DestinationBehavior customizes how an output destination is secured and prepared.
+type DestinationBehavior struct {
+	Sensitive func(*cobra.Command) (bool, error)
+	// Prepare may open a companion output before either destination is changed.
+	// The file identity is nil for a non-file stdout writer.
+	Prepare func(*cobra.Command, os.FileInfo) (io.Closer, error)
+}
+
 // Behavior describes the command-specific work around the shared I/O lifecycle.
 // Registration is bound to a Cobra command instance, so a fresh root tree owns
 // fresh behavior and prepared state.
 type Behavior struct {
-	BeforeIO              func(*cobra.Command, []string) (func(error) error, error)
-	Validate              func(*cobra.Command) error
-	Prepare               func(*cobra.Command, io.Reader) ([]byte, error)
-	PrepareInput          func(*cobra.Command) error
+	BeforeIO     func(*cobra.Command, []string) (func(error) error, error)
+	Validate     func(*cobra.Command) error
+	Prepare      func(*cobra.Command, io.Reader) ([]byte, error)
+	PrepareInput func(*cobra.Command) error
+	Destination  *DestinationBehavior
+	// UsesStdin reports conditional payload or artifact selection. By default a
+	// command accepting --input reads stdin when no input file is selected.
+	UsesStdin             func(*cobra.Command) bool
 	OutputEncoder         func(string) (encoding.OutputEncoder, error)
-	Sensitive             func(*cobra.Command) (bool, error)
 	SkipIOIf              func(*cobra.Command, []string) bool
 	SkipIO                bool
 	InputPrepared         bool
 	ClearInheritedStreams bool
 	SupportsInput         bool
 	SupportsOutput        bool
+}
+
+func (behavior *Behavior) destination() DestinationBehavior {
+	if behavior == nil || behavior.Destination == nil {
+		return DestinationBehavior{}
+	}
+	return *behavior.Destination
 }
 
 // Lifecycle binds command-specific behavior to one Cobra command tree.
@@ -119,7 +138,7 @@ func (lifecycle *Lifecycle) preRun(command *cobra.Command, args []string) error 
 	var afterConfigure func(error) error
 	if behavior.BeforeIO != nil {
 		var err error
-		afterConfigure, err = behavior.BeforeIO(command, args)
+		afterConfigure, err = setup.beforeIO(command, args, &behavior)
 		if err != nil {
 			return err
 		}

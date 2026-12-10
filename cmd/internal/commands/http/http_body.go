@@ -110,7 +110,7 @@ func httpLiteralBody(value string, decoder encoding.InputDecoder, raw bool) *htt
 
 func httpSourceBody(ctx context.Context, path string, stdin io.Reader, decoder encoding.InputDecoder, raw bool) (*httpBody, error) {
 	if path != "-" {
-		return httpFileBody(ctx, path, decoder, raw)
+		return httpFileBody(ctx, path, decoder, raw, commandio.OpenPreparedInput)
 	}
 	// Closing a blocking stdin does not wake a pending read, so the body reads
 	// through a reader that also stops on cancellation.
@@ -123,22 +123,12 @@ func httpSourceBody(ctx context.Context, path string, stdin io.Reader, decoder e
 	return body, nil
 }
 
-// openHTTPBodyFile opens the body path without blocking a signal, since a FIFO
-// with no peer blocks the open itself.
-func openHTTPBodyFile(ctx context.Context, path string) (*os.File, error) {
-	return contextio.OpenFile(ctx, func() (*os.File, error) {
-		file, err := os.Open(path) //nolint:gosec // opening an explicitly selected HTTP body is intended
-		if err != nil {
-			return nil, fmt.Errorf("open HTTP body: %w", err)
-		}
-		return file, nil
-	})
-}
-
-func httpFileBody(ctx context.Context, path string, decoder encoding.InputDecoder, raw bool) (*httpBody, error) {
-	file, err := openHTTPBodyFile(ctx, path)
+func httpFileBody(
+	ctx context.Context, path string, decoder encoding.InputDecoder, raw bool, open func(context.Context, string) (*os.File, error),
+) (*httpBody, error) {
+	file, err := open(ctx, path)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("open HTTP body: %w", err)
 	}
 	info, err := file.Stat()
 	if err != nil {
@@ -157,7 +147,8 @@ func httpFileBody(ctx context.Context, path string, decoder encoding.InputDecode
 			body.length = info.Size()
 		}
 		body.getBody = func() (io.ReadCloser, error) {
-			return httpFileBody(ctx, path, decoder, raw)
+			// Redirect replay happens after the output has already opened.
+			return httpFileBody(ctx, path, decoder, raw, commandio.OpenInput)
 		}
 	}
 	return body, nil
@@ -290,6 +281,12 @@ func httpMultipartBodyWithBoundary(ctx context.Context, options *httpOptions, bo
 			return nil, errors.Join(err, closeHTTPUploads(uploads))
 		}
 		uploads = append(uploads, httpUpload{file: file, name: name})
+		// A redirect reuses the original boundary after output is already open.
+		if boundary == "" {
+			if err := commandio.ProtectPreparedInput(ctx, file); err != nil {
+				return nil, errors.Join(err, closeHTTPUploads(uploads))
+			}
+		}
 	}
 	reader, writer := io.Pipe()
 	form := multipart.NewWriter(writer)

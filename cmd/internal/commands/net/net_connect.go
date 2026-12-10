@@ -90,7 +90,7 @@ protocols explicitly; it does not transform the application payload.`,
 	commandio.AddShape(command, netProtocolShape)
 	command.Args = netProtocolAddressArgs(nil, false)
 	lifecycle.Register(command, commandio.Behavior{
-		SupportsInput: true, SupportsOutput: true, Validate: validateNetCommand,
+		SupportsInput: true, SupportsOutput: true, Validate: validateNetCommand, UsesStdin: netUsesStdin,
 		BeforeIO: prepareNetTLSBeforeIO(prepareNetConnectTLS),
 	})
 	return command
