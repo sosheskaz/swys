@@ -11,12 +11,13 @@ import (
 
 	"github.com/sosheskaz/swys/cmd/internal/cli/commandio"
 	"github.com/sosheskaz/swys/cmd/internal/cli/encoding"
+	"github.com/sosheskaz/swys/cmd/internal/cli/flagcompletion"
 )
 
 func TestByteEncodingRegistryDrivesHelpErrorsAndCompletion(t *testing.T) { //nolint:paralleltest // mutates a package-level encoding registry
 	t.Cleanup(encoding.RegisterTestEncoding("fake"))
 
-	command := commandio.BinaryOutputCommand(&cobra.Command{Use: "registry-test"}, true)
+	command := commandio.BinaryOutputCommand(&cobra.Command{Use: "registry-test", Annotations: flagcompletion.Enabled.Annotations()}, true)
 	for _, flagName := range []string{commandio.EncodingFlagName, commandio.InputEncodingFlagName} {
 		flag := command.Flags().Lookup(flagName)
 		require.NotNil(t, flag, "%s flag not registered", flagName)

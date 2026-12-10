@@ -760,7 +760,7 @@ func executeRoot(t *testing.T, args ...string) (string, error) {
 
 func executeRootStreams(t *testing.T, args ...string) (string, string, error) {
 	t.Helper()
-	return executeRootCommandStreams(t, newRootCmd(), args...)
+	return executeRootCommandStreams(t, newCLICommand(args), args...)
 }
 
 func executeRootCommandStreams(t *testing.T, rootCmd *cobra.Command, args ...string) (string, string, error) {

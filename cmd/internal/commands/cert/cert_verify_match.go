@@ -73,12 +73,13 @@ func (report certificateReport) MarshalJSON() ([]byte, error) {
 	return encoded, nil
 }
 
-func newCertVerifyCmd() *cobra.Command {
+func newCertVerifyCmd(lifecycle *commandio.Lifecycle) *cobra.Command {
 	command := commandio.StructuredOutputCommand(&cobra.Command{
-		Use:   certVerifyCommandName,
-		Short: "Verify an X.509 certificate chain",
-		Args:  cobra.NoArgs,
-		RunE:  runPreparedCertificateReport,
+		Annotations: lifecycle.FlagCompletions.Annotations(),
+		Use:         certVerifyCommandName,
+		Short:       "Verify an X.509 certificate chain",
+		Args:        cobra.NoArgs,
+		RunE:        runPreparedCertificateReport,
 	}, certificateReportFormatNames)
 	commandio.AddInputEncodingFlag(command)
 	commandio.AddOutputEncodingFlag(command)
@@ -106,12 +107,13 @@ func newCertVerifyCmd() *cobra.Command {
 	return command
 }
 
-func newCertMatchCmd() *cobra.Command {
+func newCertMatchCmd(lifecycle *commandio.Lifecycle) *cobra.Command {
 	command := commandio.StructuredOutputCommand(&cobra.Command{
-		Use:   "match",
-		Short: "Compare public keys in certificates, keys, and CSRs",
-		Args:  cobra.NoArgs,
-		RunE:  runPreparedCertificateReport,
+		Annotations: lifecycle.FlagCompletions.Annotations(),
+		Use:         "match",
+		Short:       "Compare public keys in certificates, keys, and CSRs",
+		Args:        cobra.NoArgs,
+		RunE:        runPreparedCertificateReport,
 	}, certificateReportFormatNames)
 	commandio.AddInputEncodingFlag(command)
 	commandio.AddOutputEncodingFlag(command)

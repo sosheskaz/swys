@@ -23,8 +23,9 @@ import (
 
 func newNetListenCmd(lifecycle *commandio.Lifecycle) *cobra.Command {
 	command := commandio.BinaryOutputCommand(commandio.StreamNetworkCommandWithTimeout(&cobra.Command{
-		Use:   "listen [host:]port",
-		Short: "Serve one TCP, UDP, or TLS exchange",
+		Annotations: lifecycle.FlagCompletions.Annotations(),
+		Use:         "listen [host:]port",
+		Short:       "Serve one TCP, UDP, or TLS exchange",
 		Long: `Listen for one exchange using TCP by default, --udp for UDP, or --tls for TLS.
 
 TCP and TLS accept one stream connection; --recv-only reads peer data without

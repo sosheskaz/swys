@@ -2,12 +2,61 @@ package cmd
 
 import (
 	"bytes"
+	"runtime"
 	"strings"
 	"testing"
+	"weak"
 
+	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestNewCommandReleasesUnusedTree(t *testing.T) {
+	t.Parallel()
+	reference := func() weak.Pointer[cobra.Command] {
+		root := NewCommand()
+		return weak.Make(root)
+	}()
+	runtime.GC()
+	if reference.Value() != nil {
+		t.Fatal("an unused public command tree remains reachable after garbage collection")
+	}
+}
+
+func TestNewCommandSkipsNativeFlagRegistration(t *testing.T) {
+	t.Parallel()
+	pending := []*cobra.Command{NewCommand()}
+	for len(pending) > 0 {
+		command := pending[0]
+		pending = append(pending[1:], command.Commands()...)
+		command.LocalFlags().VisitAll(func(flag *pflag.Flag) {
+			if _, registered := command.GetFlagCompletionFunc(flag.Name); registered {
+				t.Errorf("%s --%s has a process-wide completion callback", command.CommandPath(), flag.Name)
+			}
+		})
+	}
+}
+
+func TestCLIRegistersFlagCompletionsOnlyForRequests(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		args []string
+		want bool
+	}{
+		{[]string{"__complete", "http", "--select", "b"}, true},
+		{[]string{"--style", "plain", "__completeNoDesc", "http", "--select", "b"}, true},
+		{[]string{"hash", "sha256", "__complete"}, false},
+		{[]string{"--output", "__complete", "hash", "sha256"}, false},
+	} {
+		root := newCLICommand(tc.args)
+		cmd, _, err := root.Find([]string{"http"})
+		require.NoError(t, err)
+		_, registered := cmd.GetFlagCompletionFunc("select")
+		assert.Equal(t, tc.want, registered, "arguments %q", tc.args)
+	}
+}
 
 func TestSharedEncodingAndFormatDescriptions(t *testing.T) {
 	t.Parallel()
@@ -91,7 +140,7 @@ func TestSharedCompletionPreservesNativeFlagParsing(t *testing.T) {
 
 func TestSharedMalformedCompletionRestoresReusedRoot(t *testing.T) {
 	t.Parallel()
-	root := NewCommand()
+	root := NewCommandWithCompletions()
 	root.SetIn(guidePanicReader{})
 	stdout, _, err := executeRootCommandStreams(t, root, "__complete", "http", "--follow=invalid", "")
 	require.NoError(t, err)
@@ -113,7 +162,7 @@ func TestSharedHashCompletionDoesNotOfferFiles(t *testing.T) {
 
 func TestSharedIOCapabilitiesRestoreHelpAndCompletion(t *testing.T) {
 	t.Parallel()
-	root := NewCommand()
+	root := NewCommandWithCompletions()
 	root.SetIn(guidePanicReader{})
 	for _, test := range []struct {
 		args         []string

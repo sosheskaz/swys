@@ -46,8 +46,9 @@ func NewCommand(lifecycle *commandio.Lifecycle) *cobra.Command {
 
 func newNetConnectCmd(lifecycle *commandio.Lifecycle) *cobra.Command {
 	command := commandio.BinaryOutputCommand(commandio.StreamNetworkCommandWithTimeout(&cobra.Command{
-		Use:   "connect host:port",
-		Short: "Exchange raw bytes with a remote TCP, UDP, or TLS endpoint",
+		Annotations: lifecycle.FlagCompletions.Annotations(),
+		Use:         "connect host:port",
+		Short:       "Exchange raw bytes with a remote TCP, UDP, or TLS endpoint",
 		Long: `Connect to a remote endpoint using TCP by default, --udp for UDP, or --tls for TLS.
 
 TCP and TLS exchange application bytes until response EOF. UDP sends one decoded

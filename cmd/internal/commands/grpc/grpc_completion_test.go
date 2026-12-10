@@ -17,6 +17,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/descriptorpb"
 
+	rootcmd "github.com/sosheskaz/swys/cmd"
 	"github.com/sosheskaz/swys/cmd/internal/testcmd"
 )
 
@@ -43,7 +44,7 @@ func TestGRPCCompletionHonorsEarlierParentCancellation(t *testing.T) {
 
 	address, _, record := startGRPCFixture(t, grpcFixtureReflectionHangingV1, false)
 	ctx, cancel := context.WithCancel(t.Context())
-	root := newRootCmd()
+	root := rootcmd.NewCommandWithCompletions()
 	root.SetContext(ctx)
 	cancelDone := make(chan struct{})
 	go func() {
@@ -93,7 +94,7 @@ func TestGRPCCompletionFailuresAreQuiet(t *testing.T) {
 
 			values, directive, stderr := completeGRPCCommandWithRoot(
 				t,
-				newRootCmd(),
+				rootcmd.NewCommandWithCompletions(),
 				test.address,
 				"--plaintext",
 				"fixture.",
@@ -182,7 +183,7 @@ func TestGRPCCompletionDoesNotPrepareCommandIO(t *testing.T) {
 	t.Parallel()
 
 	address, _, record := startGRPCFixture(t, grpcFixtureReflectionBoth, false)
-	root := newRootCmd()
+	root := rootcmd.NewCommandWithCompletions()
 	input := &countingReader{source: strings.NewReader(`{"text":"must not be read"}`)}
 	root.SetIn(input)
 	output := filepath.Join(t.TempDir(), "must-not-exist.json")
@@ -263,7 +264,7 @@ func TestGRPCCompletionRejectsInvalidOptionsLocally(t *testing.T) {
 			t.Parallel()
 
 			address, _, record := startGRPCFixture(t, grpcFixtureReflectionBoth, false)
-			root := newRootCmd()
+			root := rootcmd.NewCommandWithCompletions()
 			input := &countingReader{source: strings.NewReader("must not be read")}
 			root.SetIn(input)
 			output := filepath.Join(t.TempDir(), "must-not-exist")
@@ -320,7 +321,7 @@ func TestGRPCCompletionCredentialStdinIsQuietAndLiteralDashFileRemainsUsable(t *
 	require.NoError(t, os.WriteFile("-", ca, 0o600))
 	for _, source := range []string{"-", "./-"} { //nolint:paralleltest // shares the working-directory fixture
 		t.Run(source, func(t *testing.T) {
-			root := newRootCmd()
+			root := rootcmd.NewCommandWithCompletions()
 			input := &countingReader{source: strings.NewReader("must not be read")}
 			root.SetIn(input)
 			output := filepath.Join(t.TempDir(), "must-not-exist")
@@ -604,7 +605,7 @@ func TestGRPCCompletionPreservesReusedRootReferenceHelp(t *testing.T) {
 	helpArgs := []string{"grpc", "127.0.0.1:1", "--plaintext", "--help"}
 	freshHelp, _, err := executeRootStreams(t, helpArgs...)
 	require.NoError(t, err)
-	root := newRootCmd()
+	root := rootcmd.NewCommandWithCompletions()
 	_, directive, _ := completeGRPCCommandWithRoot(t, root, "127.0.0.1:1", "--plaintext", "--")
 	assertGRPCCompletionDirective(t, directive)
 	reusedHelp, _, err := executeRootCommandStreams(t, root, helpArgs...)

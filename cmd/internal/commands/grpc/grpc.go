@@ -183,9 +183,10 @@ func newGRPCCommand(lifecycle *commandio.Lifecycle) (*cobra.Command, *grpcOption
 	var prepared *grpcPreparation
 	var pending *grpcPreparation
 	command := &cobra.Command{
-		Use:   "grpc HOST:PORT [SERVICE/METHOD]",
-		Short: "Discover gRPC schemas and invoke unary methods",
-		Args:  cobra.RangeArgs(1, 2),
+		Annotations: lifecycle.FlagCompletions.Annotations(),
+		Use:         "grpc HOST:PORT [SERVICE/METHOD]",
+		Short:       "Discover gRPC schemas and invoke unary methods",
+		Args:        cobra.RangeArgs(1, 2),
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if prepared == nil {
 				return commandio.ErrPreparedOutputUnavailable

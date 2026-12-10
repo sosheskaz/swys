@@ -14,6 +14,7 @@ import (
 
 	"github.com/sosheskaz/swys/cmd/internal/cli/auth"
 	"github.com/sosheskaz/swys/cmd/internal/cli/commandio"
+	"github.com/sosheskaz/swys/cmd/internal/cli/flagcompletion"
 	"github.com/sosheskaz/swys/cmd/internal/cli/presentation"
 	"github.com/sosheskaz/swys/cmd/internal/cli/tlsconfig"
 	"github.com/sosheskaz/swys/internal/connectrpc"
@@ -317,7 +318,7 @@ func dataQuiet(probe *cobra.Command) bool {
 }
 
 func mustComplete(command *cobra.Command, name string, fn cobra.CompletionFunc) {
-	if err := command.RegisterFlagCompletionFunc(name, fn); err != nil {
+	if err := flagcompletion.Register(command, name, fn); err != nil {
 		panic(err)
 	}
 }

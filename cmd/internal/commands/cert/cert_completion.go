@@ -11,6 +11,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/sosheskaz/swys/cmd/internal/cli/commandio"
+	"github.com/sosheskaz/swys/cmd/internal/cli/flagcompletion"
 	"github.com/sosheskaz/swys/cmd/internal/cli/tlsconfig"
 )
 
@@ -51,7 +52,7 @@ func registerCertificateCreateCompletions(command *cobra.Command) {
 }
 
 func mustRegisterCertificateCompletion(command *cobra.Command, name string, completion cobra.CompletionFunc) {
-	if err := command.RegisterFlagCompletionFunc(name, completion); err != nil {
+	if err := flagcompletion.Register(command, name, completion); err != nil {
 		panic(err)
 	}
 }

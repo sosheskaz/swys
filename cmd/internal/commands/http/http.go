@@ -72,8 +72,9 @@ func NewCommand(lifecycle *commandio.Lifecycle) *cobra.Command {
 	options := &httpOptions{}
 	var prepared *httpPreparedRequest
 	command := &cobra.Command{
-		Use:   "http URL",
-		Short: "Make an HTTP request, optionally tracing its connection",
+		Annotations: lifecycle.FlagCompletions.Annotations(),
+		Use:         "http URL",
+		Short:       "Make an HTTP request, optionally tracing its connection",
 		Long: `Make an HTTP request and stream its response body.
 
 A bare URL uses GET and does not consume stdin. Explicit body selection implies
