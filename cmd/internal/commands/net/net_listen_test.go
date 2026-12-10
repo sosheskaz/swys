@@ -178,7 +178,9 @@ func TestNetListenTCPTimeoutOnlyCoversSetup(t *testing.T) {
 		"net", "listen", "127.0.0.1:0",
 		"--connect-timeout", "1s",
 		"--verbose",
-		"--wait", "5s",
+		// The peer's close ends the drain; a --wait window would also have to
+		// cover the deliberate delay below, which a stalled host can exhaust.
+		"--wait", "0",
 	)
 	address := readExampleListeningAddress(t, run.stderr, "listening tcp ")
 	stderr := drainExampleStderr(run.stderr)
@@ -233,34 +235,67 @@ func TestNetListenTCPCloseWriteSignalsInputEOF(t *testing.T) {
 
 func TestNetListenTCPDrainTimeoutPreservesPartialOutput(t *testing.T) {
 	t.Parallel()
-	for _, test := range []struct {
-		name string
-		args []string
-	}{
-		{name: "after input EOF"},
-		{name: "receive only", args: []string{"--recv-only"}},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			t.Parallel()
-			args := append([]string{"net", "listen", "127.0.0.1:0", "--verbose", "--wait", "200ms"}, test.args...)
-			run := startExampleListenCommand(t, strings.NewReader(""), args...)
-			address := readExampleListeningAddress(t, run.stderr, "listening tcp ")
-			stderr := drainExampleStderr(run.stderr)
-			connection := dialListenTestTCP(t, address)
-			t.Cleanup(func() { closeListenTestTCP(t, connection) })
-			_, err := io.WriteString(connection, "partial response")
-			require.NoError(t, err)
+	// Input EOF opens the drain window, so input stays open until the partial
+	// response is out; otherwise a slow host can close the connection first.
+	input, inputWriter := io.Pipe()
+	t.Cleanup(func() {
+		if err := inputWriter.Close(); err != nil && !errors.Is(err, io.ErrClosedPipe) {
+			t.Errorf("close listener input writer: %v", err)
+		}
+	})
+	run := startExampleListenCommand(
+		t,
+		input,
+		"net", "listen", "127.0.0.1:0",
+		"--verbose",
+		"--wait", "200ms",
+	)
+	address := readExampleListeningAddress(t, run.stderr, "listening tcp ")
+	stderr := drainExampleStderr(run.stderr)
+	connection := dialListenTestTCP(t, address)
+	t.Cleanup(func() { closeListenTestTCP(t, connection) })
+	_, err := io.WriteString(connection, "partial response")
+	require.NoError(t, err)
+	run.stdout.waitFor(t, run.done, "partial response")
+	require.NoError(t, inputWriter.Close())
 
-			select {
-			case err := <-run.done:
-				require.ErrorIs(t, err, netconn.ErrDrainTimeout)
-			case <-time.After(3 * time.Second):
-				t.Fatal("listener did not return when its drain timeout expired")
-			}
-			assert.Equal(t, "partial response", run.stdout.String())
-			<-stderr
-		})
+	select {
+	case err := <-run.done:
+		require.ErrorIs(t, err, netconn.ErrDrainTimeout)
+	case <-time.After(10 * time.Second):
+		t.Fatal("listener did not return when its drain timeout expired")
 	}
+	assert.Equal(t, "partial response", run.stdout.String())
+	<-stderr
+}
+
+// A receive-only listener starts its drain timer once the stream is ready and
+// reads no input that could hold it back, so peer data would race expiry. A
+// silent peer makes expiry the only outcome; the test above covers output
+// preserved by the same drain.
+func TestNetListenTCPReceiveOnlyDrainTimeoutWithSilentPeer(t *testing.T) {
+	t.Parallel()
+	run := startExampleListenCommand(
+		t,
+		strings.NewReader(""),
+		"net", "listen", "127.0.0.1:0",
+		"--verbose",
+		"--recv-only",
+		"--wait", "200ms",
+	)
+	address := readExampleListeningAddress(t, run.stderr, "listening tcp ")
+	stderr := drainExampleStderr(run.stderr)
+	connection := dialListenTestTCP(t, address)
+	t.Cleanup(func() { closeListenTestTCP(t, connection) })
+
+	select {
+	case err := <-run.done:
+		require.ErrorIs(t, err, netconn.ErrDrainTimeout)
+	case <-time.After(10 * time.Second):
+		t.Fatal("receive-only listener did not return when its drain timeout expired")
+	}
+	assert.Empty(t, run.stdout.String())
+	<-stderr
 }
 
 func TestNetListenTCPZeroWaitDrainsUntilPeerCloses(t *testing.T) {

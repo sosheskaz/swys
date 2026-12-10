@@ -30,9 +30,15 @@ func TestGRPCCompletionUsesSeparateTwoSecondDeadline(t *testing.T) {
 
 	require.Empty(t, values)
 	assertGRPCCompletionDirective(t, directive)
-	if elapsed < 1500*time.Millisecond || elapsed > 3*time.Second {
+	if elapsed < 1500*time.Millisecond {
 		t.Fatalf("completion elapsed = %v, want separate two-second deadline", elapsed)
 	}
+	// The server adds the received grpc-timeout to its receipt time, so a two-second
+	// deadline leaves at most two seconds when the server sees the call, however
+	// slowly the host runs. Elapsed time cannot bound the deadline from above.
+	deadline, seen := record.lastReflectionDeadline()
+	require.False(t, deadline.IsZero(), "completion reflection call carried no deadline")
+	assert.LessOrEqual(t, deadline.Sub(seen), 2*time.Second, "completion deadline must not exceed two seconds")
 	if v1Calls, _ := record.reflectionCounts(); v1Calls != 1 {
 		t.Fatalf("timed-out completion made %d reflection calls, want one", v1Calls)
 	}
