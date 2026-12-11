@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.5.2](https://github.com/sosheskaz/swys/compare/v0.5.1...v0.5.2) (2026-12-11)
+
+
+### Bug Fixes
+
+* **dns:** stop crafted DNS responses from crashing direct lookups ([baa31de](https://github.com/sosheskaz/swys/commit/baa31de23a70f32e16c5673738c7be34c627910f))
+* **grpc:** decode response extensions with the command schema ([#200](https://github.com/sosheskaz/swys/issues/200)) ([3cc186b](https://github.com/sosheskaz/swys/commit/3cc186ba4513ca35464332e5a82b6aad5ac959fc))
+* **io:** honor cancellation during file preparation ([#206](https://github.com/sosheskaz/swys/issues/206)) ([01314d0](https://github.com/sosheskaz/swys/commit/01314d057ff3f234e5be0e2394d94fce9d771f44))
+* **net:** apply drain limits to receive-only listeners ([#191](https://github.com/sosheskaz/swys/issues/191)) ([bb5e63f](https://github.com/sosheskaz/swys/commit/bb5e63fcd93c1ccd8097517cd1910fe69be350fb))
+* **tls:** reject explicitly empty trust inputs ([#190](https://github.com/sosheskaz/swys/issues/190)) ([ec58242](https://github.com/sosheskaz/swys/commit/ec582425dd147618a61fdb46edac7f36fb21c98a))
+
+
+### Dependencies
+
+* **go:** update codeberg.org/miekg/dns to v0.6.150 ([baa31de](https://github.com/sosheskaz/swys/commit/baa31de23a70f32e16c5673738c7be34c627910f))
+
 ## [0.5.1](https://github.com/sosheskaz/swys/compare/v0.5.0...v0.5.1) (2026-12-09)
 
 
