@@ -2,6 +2,7 @@ package http
 
 import (
 	"bytes"
+	"context"
 	"crypto/tls"
 	"io"
 	"net/http"
@@ -74,7 +75,8 @@ func TestHTTPDeclinedRedirectLeavesReplaySourceUnopened(t *testing.T) {
 		var stdout bytes.Buffer
 		command := newHTTPCmd()
 		command.SetOut(&stdout)
-		err = executeHTTPRequest(command, &httpOptions{follow: follow, maxRedirects: 0}, &httpPreparedRequest{request: request, body: body})
+		prepared := &httpPreparedRequest{request: request, body: body, cancel: func() {}}
+		err = executeHTTPRequest(command, &httpOptions{follow: follow, maxRedirects: 0}, prepared)
 		if follow {
 			require.ErrorIs(t, err, errHTTPRedirect)
 		} else {
@@ -171,6 +173,53 @@ func TestHTTPDefaultURLScheme(t *testing.T) {
 			if _, _, err := httpMethodURL(command, []string{input}); err == nil {
 				t.Fatalf("invalid URL %q accepted", input)
 			}
+		})
+	}
+}
+
+func TestHTTPFileUploadsHonorRequestContext(t *testing.T) {
+	t.Parallel()
+	file := filepath.Join(t.TempDir(), "upload")
+	require.NoError(t, os.WriteFile(file, []byte("sample"), 0o600))
+	for name, args := range map[string][]string{
+		"input":     {"--input", file},
+		"multipart": {"--file", "sample=" + file},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			cmd := &cobra.Command{}
+			cmd.SetContext(t.Context())
+			cmd.Flags().String("input", "", "")
+			options := &httpOptions{}
+			registerHTTPFlags(cmd, options)
+			require.NoError(t, cmd.ParseFlags(args))
+
+			// The command stays live when the request's own deadline expires.
+			expired, stop := context.WithTimeout(cmd.Context(), 0)
+			defer stop()
+			initial, openErr := prepareHTTPBody(expired, cmd, options, http.MethodPost)
+			if initial != nil {
+				require.NoError(t, initial.Close())
+				t.Error("expired request returned an upload body")
+			}
+
+			ctx, cancel := context.WithCancel(cmd.Context())
+			defer cancel()
+			body, err := prepareHTTPBody(ctx, cmd, options, http.MethodPost)
+			require.NoError(t, err)
+			require.NotNil(t, body)
+			require.NoError(t, body.Close())
+			require.NotNil(t, body.getBody)
+			cancel()
+			replayed, replayErr := body.getBody()
+			if replayed != nil {
+				if replayErr == nil {
+					require.NoError(t, replayed.Close())
+				}
+				t.Errorf("canceled replay returned a %T in its io.ReadCloser", replayed)
+			}
+			require.ErrorIs(t, openErr, context.DeadlineExceeded)
+			require.ErrorIs(t, replayErr, context.Canceled)
 		})
 	}
 }

@@ -4,6 +4,9 @@ Read a private key and emit its public component, or read an existing public key
 
 Inputs accept one unencrypted PKCS#8, PKCS#1, or SEC1 private key or a PKIX public key in PEM or DER, or one unencrypted OpenSSH private key or authorized_keys public entry.
 
+Raw DER and the decoded body of a PEM block must end with the key. Whitespace
+around the PEM block is allowed.
+
 ## Create a public key file
 
 Start with an existing private.pem, or generate one as shown here. Both output forms below refer to the same key.

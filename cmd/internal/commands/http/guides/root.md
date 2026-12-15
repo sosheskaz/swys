@@ -29,7 +29,7 @@ Use an explicit method to override POST, including GET, HEAD, or a custom method
 swys http https://api.example.test/items -X PUT -d 'literal body'
 ```
 
-The --connect-timeout (-c) option bounds connection setup and TLS handshaking, with a ten-second default. The --timeout (-t) option bounds the whole request, including upload and response transfer; zero, the default, disables it.
+The --connect-timeout (-c) option bounds connection setup and TLS handshaking, with a ten-second default. The --timeout (-t) option bounds the whole request, including a wait for upload input and the response transfer. Zero, the default, disables the whole-request timeout.
 
 SwYS follows redirects by default. A 307 or 308 preserves the current method and body. If that hop still needs a body streamed from stdin, SwYS writes the redirect response and returns an error. Once a 301, 302, or 303 drops the body, later redirects continue without it. File and multipart uploads reopen their files only for a replay. Use --follow=false to return the first response.
 
