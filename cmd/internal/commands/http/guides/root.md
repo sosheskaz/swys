@@ -15,6 +15,8 @@ swys http example.com --select response
 
 An explicit body implies POST unless --method (-X) selects another method. Body selection includes --data (even an empty value), --json (-j), --input (-i), form/file fields, and --stdin always. The --stdin auto or never policy alone leaves a bare request as GET.
 
+Use --file name=path for a multipart field backed by a regular file. To stream a named pipe as the request body, use --input.
+
 The --json (-j) flag supplies the body and content type.
 
 ```sh
@@ -54,7 +56,7 @@ The default selection is body, and its default format is raw bytes. Select respo
 
 ## Use encoded TLS credentials
 
---ca supplies a trust bundle, while --cert and --key supply a matching client identity together. --ca-encoding, --cert-encoding, and --key-encoding independently decode outer credential bytes and default to raw. --input-encoding decodes request bytes; --encoding encodes response output. Credential decoding does not select HTTPS or change verification.
+--ca takes a nonempty trust bundle path or - for stdin. Use --cert and --key together to supply a matching client identity. --ca-encoding, --cert-encoding, and --key-encoding independently decode outer credential bytes and default to raw. --input-encoding decodes request bytes; --encoding encodes response output. Credential decoding does not select HTTPS or change verification.
 
 With a local HTTPS service running and an encoded CA bundle:
 

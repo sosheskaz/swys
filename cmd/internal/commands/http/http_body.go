@@ -69,7 +69,7 @@ func prepareHTTPBody(cmd *cobra.Command, options *httpOptions, method string) (*
 		return httpJSONBody(cmd.Context(), options, cmd.InOrStdin(), decoder)
 	}
 	if len(options.files) != 0 {
-		return httpMultipartBody(options)
+		return httpMultipartBodyWithBoundary(cmd.Context(), options, "")
 	}
 	if len(options.forms) != 0 {
 		return httpFormBody(options.forms)
@@ -237,29 +237,59 @@ type httpUpload struct {
 	name string
 }
 
-func httpMultipartBody(options *httpOptions) (*httpBody, error) {
-	return httpMultipartBodyWithBoundary(options, "")
+func requireHTTPUploadFile(info os.FileInfo, err error) error {
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("%w: multipart uploads require regular files", ErrInvalidFlags)
+	}
+	return nil
 }
 
-func httpMultipartBodyWithBoundary(options *httpOptions, boundary string) (*httpBody, error) {
+func openHTTPUpload(ctx context.Context, path string) (*os.File, error) {
+	file, err := contextio.OpenFile(ctx, func() (*os.File, error) {
+		if err := requireHTTPUploadFile(os.Stat(path)); err != nil {
+			return nil, err
+		}
+		return openRegularHTTPUpload(path)
+	})
+	if err != nil {
+		// Name the upload for every failure, including a canceled open.
+		return nil, fmt.Errorf("open HTTP upload %q: %w", path, err)
+	}
+	return file, nil
+}
+
+// openRegularHTTPUpload opens a path that was a regular file at Stat. A FIFO
+// can replace it afterward, so the Unix open does not wait for a FIFO peer, and
+// the opened file is verified before blocking reads are restored for the encoder.
+func openRegularHTTPUpload(path string) (*os.File, error) {
+	file, err := os.OpenFile(path, os.O_RDONLY|httpUploadOpenFlags, 0) //nolint:gosec // explicitly selected upload
+	if err != nil {
+		return nil, err //nolint:wrapcheck // openHTTPUpload names the upload
+	}
+	if err := requireHTTPUploadFile(file.Stat()); err != nil {
+		return nil, errors.Join(err, file.Close())
+	}
+	if err := restoreHTTPUploadBlocking(file); err != nil {
+		return nil, errors.Join(err, file.Close())
+	}
+	return file, nil
+}
+
+func httpMultipartBodyWithBoundary(ctx context.Context, options *httpOptions, boundary string) (*httpBody, error) {
 	uploads := make([]httpUpload, 0, len(options.files))
 	for _, field := range options.files {
 		name, path, err := httpField(field)
 		if err != nil {
 			return nil, errors.Join(err, closeHTTPUploads(uploads))
 		}
-		file, err := os.Open(path) //nolint:gosec // opening an explicitly selected upload is intended
+		file, err := openHTTPUpload(ctx, path)
 		if err != nil {
-			return nil, errors.Join(fmt.Errorf("open HTTP upload: %w", err), closeHTTPUploads(uploads))
+			return nil, errors.Join(err, closeHTTPUploads(uploads))
 		}
 		uploads = append(uploads, httpUpload{file: file, name: name})
-		info, err := file.Stat()
-		if err != nil {
-			return nil, errors.Join(fmt.Errorf("stat HTTP upload: %w", err), closeHTTPUploads(uploads))
-		}
-		if !info.Mode().IsRegular() {
-			return nil, errors.Join(fmt.Errorf("%w: multipart uploads require regular files", ErrInvalidFlags), closeHTTPUploads(uploads))
-		}
 	}
 	reader, writer := io.Pipe()
 	form := multipart.NewWriter(writer)
@@ -285,7 +315,7 @@ func httpMultipartBodyWithBoundary(options *httpOptions, boundary string) (*http
 	return &httpBody{
 		reader: read, length: -1, contentType: form.FormDataContentType(),
 		getBody: func() (io.ReadCloser, error) {
-			return httpMultipartBodyWithBoundary(options, form.Boundary())
+			return httpMultipartBodyWithBoundary(ctx, options, form.Boundary())
 		},
 		close: func() error {
 			// Serialize producer creation with cleanup before waiting for it.

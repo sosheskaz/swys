@@ -1,9 +1,11 @@
 package connectrpc
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"sort"
@@ -11,6 +13,7 @@ import (
 
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
+	"connectrpc.com/connect/v2/connectproto"
 	"connectrpc.com/grpcreflect/v2"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
@@ -37,6 +40,7 @@ func Reflect(parent context.Context, base *url.URL, options Options, symbol stri
 	media := &mediaTypeRecorder{next: httpClient.Transport}
 	httpClient.Transport = media
 	wire := connecthttp.NewTransport(httpClient, base.Scheme+"://"+base.Host,
+		connecthttp.WithCodecs(reflectionCodec{connectproto.NewBinaryCodec(), protoschema.NewDecoder()}, connectproto.NewJSONCodec()),
 		connecthttp.WithReadMaxBytes(protoschema.MaxBytes+64<<10),
 		connecthttp.WithSendMaxBytes(protoschema.MaxBytes),
 	)
@@ -46,6 +50,29 @@ func Reflect(parent context.Context, base *url.URL, options Options, symbol stri
 		err = fmt.Errorf("%w: %w", ErrReflectionProtocol, err)
 	}
 	return schema, err
+}
+
+// reflectionCodec shares the distinct-file budget across a symbol and its
+// imports. Check the response before grpcreflect allocates individual files.
+type reflectionCodec struct {
+	*connectproto.BinaryCodec
+	decoder *protoschema.Decoder
+}
+
+// UnmarshalRead receives one transport-bounded, decompressed message.
+func (codec reflectionCodec) UnmarshalRead(ctx context.Context, src io.Reader, target any) error {
+	message, ok := target.(proto.Message)
+	if !ok {
+		return codec.BinaryCodec.UnmarshalRead(ctx, src, target) //nolint:wrapcheck // preserve the native codec's type error
+	}
+	if buf, buffered := src.(*bytes.Buffer); buffered {
+		return codec.decoder.UnmarshalReflection(buf.Next(buf.Len()), message)
+	}
+	data, err := io.ReadAll(src)
+	if err != nil {
+		return fmt.Errorf("read reflection response: %w", err)
+	}
+	return codec.decoder.UnmarshalReflection(data, message)
 }
 
 // mediaTypeRecorder notes HTTP 415 responses, which Connect-Go reports only as
@@ -74,18 +101,51 @@ func endRequestAfterSend(next connect.ClientFunc) connect.ClientFunc {
 		if err != nil {
 			return nil, err
 		}
-		return requestEndingStream{stream}, nil
+		return &reflectionClientStream{
+			ClientStream: stream,
+			checkVersion: spec.Procedure == "/"+grpcreflect.ReflectV1ServiceName+"/ServerReflectionInfo",
+		}, nil
 	}
 }
 
-type requestEndingStream struct{ connect.ClientStream }
+type reflectionClientStream struct {
+	connect.ClientStream
+	checkVersion bool
+}
 
 // Send ends the request body after delivering message.
-func (stream requestEndingStream) Send(message any) error {
+func (stream *reflectionClientStream) Send(message any) error {
 	if err := stream.ClientStream.Send(message); err != nil {
 		return err //nolint:wrapcheck // grpcreflect inspects the stream's own errors
 	}
 	return stream.CloseSend() //nolint:wrapcheck // grpcreflect inspects the stream's own errors
+}
+
+// Receive gives grpcreflect's one-time v1alpha fallback the same status for
+// an in-band Unimplemented reply that it sees for a stream-level error. The
+// next receive belongs to Close, which must reject every reply following it.
+func (stream *reflectionClientStream) Receive(message any) error {
+	checkVersion := stream.checkVersion
+	stream.checkVersion = false
+	if err := stream.ClientStream.Receive(message); err != nil {
+		return err //nolint:wrapcheck // preserve EOF and transport status
+	}
+	msg, ok := message.(proto.Message)
+	if !ok || !checkVersion {
+		return nil
+	}
+	// grpcreflect's generated message types are internal to its module.
+	response := msg.ProtoReflect()
+	field := response.Descriptor().Fields().ByName("error_response")
+	if field != nil && response.Has(field) {
+		reply := response.Get(field).Message()
+		fields := reply.Descriptor().Fields()
+		if reply.Get(fields.ByName("error_code")).Int() == int64(connect.CodeUnimplemented) {
+			text := reply.Get(fields.ByName("error_message")).String()
+			return connect.NewError(connect.CodeUnimplemented, text).WithRemote() //nolint:wrapcheck // grpcreflect classifies this remote status
+		}
+	}
+	return nil
 }
 
 // reflectionStreams opens a stream per request because endRequestAfterSend

@@ -24,7 +24,9 @@ Connect from the second terminal:
 printf 'hello from client\n' | swys net connect localhost:9000
 ```
 
-Input EOF half-closes sending by default, and response draining is unlimited. Peer EOF waits for unfinished local input by default. --duplex=false exits on peer EOF and may discard unsent input. --recv-only (-r) drains the peer without reading stdin or sending a response; the write half stays open until peer EOF. --wait (-w) limits response draining for TCP and TLS. Omit the host to listen on all available local IPv4 and IPv6 addresses; bind to a specific interface when broad exposure is not intended.
+Input EOF half-closes sending by default, and response draining is unlimited. Peer EOF waits for unfinished local input by default. --duplex=false exits on peer EOF and may discard unsent input. --recv-only (-r) leaves the write half open and drains the peer without reading stdin or sending a response.
+
+A positive --wait (-w) limits TCP and TLS draining after input EOF. With --recv-only, the limit starts when the stream is ready to receive. Expiry closes the connection and returns an error with received output preserved. Zero waits until peer EOF. Omit the host to listen on all available local IPv4 and IPv6 addresses, or bind to a specific interface to limit exposure.
 
 ## UDP datagram
 
@@ -63,7 +65,7 @@ Connect from the second terminal, trusting the test certificate explicitly:
 printf 'hello\n' | swys net connect --tls localhost:9443 --ca server-cert.pem
 ```
 
-TLS listener mode requires --cert and --key. Supplying --ca requires and verifies a client certificate; --system-ca combines system roots with that bundle. --alpn advertises application protocols without transforming payload bytes. TLS uses the TCP stream lifecycle and may use --recv-only. Listener setup waits indefinitely by default; a positive --connect-timeout (-c) bounds bind, accept, and handshake setup.
+TLS listener mode requires --cert and --key. Supplying --ca requires a verified client certificate. Pass a nonempty CA bundle path or - for stdin. Add --system-ca to trust system roots alongside that bundle. --alpn advertises application protocols without transforming payload bytes. TLS uses the TCP stream lifecycle and may use --recv-only. Listener setup waits indefinitely by default; a positive --connect-timeout (-c) bounds bind, accept, and handshake setup.
 
 SwYS loads and validates local TLS CA and identity files before opening the output destination or reading payload bytes. Local credential failures leave an existing output file unchanged. Later network, handshake, or stream failures may leave partial output.
 

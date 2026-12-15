@@ -1,1 +1,1 @@
-FROM docker.io/renovate/renovate:44.264.1@sha256:35777dd4aa87beee05ba64c7728a2c5e3c70687fdb654909710bac93c697efd1
+FROM docker.io/renovate/renovate:45.20.5@sha256:e9ce973faa800f825bdcca8ec2cf6a1bee304f81548a7e014d54bb7959dd0aee
