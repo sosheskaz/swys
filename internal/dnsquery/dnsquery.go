@@ -89,6 +89,7 @@ type SystemResolver interface {
 }
 
 // PlaintextExchange exchanges a DNS message over UDP or TCP.
+// Multiple explicit servers can invoke it concurrently.
 // Received wire messages retain their original bytes in Msg.Data for question validation.
 type PlaintextExchange func(context.Context, *externalDNS.Msg, Transport, string) (*externalDNS.Msg, error)
 
@@ -380,7 +381,7 @@ func resolveDirect(ctx context.Context, r *Request, deps Dependencies) (Result, 
 			continue
 		}
 		e := candidate.endpoint
-		attempt, cancel := ResolverAttemptContext(ctx, len(candidates)-i)
+		attempt, cancel := attemptContext(ctx, len(candidates)-i)
 		response, used, err := exchange(attempt, request.Copy(), e, r, deps)
 		cancel()
 		if err != nil {
@@ -426,9 +427,8 @@ func requestEndpoints(r *Request, deps Dependencies) ([]endpointCandidate, error
 	return candidates, nil
 }
 
-// ResolverAttemptContext gives the next resolver an equal share of the time left
-// for the remaining resolvers. A parent without a deadline supplies cancellation only.
-func ResolverAttemptContext(parent context.Context, remaining int) (context.Context, context.CancelFunc) {
+// Only configured nameservers with a remaining fallback need a shorter deadline.
+func attemptContext(parent context.Context, remaining int) (context.Context, context.CancelFunc) {
 	deadline, ok := parent.Deadline()
 	if !ok || remaining <= 1 {
 		return context.WithCancel(parent)
