@@ -43,10 +43,12 @@ mise run scan:vuln
 ```
 
 `mise run check` runs Go lint, platform-specific vet checks, coverage-reporter
-tests, task-runner tests, and unit tests. Native vet and tests on Linux, macOS,
-and Windows runners and a FreeBSD amd64 QEMU VM (raced once per OS), fuzz
-mutation, benchmarks, vulnerability scanning, and changed-file configuration
-checks are separate CI checks.
+tests, task-runner tests, and unit tests. Every CI run includes shuffled unit
+tests with coverage on Ubuntu and `mise run lint:platforms` for all eight
+targets. Only same-repository Release Please PRs into `main` add native vet
+and shuffled tests on Linux, macOS, and Windows runners and in a FreeBSD
+amd64 QEMU VM, with `-race` once per OS. Fuzz mutation, benchmarks,
+vulnerability scanning, and changed-file configuration checks remain separate.
 Lefthook configures formatting and configuration checks in `.config/lefthook.yml`.
 
 Follow [TESTING.md](TESTING.md), the existing testing policy, with the segmented
