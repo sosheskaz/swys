@@ -100,7 +100,7 @@ func TestSendUDPToRejectsOversizedPayload(t *testing.T) {
 		t.Context(),
 		&net.UDPConn{},
 		make([]byte, MaxUDPPayloadSize+1),
-		&net.UDPAddr{},
+		UDPReplyAddr{},
 	)
 	require.ErrorIs(t, err, ErrDatagramTooLarge)
 }
