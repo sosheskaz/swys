@@ -6,6 +6,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	rootcmd "github.com/sosheskaz/swys/cmd"
 )
 
 func TestKeyTargetCompletionDescriptions(t *testing.T) {
@@ -51,7 +53,7 @@ func TestKeyCompletionFileDirectives(t *testing.T) {
 
 func keyCompletionLines(t *testing.T, args ...string) []string {
 	t.Helper()
-	stdout, _, err := executeRootStreams(t, append([]string{"__complete"}, args...)...)
+	stdout, _, err := executeRootCommandStreams(t, rootcmd.NewCommandWithCompletions(), append([]string{"__complete"}, args...)...)
 	require.NoError(t, err)
 	return strings.Split(strings.TrimSpace(stdout), "\n")
 }

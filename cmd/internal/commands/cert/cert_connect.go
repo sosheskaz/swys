@@ -41,12 +41,13 @@ var (
 	}
 )
 
-func newConnectCmd() *cobra.Command {
+func newConnectCmd(lifecycle *commandio.Lifecycle) *cobra.Command {
 	cmd := commandio.NetworkCommand(commandio.StructuredOutputCommand(&cobra.Command{
-		Aliases: []string{"c", "conn"},
-		Use:     "connect host:port",
-		Short:   "Fetch and display certificates from a TLS connection",
-		RunE:    runPreparedInspection,
+		Annotations: lifecycle.FlagCompletions.Annotations(),
+		Aliases:     []string{"c", "conn"},
+		Use:         "connect host:port",
+		Short:       "Fetch and display certificates from a TLS connection",
+		RunE:        runPreparedInspection,
 	}, certFormatNames))
 	commandio.AddOutputEncodingFlag(cmd)
 	addCertificateSelection(cmd, asym.SelectLeaf)

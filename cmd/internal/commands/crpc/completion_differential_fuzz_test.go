@@ -610,7 +610,7 @@ func (env *crpcFuzzEnvironment) run(t *testing.T, input io.Reader, args ...strin
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), crpcFuzzRunTimeout)
 	defer cancel()
-	root := cmd.NewCommand()
+	root := newRootForArgs(args)
 	root.SetContext(ctx)
 	output, _, err := testcmd.RunStreams(t, root, input, args...)
 	return string(output), err

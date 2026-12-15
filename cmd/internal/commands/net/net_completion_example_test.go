@@ -7,6 +7,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	rootcmd "github.com/sosheskaz/swys/cmd"
 )
 
 func TestNetCompletionExamples(t *testing.T) {
@@ -267,7 +269,7 @@ func TestNetTLSCompletionDoesNotChangeNormalHelp(t *testing.T) {
 	helpArgs := []string{"net", "connect", "--tls", "--ca", "ca.pem", "--help"}
 	freshHelp, _, err := executeRootStreams(t, helpArgs...)
 	require.NoError(t, err)
-	root := newRootCmd()
+	root := rootcmd.NewCommandWithCompletions()
 	input := &unexpectedListenerInputReader{}
 	root.SetIn(input)
 	_, _, err = executeRootCommandStreams(t, root, "__complete", "net", "connect", "--tls", "--ca", "ca.pem", "--")

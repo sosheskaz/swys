@@ -22,7 +22,7 @@ func TestCRPCCompletionDoesNotOpenFIFOFiles(t *testing.T) {
 	require.NoError(t, syscall.Mkfifo(fifo, 0o600))
 	for _, flag := range []string{"--protoset", "--ca"} {
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
-		root := cmd.NewCommand()
+		root := cmd.NewCommandWithCompletions()
 		root.SetContext(ctx)
 		stdout, _, err := testcmd.RunStreams(t, root, &unexpectedInput{t: t}, "__complete", "crpc", "https://example.test", flag, fifo, "example.v1.EchoService/E")
 		require.NoError(t, err)

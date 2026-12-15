@@ -9,6 +9,7 @@ import (
 	"github.com/sosheskaz/swys/cmd/internal/cli/artifact"
 	"github.com/sosheskaz/swys/cmd/internal/cli/commandio"
 	"github.com/sosheskaz/swys/cmd/internal/cli/encoding"
+	"github.com/sosheskaz/swys/cmd/internal/cli/flagcompletion"
 )
 
 // AddArtifactEncodingFlags registers independent outer codecs for TLS credentials.
@@ -16,7 +17,7 @@ func AddArtifactEncodingFlags(cmd *cobra.Command, applicable func(*cobra.Command
 	for _, source := range []string{CAFlagName, CertFlagName, KeyFlagName} {
 		name := source + "-encoding"
 		cmd.Flags().String(name, encoding.Raw, "outer encoding of --"+source+" ("+strings.Join(encoding.Names(), ", ")+")")
-		if err := cmd.RegisterFlagCompletionFunc(name, func(command *cobra.Command, args []string, prefix string) ([]string, cobra.ShellCompDirective) {
+		if err := flagcompletion.Register(cmd, name, func(command *cobra.Command, args []string, prefix string) ([]string, cobra.ShellCompDirective) {
 			path, err := command.Flags().GetString(source)
 			if err != nil || path == "" || !applicable(command, args) || !artifactSourceApplicable(command, source) {
 				return nil, cobra.ShellCompDirectiveNoFileComp

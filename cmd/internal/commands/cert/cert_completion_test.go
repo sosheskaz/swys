@@ -11,6 +11,8 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	rootcmd "github.com/sosheskaz/swys/cmd"
 )
 
 func TestCertificateCompletionSubjectAcrossCreateCSRAndAliases(t *testing.T) {
@@ -64,7 +66,7 @@ func TestCertificateCompletionPreservesReusedRootReferenceHelp(t *testing.T) {
 	freshHelp, _, err := executeRootStreams(t, helpArgs...)
 	require.NoError(t, err)
 
-	root := newRootCmd()
+	root := rootcmd.NewCommandWithCompletions()
 	input := &certVerifyReadCounter{}
 	root.SetIn(input)
 	_, _, err = executeRootCommandStreams(t, root, "__complete", "cert", "create", "--csr", "missing.csr", "--")
@@ -305,7 +307,7 @@ func TestCertificateCompletionSuppressesNonPathFilenameFallback(t *testing.T) {
 
 func executeCertificateCompletion(t *testing.T, args ...string) ([]string, cobra.ShellCompDirective) {
 	t.Helper()
-	stdout, _, err := executeRootCommandStreams(t, newRootCmd(), append([]string{"__complete"}, args...)...)
+	stdout, _, err := executeRootCommandStreams(t, rootcmd.NewCommandWithCompletions(), append([]string{"__complete"}, args...)...)
 	require.NoError(t, err, "complete %q: %v", args, err)
 	lines := strings.Split(strings.TrimSpace(stdout), "\n")
 	if len(lines) == 0 || !strings.HasPrefix(lines[len(lines)-1], ":") {

@@ -29,7 +29,7 @@ func TestAESNetPipeCommandProcess(_ *testing.T) { //nolint:paralleltest // the s
 		fmt.Fprintln(os.Stderr, "missing net pipe child command")
 		os.Exit(2)
 	}
-	root := NewCommand()
+	root := newCLICommand(os.Args[separator+1:])
 	root.SetIn(os.Stdin)
 	root.SetOut(os.Stdout)
 	root.SetErr(os.Stderr)

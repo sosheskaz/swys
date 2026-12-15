@@ -8,6 +8,7 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/sosheskaz/swys/cmd/internal/cli/commandio"
+	"github.com/sosheskaz/swys/cmd/internal/cli/flagcompletion"
 	"github.com/sosheskaz/swys/cmd/internal/cli/help"
 )
 
@@ -71,7 +72,7 @@ func registerCommandCompletions(command *cobra.Command, lifecycle *commandio.Lif
 }
 
 func mustRegisterSharedFlagCompletion(command *cobra.Command, name string, completion cobra.CompletionFunc) {
-	if err := command.RegisterFlagCompletionFunc(name, completion); err != nil {
+	if err := flagcompletion.Register(command, name, completion); err != nil {
 		panic(err)
 	}
 }

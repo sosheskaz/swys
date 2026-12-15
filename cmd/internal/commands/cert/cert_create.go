@@ -29,10 +29,11 @@ const (
 	csrFlagName               = "csr"
 )
 
-func newCertCreateCmd() *cobra.Command {
+func newCertCreateCmd(lifecycle *commandio.Lifecycle) *cobra.Command {
 	certCreateCmd := commandio.BinaryOutputCommand(&cobra.Command{
-		Use:   "create",
-		Short: "Create a test or development X.509 certificate",
+		Annotations: lifecycle.FlagCompletions.Annotations(),
+		Use:         "create",
+		Short:       "Create a test or development X.509 certificate",
 		Long: `Create a minimum-viable X.509 certificate for test and development use.
 
 The default is a self-signed leaf valid for 30 days. Leaf subjects default to
@@ -71,10 +72,11 @@ CA only in an explicitly selected test store, never system-wide.`,
 	return certCreateCmd
 }
 
-func newCertCSRCmd() *cobra.Command {
+func newCertCSRCmd(lifecycle *commandio.Lifecycle) *cobra.Command {
 	certCSRCmd := commandio.BinaryOutputCommand(&cobra.Command{
-		Use:   csrFlagName,
-		Short: "Create a PKCS #10 certificate signing request",
+		Annotations: lifecycle.FlagCompletions.Annotations(),
+		Use:         csrFlagName,
+		Short:       "Create a PKCS #10 certificate signing request",
 		Long: `Create a minimal PKCS #10 certificate signing request from an existing
 private key. The request contains only its subject and requested DNS/IP SANs.
 Its subject defaults to the first --dns value, or CN=localhost; with no subject

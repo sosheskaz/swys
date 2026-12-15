@@ -67,7 +67,7 @@ func executeRootCommandStreams(t *testing.T, root *cobra.Command, args ...string
 
 func keyLeaf(t *testing.T, name string) *cobra.Command {
 	t.Helper()
-	command, _, err := rootcmd.NewCommand().Find([]string{"cert", "key-" + name})
+	command, _, err := rootcmd.NewCommandWithCompletions().Find([]string{"cert", "key-" + name})
 	require.NoError(t, err)
 	require.Equal(t, "key-"+name, command.Name())
 	return command

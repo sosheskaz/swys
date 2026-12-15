@@ -12,11 +12,12 @@ import (
 	"github.com/sosheskaz/swys/internal/crypter"
 )
 
-func newAESKeygenCmd() *cobra.Command {
+func newAESKeygenCmd(lifecycle *commandio.Lifecycle) *cobra.Command {
 	cmd := commandio.SensitiveBinaryOutputCommand(&cobra.Command{
-		Use:   commandKeygen,
-		Short: "Generate a raw AES key or Tink keyset",
-		Args:  cobra.NoArgs,
+		Annotations: lifecycle.FlagCompletions.Annotations(),
+		Use:         commandKeygen,
+		Short:       "Generate a raw AES key or Tink keyset",
+		Args:        cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			prepared, output, err := commandio.TakePrepared(cmd)
 			if err != nil {

@@ -5,10 +5,13 @@ import (
 	"embed"
 	"errors"
 	"fmt"
+	"os"
+	"slices"
 
 	"github.com/spf13/cobra"
 
 	"github.com/sosheskaz/swys/cmd/internal/cli/commandio"
+	"github.com/sosheskaz/swys/cmd/internal/cli/flagcompletion"
 	"github.com/sosheskaz/swys/cmd/internal/cli/help"
 	"github.com/sosheskaz/swys/cmd/internal/cli/interrupt"
 	"github.com/sosheskaz/swys/cmd/internal/cli/presentation"
@@ -38,9 +41,17 @@ func defaultDNSDependencies() dnsquery.Dependencies {
 	return dnsquery.DefaultDependencies()
 }
 
-// NewCommand constructs a fresh, fully configured command tree.
+// NewCommand constructs a fresh command tree for execution. Use
+// [NewCommandWithCompletions] when an embedding needs custom flag completion.
 func NewCommand() *cobra.Command {
 	return newRootCmd()
+}
+
+// NewCommandWithCompletions constructs a fresh tree and registers its custom
+// flag completions with Cobra. Cobra retains each registered tree for the
+// lifetime of the process. Prefer [NewCommand] for short-lived execution trees.
+func NewCommandWithCompletions() *cobra.Command {
+	return buildRootCommand(defaultDNSDependencies(), help.DefaultDependencies(), flagcompletion.Enabled)
 }
 
 func newRootCmdWithDNSDependencies(dnsDeps dnsquery.Dependencies) *cobra.Command {
@@ -48,8 +59,14 @@ func newRootCmdWithDNSDependencies(dnsDeps dnsquery.Dependencies) *cobra.Command
 }
 
 func newRootCmdWithGuideDependencies(dnsDeps dnsquery.Dependencies, guideDeps help.Dependencies) *cobra.Command {
+	return buildRootCommand(dnsDeps, guideDeps, false)
+}
+
+func buildRootCommand(dnsDeps dnsquery.Dependencies, guideDeps help.Dependencies, completions flagcompletion.Mode) *cobra.Command {
 	lifecycle := commandio.NewLifecycle()
+	lifecycle.FlagCompletions = completions
 	rootCmd := &cobra.Command{
+		Annotations:   completions.Annotations(),
 		Use:           "swys",
 		Short:         "SwYS — A sysadmin's Swiss Army knife.",
 		Version:       version.Get().String(),
@@ -98,15 +115,39 @@ func presentReferenceHelp(lifecycle *commandio.Lifecycle, command *cobra.Command
 	net.ReferenceHelp(command, func() { lifecycle.ReferenceHelp(command, referenceHelp) })
 }
 
+// Match Cobra's hidden completion command before opting a standalone invocation
+// into its process-wide registry. The request name can also be an ordinary
+// operand or flag value.
+func newCLICommand(args []string) *cobra.Command {
+	if flagcompletion.IsRequest(args) {
+		return NewCommandWithCompletions()
+	}
+	root := NewCommand()
+	if !slices.Contains(args, cobra.ShellCompRequestCmd) && !slices.Contains(args, cobra.ShellCompNoDescRequestCmd) {
+		return root
+	}
+	request := &cobra.Command{
+		Use: cobra.ShellCompRequestCmd, Aliases: []string{cobra.ShellCompNoDescRequestCmd},
+		Hidden: true, DisableFlagParsing: true,
+	}
+	root.AddCommand(request)
+	target, _, err := root.Find(args)
+	root.RemoveCommand(request)
+	if err == nil && target == request {
+		return NewCommandWithCompletions()
+	}
+	return root
+}
+
 // Execute runs the root command.
 func Execute() error {
-	return executeCommand(newRootCmd())
+	return executeCommand(newCLICommand(os.Args[1:]))
 }
 
 // ExecuteContext runs the root command with ctx. A run that a signal from
 // WithInterrupt cuts short returns an error that ExitCode maps to 128+signal.
 func ExecuteContext(ctx context.Context) error {
-	return executeContext(ctx, newRootCmd()) //nolint:contextcheck // cobra hands ctx to commands through the root
+	return executeContext(ctx, newCLICommand(os.Args[1:])) //nolint:contextcheck // cobra hands ctx to commands through the root
 }
 
 func executeContext(ctx context.Context, root *cobra.Command) error {
@@ -123,7 +164,7 @@ func executeCommand(root *cobra.Command) error {
 //
 //nolint:contextcheck // Cobra owns the command context and passes it to handlers after SetContext.
 func ExecuteContextWithDiagnostics(ctx context.Context) error {
-	root := newRootCmd()
+	root := newCLICommand(os.Args[1:])
 	root.SetContext(ctx)
 	command, runErr := root.ExecuteC()
 	err := errors.Join(runErr, commandio.Close(command))

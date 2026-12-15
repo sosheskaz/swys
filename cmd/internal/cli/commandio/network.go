@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+
+	"github.com/sosheskaz/swys/cmd/internal/cli/flagcompletion"
 )
 
 // ConnectTimeoutFlagName and its peers name shared network timing and stream flags.
@@ -116,7 +118,7 @@ var durationCompletionValues = []struct{ value, description string }{
 
 // RegisterDurationCompletion offers standard duration choices for a flag.
 func RegisterDurationCompletion(command *cobra.Command, name, zeroDescription string, completion NetworkCompletion) {
-	if err := command.RegisterFlagCompletionFunc(name, func(cmd *cobra.Command, _ []string, prefix string) ([]string, cobra.ShellCompDirective) {
+	if err := flagcompletion.Register(command, name, func(cmd *cobra.Command, _ []string, prefix string) ([]string, cobra.ShellCompDirective) {
 		if completion.Applicable != nil && !completion.Applicable(cmd, name) {
 			return nil, cobra.ShellCompDirectiveNoFileComp
 		}

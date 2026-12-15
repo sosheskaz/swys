@@ -11,6 +11,7 @@ import (
 	"github.com/sosheskaz/swys/cmd"
 	"github.com/sosheskaz/swys/cmd/internal/cli/certinput"
 	"github.com/sosheskaz/swys/cmd/internal/cli/commandio"
+	"github.com/sosheskaz/swys/cmd/internal/cli/flagcompletion"
 	"github.com/sosheskaz/swys/cmd/internal/cli/tlsconfig"
 	netcmd "github.com/sosheskaz/swys/cmd/internal/commands/net"
 	"github.com/sosheskaz/swys/cmd/internal/testcmd"
@@ -31,7 +32,12 @@ const (
 	netProtocolTLS = "tls"
 )
 
-func newRootCmd() *cobra.Command { return cmd.NewCommand() }
+func newRootCmd(args ...string) *cobra.Command {
+	if flagcompletion.IsRequest(args) {
+		return cmd.NewCommandWithCompletions()
+	}
+	return cmd.NewCommand()
+}
 
 type networkTestIdentity struct {
 	caCert, serverCert, serverKey, clientCert, clientKey string
@@ -68,7 +74,7 @@ func newNetCmd() *cobra.Command {
 
 func executeRootStreams(t *testing.T, args ...string) (string, string, error) {
 	t.Helper()
-	return executeRootCommandStreams(t, newRootCmd(), args...)
+	return executeRootCommandStreams(t, newRootCmd(args...), args...)
 }
 
 func executeRootCommandStreams(t *testing.T, root *cobra.Command, args ...string) (string, string, error) {

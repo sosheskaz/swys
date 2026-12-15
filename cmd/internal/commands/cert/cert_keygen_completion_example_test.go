@@ -10,7 +10,7 @@ import (
 )
 
 func Example_certKeygenCompletion() {
-	root := rootcmd.NewCommand()
+	root := rootcmd.NewCommandWithCompletions()
 	var stdout bytes.Buffer
 	root.SetOut(&stdout)
 	root.SetErr(&bytes.Buffer{})

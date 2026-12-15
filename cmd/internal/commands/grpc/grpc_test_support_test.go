@@ -11,10 +11,16 @@ import (
 
 	"github.com/sosheskaz/swys/cmd"
 	"github.com/sosheskaz/swys/cmd/internal/cli/commandio"
+	"github.com/sosheskaz/swys/cmd/internal/cli/flagcompletion"
 	grpccommand "github.com/sosheskaz/swys/cmd/internal/commands/grpc"
 )
 
-func newRootCmd() *cobra.Command { return cmd.NewCommand() }
+func newRootCmd(args ...string) *cobra.Command {
+	if flagcompletion.IsRequest(args) {
+		return cmd.NewCommandWithCompletions()
+	}
+	return cmd.NewCommand()
+}
 
 type countingReader struct {
 	source io.Reader
@@ -34,7 +40,7 @@ var (
 
 func executeRootStreams(t *testing.T, args ...string) (string, string, error) {
 	t.Helper()
-	return executeRootCommandStreams(t, newRootCmd(), args...)
+	return executeRootCommandStreams(t, newRootCmd(args...), args...)
 }
 
 func executeRootCommandStreams(t *testing.T, root *cobra.Command, args ...string) (string, string, error) {

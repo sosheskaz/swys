@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sosheskaz/swys/cmd"
 	"github.com/sosheskaz/swys/cmd/internal/testcmd"
 )
 
@@ -184,7 +185,7 @@ func FuzzGRPCCompletionStaysWithinExecution(f *testing.F) {
 		f.Fatal("a fuzz vocabulary outgrew its codes")
 	}
 	// Only the client certificate and key are used; servers present their own leaf.
-	identity := testcmd.CreateNetworkIdentity(f, newRootCmd)
+	identity := testcmd.CreateNetworkIdentity(f, cmd.NewCommand)
 	add := func(endpoint uint8, slot string, prefix uint8, elements ...string) {
 		f.Add(endpoint, grpcFuzzSlotIndex(f, slot), prefix, grpcFuzzElementIndexes(f, elements...))
 	}
@@ -562,7 +563,7 @@ func (env *grpcFuzzEnvironment) run(t *testing.T, input io.Reader, args ...strin
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), grpcFuzzRunTimeout)
 	defer cancel()
-	root := newRootCmd()
+	root := newRootCmd(args...)
 	root.SetContext(ctx)
 	output, _, err := testcmd.RunStreams(t, root, input, args...)
 	return string(output), err

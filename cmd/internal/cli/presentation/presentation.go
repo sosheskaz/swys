@@ -11,6 +11,7 @@ import (
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 
+	"github.com/sosheskaz/swys/cmd/internal/cli/flagcompletion"
 	"github.com/sosheskaz/swys/internal/textdisplay"
 )
 
@@ -61,7 +62,7 @@ func Terminal(writer io.Writer) (bool, int) {
 // AddFlags installs the shared presentation override.
 func AddFlags(root *cobra.Command) {
 	root.PersistentFlags().String("style", Auto, "human text styling (auto, rich, plain)")
-	if err := root.RegisterFlagCompletionFunc("style", func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
+	if err := flagcompletion.Register(root, "style", func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
 		return []string{Auto, Rich, Plain}, cobra.ShellCompDirectiveNoFileComp
 	}); err != nil {
 		panic(err)
