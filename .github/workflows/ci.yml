@@ -89,6 +89,9 @@ jobs:
       - name: Verify go.mod is tidy
         run: go mod tidy -diff -v
 
+      - name: Vet all supported platforms
+        run: mise run lint:platforms
+
       - name: Validate agent skill packages
         env:
           GH_TOKEN: ${{ github.token }}
@@ -327,6 +330,11 @@ jobs:
 
   native:
     name: Go native (${{ matrix.platform }})
+    if: &release-pr >-
+      ${{ github.event_name == 'pull_request' &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          github.base_ref == 'main' &&
+          github.head_ref == 'release-please--branches--main' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     permissions:
@@ -408,12 +416,6 @@ jobs:
       - name: Vet
         run: go vet ./...
 
-      # freebsd/amd64 runs in a VM below; arm64 would need full emulation, so
-      # the Linux leg cross-vets it instead.
-      - name: Vet freebsd/arm64
-        if: matrix.platform == 'linux/amd64'
-        run: GOOS=freebsd GOARCH=arm64 go vet ./...
-
       - name: Test
         env:
           TEST_TASK: ${{ matrix.race && 'test:race' || 'test:unit' }}
@@ -421,6 +423,7 @@ jobs:
 
   freebsd:
     name: Go native (freebsd/amd64)
+    if: *release-pr
     runs-on: ubuntu-24.04
     # FreeBSD has no hosted runner; the job boots it under QEMU (KVM-accelerated).
     timeout-minutes: 30
@@ -501,14 +504,22 @@ jobs:
     timeout-minutes: 5
     permissions: {}
     steps:
-      - name: Require all Go jobs
+      - name: Require expected Go jobs
         env:
+          RELEASE_PR: *release-pr
           CORE_RESULT: ${{ needs.core.result }}
           FUZZ_RESULT: ${{ needs.fuzz.result }}
           NATIVE_RESULT: ${{ needs.native.result }}
           FREEBSD_RESULT: ${{ needs.freebsd.result }}
         run: |
-          if [[ "$CORE_RESULT" != success || "$FUZZ_RESULT" != success || "$NATIVE_RESULT" != success || "$FREEBSD_RESULT" != success ]]; then
-            printf 'Go jobs: core=%s fuzz=%s native=%s freebsd=%s\n' "$CORE_RESULT" "$FUZZ_RESULT" "$NATIVE_RESULT" "$FREEBSD_RESULT" >&2
+          case "$RELEASE_PR" in
+            true) expected_native=success ;;
+            false) expected_native=skipped ;;
+            *) echo '::error::Invalid release PR decision' >&2; exit 1 ;;
+          esac
+          if [[ "$CORE_RESULT" != success || "$FUZZ_RESULT" != success ||
+                "$NATIVE_RESULT" != "$expected_native" || "$FREEBSD_RESULT" != "$expected_native" ]]; then
+            printf 'Go jobs: core=%s fuzz=%s native=%s freebsd=%s (expected %s for both native jobs)\n' \
+              "$CORE_RESULT" "$FUZZ_RESULT" "$NATIVE_RESULT" "$FREEBSD_RESULT" "$expected_native" >&2
             exit 1
           fi
