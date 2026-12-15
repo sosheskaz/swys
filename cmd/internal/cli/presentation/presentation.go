@@ -206,6 +206,11 @@ func diagnosticText(failure error) string {
 			}
 			return textdisplay.Escape(prefix) + strings.Join(parts, "\n")
 		}
+		// A multi-%w wrapper can end in a joined error after a formatted prefix.
+		last := len(causes) - 1
+		if prefix, ok := strings.CutSuffix(message, parts[last]); ok {
+			return textdisplay.Escape(prefix) + diagnosticText(causes[last])
+		}
 	}
 	return textdisplay.Escape(message)
 }

@@ -109,4 +109,16 @@ func TestFinalErrorEscapesControlsAndPreservesJoinedLines(t *testing.T) {
 	failure := fmt.Errorf("lookup: %w", errors.Join(errPeerStatus, errOperation))
 	require.NoError(t, presentation.WriteError(root, failure))
 	assert.Equal(t, "swys: lookup: peer\\rstatus\\ncontinued\noperation failed\n", output.String())
+
+	output.Reset()
+	joined := errors.Join(errOperation, errPeerStatus)
+	failure = fmt.Errorf("%w: \x1b[31m%w", errPeerStatus, joined)
+	require.NoError(t, presentation.WriteError(root, failure))
+	assert.Equal(t, "swys: peer\\rstatus\\ncontinued: \\x1b[31moperation failed\npeer\\rstatus\\ncontinued\n", output.String())
+
+	// A precision of zero hides the final cause while keeping it reachable via Unwrap.
+	output.Reset()
+	failure = fmt.Errorf("%w: %.0w", errPeerStatus, joined)
+	require.NoError(t, presentation.WriteError(root, failure))
+	assert.Equal(t, "swys: peer\\rstatus\\ncontinued: \n", output.String())
 }
