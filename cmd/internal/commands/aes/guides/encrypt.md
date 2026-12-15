@@ -11,6 +11,8 @@ printf 'deploy at 09:00' | swys aes encrypt --key key.bin --output message.pgp
 
 OpenPGP accepts power-of-two --chunk-size values from 64 bytes through 4 MiB, defaulting to 1 MiB. A Tink keyset uses its enabled primary key by default. Use --key-id to select another enabled key. OpenPGP does not use external --aad or Tink HKDF flags.
 
+On Unix, --key can read a named pipe. Interrupting the command stops the wait for the key and preserves an existing output file.
+
 ## Encrypt with a password
 
 Choose exactly one of --password (hidden prompt on the controlling terminal), --password-env NAME, or --password-command SHELL_COMMAND. Encryption confirms a prompted password. The password command's first stdout line supplies the password, while its remaining stdout is ignored; its stdin is disconnected from the plaintext stream.

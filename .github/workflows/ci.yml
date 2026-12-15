@@ -47,9 +47,9 @@ jobs:
         run: echo "::add-matcher::.github/problem-matchers/go.json"
 
       - name: Set up mise
-        uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
-          version: 2026.9.6
+          version: 2026.12.5
           install_args: 'go jq gh node golangci-lint go:golang.org/x/vuln/cmd/govulncheck'
           cache: true
           cache_save: ${{ github.ref == 'refs/heads/main' }}
@@ -287,9 +287,9 @@ jobs:
         run: echo "::add-matcher::.github/problem-matchers/go.json"
 
       - name: Set up mise
-        uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
-          version: 2026.9.6
+          version: 2026.12.5
           install_args: 'go jq'
           cache: true
           cache_save: false
@@ -371,9 +371,9 @@ jobs:
       # The repository cache is at its 10 GB limit; saving five more toolchain
       # and build caches would evict the Linux caches the other jobs rely on.
       - name: Set up mise
-        uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
-          version: 2026.9.6
+          version: 2026.12.5
           install_args: 'go'
           cache: false
 
@@ -489,6 +489,9 @@ jobs:
 
       - name: Test
         run: GOTOOLCHAIN=local bash .config/mise/tasks/test/race -shuffle=on
+
+      - name: Test FIFO permissions on UFS with NFSv4 ACLs
+        run: GOTOOLCHAIN=local bash .github/scripts/test-freebsd-fifo-acl.sh
 
   go:
     name: Build, test, lint

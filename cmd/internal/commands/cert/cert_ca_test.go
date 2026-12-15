@@ -62,6 +62,7 @@ func TestCertificateCASelectionValidatesBeforeIO(t *testing.T) {
 			args []string
 		}{
 			{name: "conflicting sources", args: []string{"--ca", "missing.pem", "--ca-data", "literal"}},
+			{name: "empty path", args: []string{"--ca="}},
 			{name: "empty literal", args: []string{"--ca-data="}},
 			{name: "codec without source", args: []string{"--ca-encoding", "raw"}},
 			{name: "unknown codec", args: []string{"--ca-data", "literal", "--ca-encoding", "missing"}},
@@ -76,6 +77,12 @@ func TestCertificateCASelectionValidatesBeforeIO(t *testing.T) {
 			})
 		}
 	}
+}
+
+func TestCertVerifyRejectsExplicitEmptyHostnameBeforeIO(t *testing.T) {
+	t.Parallel()
+	err := assertCertArtifactPreIOFailure(t, []string{"cert", "verify", "--hostname="})
+	require.ErrorContains(t, err, "--hostname requires a DNS name or IP address")
 }
 
 func TestCertificateConnectCASources(t *testing.T) {

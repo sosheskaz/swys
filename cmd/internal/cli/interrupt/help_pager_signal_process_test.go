@@ -300,7 +300,7 @@ func runSignalGuide(ctx context.Context, directory, release string) error {
 		},
 		Terminal: func(io.Writer) (bool, int) { return true, 80 },
 		Command: func(ctx context.Context, _ string, _ ...string) *exec.Cmd {
-			return exec.CommandContext(ctx, os.Args[0],
+			return help.DefaultDependencies().Command(ctx, os.Args[0],
 				"-test.run=^TestSignalPagerChildProcess$", "--", "swys-signal-pager",
 				filepath.Join(directory, "started"), filepath.Join(directory, release))
 		},

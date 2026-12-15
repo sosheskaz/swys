@@ -12,7 +12,7 @@ import (
 )
 
 var (
-	// ErrInvalidWait indicates a negative post-input drain duration.
+	// ErrInvalidWait indicates a negative drain duration.
 	ErrInvalidWait = errors.New("invalid connection drain wait")
 	// ErrDrainTimeout indicates that the response drain window elapsed.
 	ErrDrainTimeout = errors.New("connection response drain timed out")
@@ -57,15 +57,15 @@ func RelayWithOptions(
 	if wait < 0 {
 		return fmt.Errorf("%w: %s", ErrInvalidWait, wait)
 	}
+	received := make(chan copyResult, 1)
+	go copyStream(received, receivePeerData, output, connection)
 	if options.ReceiveOnly {
-		return receiveOnly(ctx, connection, output)
+		return drainPeer(ctx, connection, received, wait)
 	}
 	copyContext, cancelCopy := context.WithCancelCause(ctx)
 	defer cancelCopy(nil)
 
-	received := make(chan copyResult, 1)
 	sent := make(chan copyResult, 1)
-	go copyStream(received, receivePeerData, output, connection)
 	go copyStream(sent, sendInputData, connection, contextio.NewReader(copyContext, input))
 
 	select {
@@ -76,17 +76,6 @@ func RelayWithOptions(
 		return finishPeerFirst(ctx, connection, sent, result)
 	case result := <-sent:
 		return finishInputFirst(ctx, connection, received, result, wait, options.CloseWrite)
-	case <-ctx.Done():
-		return cancelRelay(connection, received, cancellationError(ctx))
-	}
-}
-
-func receiveOnly(ctx context.Context, connection StreamConn, output io.Writer) error {
-	received := make(chan copyResult, 1)
-	go copyStream(received, receivePeerData, output, connection)
-	select {
-	case result := <-received:
-		return finishReceived(connection, result)
 	case <-ctx.Done():
 		return cancelRelay(connection, received, cancellationError(ctx))
 	}
@@ -154,21 +143,20 @@ func finishInputFirst(
 			return closeAfterFailure(connection, received, fmt.Errorf("close connection write side: %w", err))
 		}
 	}
-	if wait == 0 {
-		select {
-		case result := <-received:
-			return finishReceived(connection, result)
-		case <-ctx.Done():
-			return cancelRelay(connection, received, cancellationError(ctx))
-		}
-	}
+	return drainPeer(ctx, connection, received, wait)
+}
 
-	timer := time.NewTimer(wait)
-	defer timer.Stop()
+func drainPeer(ctx context.Context, connection StreamConn, received <-chan copyResult, wait time.Duration) error {
+	var deadline <-chan time.Time
+	if wait > 0 {
+		timer := time.NewTimer(wait)
+		defer timer.Stop()
+		deadline = timer.C
+	}
 	select {
 	case result := <-received:
 		return finishReceived(connection, result)
-	case <-timer.C:
+	case <-deadline:
 		return expireDrain(connection, received, wait)
 	case <-ctx.Done():
 		return cancelRelay(connection, received, cancellationError(ctx))

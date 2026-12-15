@@ -12,6 +12,7 @@ import (
 
 	"codeberg.org/miekg/dns"
 	"codeberg.org/miekg/dns/rdata"
+	"golang.org/x/net/dns/dnsmessage"
 
 	dnscommand "github.com/sosheskaz/swys/cmd/internal/commands/dns"
 	"github.com/sosheskaz/swys/internal/dnsquery"
@@ -123,7 +124,12 @@ func FuzzDNSWireResultRendering(f *testing.F) {
 			}
 			return
 		}
-		if !wireResponse.Response || mismatch%6 != 0 {
+		var parser dnsmessage.Parser
+		if _, err := parser.Start(wire); err != nil {
+			t.Fatal(err)
+		}
+		wireQuestion, nameErr := parser.Question()
+		if !wireResponse.Response || mismatch%6 != 0 || nameErr != nil || wireQuestion.Name.String() != question.Header().Name {
 			if !errors.Is(resolveErr, dnsquery.ErrResponseMismatch) {
 				t.Fatalf("mismatch=%d validation error = %v, want ErrResponseMismatch", mismatch%6, resolveErr)
 			}
@@ -154,7 +160,7 @@ func mutateFuzzDNSResponse(response *dns.Msg, mismatch uint8) {
 		response.Opcode = (response.Opcode + 1) & 0xf
 	case 3:
 		mismatchName := "mismatch.example."
-		if strings.EqualFold(response.Question[0].Header().Name, mismatchName) {
+		if dns.EqualName(response.Question[0].Header().Name, mismatchName) {
 			mismatchName = "other-mismatch.example."
 		}
 		response.Question[0].Header().Name = mismatchName
