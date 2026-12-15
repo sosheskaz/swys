@@ -3,6 +3,7 @@ package cmd_test
 import (
 	"bytes"
 	"encoding/base64"
+	"encoding/hex"
 	"io"
 	"os"
 	"path/filepath"
@@ -115,6 +116,45 @@ func TestExampleAESOpenPGPDecryptsSequoiaFixture(t *testing.T) {
 				"aes", "decrypt", "--wire-format", "openpgp", "--key-base64", keyArg)
 			require.NoError(t, err)
 			require.Equal(t, test.plaintext, opened)
+		})
+	}
+}
+
+func TestAESOpenPGPDecryptsRFC9580PaddedMessage(t *testing.T) {
+	t.Parallel()
+	// RFC 9580 Appendix A.11.2–4 publishes this session key, SEIPDv2 packet,
+	// and the expected literal followed by a 14-byte Padding packet.
+	key, err := hex.DecodeString("1936fc8568980274bb900d8319360c77")
+	require.NoError(t, err)
+	wire, err := hex.DecodeString("d26902070306fcb94490bcb98bbdc9d106c6090266940f72" +
+		"e89edc21b5596b1576b101ed0f9ffc6fc6d65bbfd24dcd07" +
+		"90966e6d1e85a30053784cb1d8b6a0699ef12155a7b2ad62" +
+		"58531b57651fd7777912fa95e35d9b40216f69a4c248db28" +
+		"ff4331f1632907399e6ff9")
+	require.NoError(t, err)
+	corruptTag := bytes.Clone(wire)
+	corruptTag[len(corruptTag)-1] ^= 1
+	for _, tc := range []struct {
+		name  string
+		input []byte
+		valid bool
+	}{
+		{name: "published message", input: wire, valid: true},
+		{name: "incorrect final tag", input: corruptTag},
+		{name: "outer padding", input: append(bytes.Clone(wire), 0xd5, 0)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			opened, _, err := testcmd.RunStreams(t, rootcmd.NewCommand(), bytes.NewReader(tc.input),
+				"aes", "decrypt", "--key-base64", base64.StdEncoding.EncodeToString(key))
+			const plaintext = "Hello, world!"
+			if tc.valid {
+				require.NoError(t, err)
+				require.Equal(t, plaintext, string(opened))
+				return
+			}
+			require.Error(t, err)
+			require.True(t, bytes.HasPrefix([]byte(plaintext), opened), "only literal data may reach output")
 		})
 	}
 }

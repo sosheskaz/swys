@@ -19,12 +19,18 @@ more assertions, fixtures, or coverage do not automatically mean better tests.
 3. **Failing tests are fixed at the root or escalated.** Never deleted,
    skipped, or loosened to pass. If a test is wrong, the PR that changes it
    must explain why the pinned behavior was wrong.
-4. **Tests run raced and shuffled.** CI runs `-shuffle=on` on every PR
-   natively on Linux, macOS, and Windows for amd64 and arm64 and on FreeBSD
-   amd64 in a QEMU VM, and `-race` once per OS (linux/amd64, darwin/arm64,
-   windows/amd64, freebsd/amd64): platform-specific code is selected by OS,
-   and race findings do not depend on architecture. Tests must not depend on
-   execution order or unsynchronized shared state.
+4. **CI shuffles the test suite.** Every `ci.yml` run includes unit tests
+   with `-shuffle=on` and coverage on Ubuntu. The same job uses
+   `mise run lint:platforms` to run `go vet` for the amd64 and arm64 targets
+   of Linux, macOS, Windows, and FreeBSD.
+
+   Only same-repository PRs from `release-please--branches--main` into `main`
+   run the native matrix. CI runs `go vet` and shuffled tests on Linux, macOS,
+   and Windows runners for amd64 and arm64 and in a FreeBSD amd64 QEMU VM.
+   It enables `-race` once per OS (`linux/amd64`, `darwin/arm64`,
+   `windows/amd64`, and `freebsd/amd64`).
+
+   Tests must not depend on execution order or unsynchronized shared state.
    Package-global mutation in a test requires cleanup (`t.Cleanup`) and a
    comment noting the parallelism constraint.
 
@@ -224,7 +230,7 @@ never fixture data; generate ephemeral private fixtures during test setup.
 
 | Policy                                | Enforced by                                                                                                         |
 | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| Suite passes, raced + shuffled        | `ci.yml` test steps on every PR: shuffled on every native platform and FreeBSD VM, raced once per OS                |
+| Unit tests and platform checks        | Ubuntu runs shuffled tests and vets eight targets. Release Please PRs add native tests with `-race` once per OS.    |
 | Coverage changes investigated         | CI summary and artifact; sticky comment for same-repository PRs; explain meaningful losses                          |
 | Benchmarks don't rot                  | CI benchmark smoke run (`-benchtime=1x`)                                                                            |
 | Runnable fuzz targets mutate          | CI discovery-driven smoke campaign (`-fuzztime=100x` per target); weekly and on-demand `explore` in `fuzz.yml`      |
