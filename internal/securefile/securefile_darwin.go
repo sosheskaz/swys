@@ -24,6 +24,9 @@ const (
 	darwinReturnedAttributesSize  = 20
 	darwinAttributeResponseHeader = 4 + darwinReturnedAttributesSize
 	darwinMaxAttributeResponse    = darwinAttributeResponseHeader + 8 + darwinFileSecuritySize + 128*24
+	darwinProcPIDFDInfo           = 3   // PROC_INFO_CALL_PIDFDINFO
+	darwinProcPIDFDPipeInfo       = 6   // PROC_PIDFDPIPEINFO
+	darwinPipeFDInfoSize          = 184 // sizeof(struct pipe_fdinfo), Darwin arm64 and amd64
 )
 
 var (
@@ -32,8 +35,8 @@ var (
 )
 
 // OpenOrCreateOwnerOnly opens path for writing without truncating it. A missing
-// path is created without inherited ACLs; an existing regular file must already
-// be owned by the effective user and grant access through owner mode bits only.
+// path is created without inherited ACLs. An existing regular file or named FIFO
+// must be owned by the effective user and grant access through owner mode bits only.
 func OpenOrCreateOwnerOnly(path string) (*os.File, error) {
 	file, err := openDarwinOwnerOnly(path)
 	if err != nil {
@@ -43,11 +46,11 @@ func OpenOrCreateOwnerOnly(path string) (*os.File, error) {
 		return nil, errors.Join(err, file.Close())
 	}
 
-	regular, err := validateUnixOwnerOnly(file)
+	checkACL, err := validateUnixOwnerOnly(file)
 	if err != nil {
 		return fail(err)
 	}
-	if !regular {
+	if !checkACL {
 		return file, nil
 	}
 	hasACL, err := hasDarwinExtendedACL(file)
@@ -58,6 +61,24 @@ func OpenOrCreateOwnerOnly(path string) (*os.File, error) {
 		return fail(fmt.Errorf("%w: extended ACL entries are set", ErrNotOwnerOnly))
 	}
 	return file, nil
+}
+
+func checkFIFOAccess(file *os.File) (bool, error) {
+	return !isDarwinAnonymousPipe(file), nil
+}
+
+// Darwin synthesizes group access bits for anonymous pipes. Ask the kernel
+// whether this descriptor is a pipe object rather than a filesystem vnode,
+// which can also be an unlinked FIFO with no directory entries.
+func isDarwinAnonymousPipe(file *os.File) bool {
+	var info [darwinPipeFDInfoSize]byte
+	n, _, errno := unix.Syscall6(
+		unix.SYS_PROC_INFO, //nolint:staticcheck // x/sys has no proc_pidfdinfo wrapper
+		darwinProcPIDFDInfo, uintptr(os.Getpid()), darwinProcPIDFDPipeInfo,
+		file.Fd(), uintptr(unsafe.Pointer(&info[0])), uintptr(len(info)),
+	)
+	runtime.KeepAlive(file)
+	return errno == 0 && n == uintptr(len(info))
 }
 
 func openDarwinOwnerOnly(path string) (*os.File, error) {

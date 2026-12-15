@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -298,9 +299,64 @@ func TestExampleNetListenTLSMutualAuthentication(t *testing.T) {
 
 type exampleListenRun struct {
 	stderr *bufio.Reader
-	stdout *bytes.Buffer
+	stdout *exampleListenOutput
 	done   <-chan error
 	cancel context.CancelFunc
+}
+
+// exampleListenOutput collects listener stdout so a test can wait for relayed
+// bytes, for example before ending input opens the drain window.
+type exampleListenOutput struct {
+	written chan struct{}
+	data    []byte
+	mu      sync.Mutex
+}
+
+func (output *exampleListenOutput) Write(data []byte) (int, error) {
+	output.mu.Lock()
+	defer output.mu.Unlock()
+	output.data = append(output.data, data...)
+	close(output.written)
+	output.written = make(chan struct{})
+	return len(data), nil
+}
+
+func (output *exampleListenOutput) Bytes() []byte {
+	output.mu.Lock()
+	defer output.mu.Unlock()
+	return bytes.Clone(output.data)
+}
+
+func (output *exampleListenOutput) Len() int {
+	output.mu.Lock()
+	defer output.mu.Unlock()
+	return len(output.data)
+}
+
+func (output *exampleListenOutput) String() string {
+	return string(output.Bytes())
+}
+
+// waitFor returns once the listener has written want. It fails if the output
+// diverges from want or the command ends first.
+func (output *exampleListenOutput) waitFor(t *testing.T, done <-chan error, want string) {
+	t.Helper()
+	for {
+		output.mu.Lock()
+		got, written := string(output.data), output.written
+		output.mu.Unlock()
+		if got == want {
+			return
+		}
+		if !strings.HasPrefix(want, got) {
+			t.Fatalf("listener output = %q, want %q", got, want)
+		}
+		select {
+		case <-written:
+		case err := <-done:
+			t.Fatalf("listener ended with %v before writing %q", err, want)
+		}
+	}
 }
 
 func startExampleListenCommand(
@@ -315,8 +371,8 @@ func startExampleListenCommand(
 	rootCmd.SetArgs(args)
 	rootCmd.SetIn(input)
 
-	var stdout bytes.Buffer
-	rootCmd.SetOut(&stdout)
+	stdout := &exampleListenOutput{written: make(chan struct{})}
+	rootCmd.SetOut(stdout)
 	stderrReader, stderrWriter := io.Pipe()
 	rootCmd.SetErr(stderrWriter)
 
@@ -328,7 +384,7 @@ func startExampleListenCommand(
 	}()
 	t.Cleanup(cancel)
 
-	return exampleListenRun{stderr: bufio.NewReader(stderrReader), stdout: &stdout, done: done, cancel: cancel}
+	return exampleListenRun{stderr: bufio.NewReader(stderrReader), stdout: stdout, done: done, cancel: cancel}
 }
 
 func drainExampleStderr(reader io.Reader) <-chan string {

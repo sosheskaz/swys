@@ -291,7 +291,7 @@ func readAESOperationKey(cmd *cobra.Command) ([]byte, *keyset.Handle, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	data, err := artifact.ReadFile(path, aesKeyInputLimit(format))
+	data, err := artifact.ReadFileContext(cmd.Context(), path, aesKeyInputLimit(format))
 	if err != nil {
 		return nil, nil, fmt.Errorf("read AES keyfile %q: %w", path, err)
 	}

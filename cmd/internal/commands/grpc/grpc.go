@@ -25,6 +25,9 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
+	grpcencoding "google.golang.org/grpc/encoding"
+	grpcproto "google.golang.org/grpc/encoding/proto"
+	"google.golang.org/grpc/mem"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/peer"
 	reflectionv1 "google.golang.org/grpc/reflection/grpc_reflection_v1"
@@ -320,7 +323,7 @@ func prepareGRPC(cmd *cobra.Command, args []string, options *grpcOptions) (*grpc
 	var schema *grpcSchema
 	var reflectionDetails grpcCallDetails
 	if cmd.Flags().Changed("protoset") {
-		schema, err = loadGRPCProtoset(options.protoset)
+		schema, err = loadGRPCProtoset(ctx, options.protoset)
 	} else {
 		conn, tlsCapture, err = dialGRPC(cmd, args[0], options)
 		if err == nil {
@@ -400,6 +403,7 @@ func prepareGRPC(cmd *cobra.Command, args []string, options *grpcOptions) (*grpc
 		grpc.Peer(&remotePeer),
 		grpc.MaxCallSendMsgSize(options.maxMessageSize),
 		grpc.MaxCallRecvMsgSize(options.maxMessageSize),
+		grpc.ForceCodecV2(grpcResponseCodec{CodecV2: grpcencoding.GetCodecV2(grpcproto.Name), types: types}),
 	)
 	details := grpcCallDetails{header: header, trailer: trailer, peer: remotePeer, status: status.Convert(err)}
 	applyGRPCTLSCapture(&details, tlsCapture)
@@ -429,6 +433,29 @@ func prepareGRPC(cmd *cobra.Command, args []string, options *grpcOptions) (*grpc
 		result.diagnostics = grpcDiagnostics(options, details)
 	}
 	return result, nil
+}
+
+// grpcResponseCodec keeps protobuf request marshaling and resolves extensions in
+// the unary response against the descriptors selected for this call.
+type grpcResponseCodec struct {
+	grpcencoding.CodecV2
+	types *dynamicpb.Types
+}
+
+// Name leaves the wire subtype empty so ForceCodecV2 preserves application/grpc.
+func (grpcResponseCodec) Name() string { return "" }
+
+// Unmarshal uses the call's resolver for dynamic replies and the stock codec's buffer lifetime.
+//
+//nolint:wrapcheck // gRPC wraps codec errors with decoding context and an RPC status.
+func (codec grpcResponseCodec) Unmarshal(data mem.BufferSlice, value any) error {
+	response, ok := value.(*dynamicpb.Message)
+	if !ok {
+		return codec.CodecV2.Unmarshal(data, value)
+	}
+	buf := data.MaterializeToBuffer(mem.DefaultBufferPool())
+	defer buf.Free()
+	return (proto.UnmarshalOptions{Resolver: codec.types}).Unmarshal(buf.ReadOnlyData(), response)
 }
 
 func requireUnaryGRPCMethod(method protoreflect.MethodDescriptor, selector string) error {
@@ -814,14 +841,17 @@ func newGRPCSchema(set *descriptorpb.FileDescriptorSet) (*grpcSchema, error) {
 	return &grpcSchema{files: schema.Files, fileSet: set, services: schema.Services}, nil
 }
 
-func loadGRPCProtoset(path string) (*grpcSchema, error) {
-	file, err := os.Open(path) //nolint:gosec // user-selected descriptor path
+func loadGRPCProtoset(ctx context.Context, path string) (*grpcSchema, error) {
+	file, err := contextio.OpenFile(ctx, func() (*os.File, error) { return os.Open(path) }) //nolint:gosec // user-selected descriptor path
 	if err != nil {
 		return nil, fmt.Errorf("open gRPC protoset %q: %w", path, err)
 	}
-	defer file.Close() //nolint:errcheck // read/unmarshal result is authoritative
-	set, err := protoschema.Read(file)
+	input, err := contextio.NewOwnedFileReader(ctx, file)
 	if err != nil {
+		return nil, fmt.Errorf("prepare gRPC protoset: %w", err)
+	}
+	set, readErr := protoschema.Read(input)
+	if err := errors.Join(readErr, input.Close()); err != nil {
 		return nil, fmt.Errorf("read gRPC protoset: %w", err)
 	}
 	return newGRPCSchema(set)
@@ -1171,8 +1201,10 @@ func reflectGRPCV1(
 	symbol string,
 ) (*descriptorpb.FileDescriptorSet, []string, grpcCallDetails, error) {
 	var remotePeer peer.Peer
+	codec := newReflectionCodec()
 	stream, err := reflectionv1.NewServerReflectionClient(conn).ServerReflectionInfo(
 		ctx,
+		grpc.ForceCodecV2(codec),
 		grpc.MaxCallRecvMsgSize(grpcDescriptorBytes+grpcReflectionOverhead),
 		grpc.Peer(&remotePeer),
 	)
@@ -1199,6 +1231,9 @@ func reflectGRPCV1(
 	}
 	response, err := stream.Recv()
 	details := grpcReflectionDetails(stream.Header, stream.Trailer, remotePeer, err)
+	if codec.limitErr != nil {
+		return nil, nil, details, codec.limitErr
+	}
 	if err != nil {
 		return nil, nil, details, fmt.Errorf("receive gRPC reflection v1 response: %w", err)
 	}
@@ -1208,13 +1243,21 @@ func reflectGRPCV1(
 		return nil, nil, details, err
 	}
 	if symbol == "" {
-		services := make([]string, 0, len(response.GetListServicesResponse().GetService()))
-		for _, service := range response.GetListServicesResponse().GetService() {
+		list := response.GetListServicesResponse()
+		if list == nil {
+			return nil, nil, details, fmt.Errorf("%w: expected a service list", errInvalidReflection)
+		}
+		services := make([]string, 0, len(list.GetService()))
+		for _, service := range list.GetService() {
 			services = append(services, service.GetName())
 		}
 		return &descriptorpb.FileDescriptorSet{}, services, details, nil
 	}
-	set, err := decodeGRPCDescriptors(response.GetFileDescriptorResponse().GetFileDescriptorProto())
+	files := response.GetFileDescriptorResponse()
+	if files == nil {
+		return nil, nil, details, fmt.Errorf("%w: expected file descriptors", errInvalidReflection)
+	}
+	set, err := decodeGRPCDescriptors(files.GetFileDescriptorProto())
 	return set, nil, details, err
 }
 
@@ -1225,8 +1268,10 @@ func reflectGRPCV1Alpha(
 	symbol string,
 ) (*descriptorpb.FileDescriptorSet, []string, grpcCallDetails, error) {
 	var remotePeer peer.Peer
+	codec := newReflectionCodec()
 	stream, err := reflectionv1alpha.NewServerReflectionClient(conn).ServerReflectionInfo(
 		ctx,
+		grpc.ForceCodecV2(codec),
 		grpc.MaxCallRecvMsgSize(grpcDescriptorBytes+grpcReflectionOverhead),
 		grpc.Peer(&remotePeer),
 	)
@@ -1253,6 +1298,9 @@ func reflectGRPCV1Alpha(
 	}
 	response, err := stream.Recv()
 	details := grpcReflectionDetails(stream.Header, stream.Trailer, remotePeer, err)
+	if codec.limitErr != nil {
+		return nil, nil, details, codec.limitErr
+	}
 	if err != nil {
 		return nil, nil, details, fmt.Errorf("receive gRPC reflection v1alpha response: %w", err)
 	}
@@ -1262,13 +1310,21 @@ func reflectGRPCV1Alpha(
 		return nil, nil, details, err
 	}
 	if symbol == "" {
-		services := make([]string, 0, len(response.GetListServicesResponse().GetService()))
-		for _, service := range response.GetListServicesResponse().GetService() {
+		list := response.GetListServicesResponse()
+		if list == nil {
+			return nil, nil, details, fmt.Errorf("%w: expected a service list", errInvalidReflection)
+		}
+		services := make([]string, 0, len(list.GetService()))
+		for _, service := range list.GetService() {
 			services = append(services, service.GetName())
 		}
 		return &descriptorpb.FileDescriptorSet{}, services, details, nil
 	}
-	set, err := decodeGRPCDescriptors(response.GetFileDescriptorResponse().GetFileDescriptorProto())
+	files := response.GetFileDescriptorResponse()
+	if files == nil {
+		return nil, nil, details, fmt.Errorf("%w: expected file descriptors", errInvalidReflection)
+	}
+	set, err := decodeGRPCDescriptors(files.GetFileDescriptorProto())
 	return set, nil, details, err
 }
 
