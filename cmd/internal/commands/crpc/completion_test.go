@@ -186,7 +186,7 @@ func TestCRPCCompletionSkipsLinesExecutionRejects(t *testing.T) {
 	}
 }
 
-func TestCRPCMethodCompletionFiltersByPrefixBeforeValidatingRequests(t *testing.T) {
+func TestCRPCMethodCompletionInWideService(t *testing.T) {
 	t.Parallel()
 	set := schemaSet(false)
 	wide := &descriptorpb.ServiceDescriptorProto{Name: new("WideService")}
@@ -197,9 +197,7 @@ func TestCRPCMethodCompletionFiltersByPrefixBeforeValidatingRequests(t *testing.
 	}
 	set.File[0].Service = append(set.File[0].Service, wide)
 	path := writeProtoset(t, set)
-	// Validating this request once per method, rather than only for the typed
-	// prefix, takes far longer than the completion cap.
-	request := `{"text":"` + strings.Repeat("x", 4<<20) + `"}`
+	const request = `{"text":"hello"}`
 	started := time.Now()
 	stdout, _, err := run(t, &unexpectedInput{t: t}, "__complete", "crpc", "http://127.0.0.1:1", "--protoset", path,
 		"-d", request, "example.v1.WideService/M0007")

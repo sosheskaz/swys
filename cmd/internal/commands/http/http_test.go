@@ -837,6 +837,42 @@ func TestHTTPRedirectBehavior(t *testing.T) {
 		assert.Equal(t, "redirected upload", record.file, "replayed multipart file")
 	})
 
+	t.Run("continues bodyless redirects after streaming stdin", func(t *testing.T) {
+		t.Parallel()
+
+		server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+			body, err := io.ReadAll(request.Body)
+			if !assert.NoError(t, err) {
+				return
+			}
+			if request.URL.Path == "/start" {
+				assert.Equal(t, http.MethodPost, request.Method)
+				assert.Equal(t, "sample", string(body))
+				assert.Equal(t, "text/plain", request.Header.Get("Content-Type"))
+				http.Redirect(writer, request, "/next", http.StatusSeeOther)
+				return
+			}
+			assert.Equal(t, http.MethodGet, request.Method)
+			assert.Empty(t, body)
+			assert.Empty(t, request.Header.Values("Content-Type"))
+			switch request.URL.Path {
+			case "/next":
+				http.Redirect(writer, request, "/last", http.StatusTemporaryRedirect)
+			case "/last":
+				http.Redirect(writer, request, "/final", http.StatusPermanentRedirect)
+			case "/final":
+				writeHTTPTestString(t, writer, "final")
+			default:
+				http.NotFound(writer, request)
+			}
+		}))
+		t.Cleanup(server.Close)
+		stdout, _, err := executeHTTPStreamsWithInput(t, strings.NewReader("sample"),
+			"http", server.URL+"/start", "--input", "-", "-H", "Content-Type: text/plain")
+		require.NoError(t, err)
+		assert.Equal(t, "final", stdout)
+	})
+
 	t.Run("non-replayable stdin preserves redirect", func(t *testing.T) {
 		t.Parallel()
 
