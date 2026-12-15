@@ -321,6 +321,7 @@ func TestNetTLSArtifactValidationPrecedesIO(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct {
 		name    string
+		message string
 		args    []string
 		unknown bool
 	}{
@@ -330,6 +331,8 @@ func TestNetTLSArtifactValidationPrecedesIO(t *testing.T) {
 		{name: "implicit payload", args: []string{"connect", "--tls", "--ca", "-"}},
 		{name: "explicit payload", args: []string{"connect", "--tls", "--ca", "-", "--input", "-"}},
 		{name: "nonduplex payload", args: []string{"connect", "--tls", "--ca", "-", "--duplex=false"}},
+		{name: "empty client CA", args: []string{"connect", "--tls", "--ca=", "--cert", "missing", "--key", "missing"}, message: "--ca requires a path or -"},
+		{name: "empty listener CA", args: []string{"listen", "--tls", "--ca=", "--cert", "missing", "--key", "missing"}, message: "--ca requires a path or -"},
 		{name: "listen payload", args: []string{"listen", "--tls", "--cert", "-", "--key", "missing"}},
 		{name: "two credentials", args: []string{"listen", "--tls", "--recv-only", "--cert", "-", "--key", "-"}},
 	} {
@@ -348,6 +351,9 @@ func TestNetTLSArtifactValidationPrecedesIO(t *testing.T) {
 				require.ErrorIs(t, err, encoding.ErrUnknownInputEncoding)
 			} else {
 				require.ErrorIs(t, err, errInvalidNetworkFlags)
+			}
+			if test.message != "" {
+				require.ErrorContains(t, err, test.message)
 			}
 			assert.Zero(t, input.reads.Load(), "validation read payload or credentials")
 			assert.Empty(t, stdout)

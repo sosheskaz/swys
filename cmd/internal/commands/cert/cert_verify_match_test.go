@@ -70,6 +70,7 @@ type certVerifyMatchFixture struct {
 	root            *x509.Certificate
 	intermediate    *x509.Certificate
 	leaf            *x509.Certificate
+	rootKey         crypto.Signer
 	rootPEM         []byte
 	intermediatePEM []byte
 	leafPEM         []byte
@@ -96,6 +97,8 @@ func TestCertVerifyTrustChainAndDERInputs(t *testing.T) {
 
 	positive := [][]string{
 		{"--input", chainPath, "--ca", rootPath},
+		{"--input", fullchainPath, "--ca", rootPath},
+		{"--input", leafPath, "--ca", leafPath},
 		{"--input", leafPath, "--intermediates", intermediatePath, "--ca", rootPath},
 		{"--input", leafDERPath, "--intermediates", intermediatePath, "--ca", rootPath},
 		{"--input", chainPath, "--ca", rootPath, "--system-ca"},
@@ -194,6 +197,91 @@ func TestCertVerifyReadsCustomRootsFromStdin(t *testing.T) {
 		require.NoError(t, err, "stderr %q", stderr)
 		assertCertBooleanReport(t, stdout, "verified", true)
 	})
+}
+
+func TestCertVerifyRequiresTheSuppliedChainInAVerifiedPath(t *testing.T) {
+	t.Parallel()
+	fixture := newCertVerifyMatchFixture(t, certFixtureOptions{})
+	// Renewing an issuer can preserve its subject and public key while changing its certificate.
+	renewed := *fixture.intermediate
+	renewed.SerialNumber = big.NewInt(4)
+	renewedDER := certTestCreateCertificate(t, &renewed, fixture.root, renewed.PublicKey, fixture.rootKey)
+	renewedPEM := pem.EncodeToMemory(&pem.Block{Type: certificatePEMType, Bytes: renewedDER})
+	chain := slices.Concat(fixture.leafPEM, fixture.intermediatePEM)
+	leafAndRoot := slices.Concat(fixture.leafPEM, fixture.rootPEM)
+	for _, test := range []struct {
+		name       string
+		anchors    []byte
+		verified   bool
+		withSystem bool
+	}{
+		{name: "path ends at directly trusted leaf", anchors: fixture.leafPEM},
+		{name: "path uses renewed issuer", anchors: renewedPEM},
+		{name: "one path uses the supplied issuer", anchors: slices.Concat(renewedPEM, fixture.rootPEM), verified: true},
+		{name: "leaf and root are both trusted", anchors: leafAndRoot, verified: true},
+		{name: "leaf and root alongside system trust", anchors: leafAndRoot, verified: true, withSystem: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			args := []string{
+				"cert", "verify", "--ca-data", string(test.anchors), "--at", certTestCurrentTime.Format(certTestRFC3339), "--format", "json",
+			}
+			if test.withSystem {
+				args = append(args, "--system-ca")
+			}
+			stdout, _, err := executeCertTestWithInput(t, chain, args...)
+			if test.verified {
+				require.NoError(t, err)
+			} else {
+				require.ErrorIs(t, err, errCertificateReportNegative)
+				require.Contains(t, certTestReportDetails(t, stdout), "supplied certificates")
+			}
+			assertCertBooleanReport(t, stdout, "verified", test.verified)
+		})
+	}
+}
+
+func TestCertVerifyCombinesSystemAndExplicitAnchors(t *testing.T) {
+	t.Parallel()
+	const child = "swys-test-local-system-root"
+	if !slices.Contains(os.Args, child) {
+		// Isolate x509's process-wide root selection from every other test and the host store.
+		process := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^"+t.Name()+"$", "--", child)
+		process.Env = append(os.Environ(), "GODEBUG=x509usefallbackroots=1")
+		output, err := process.CombinedOutput()
+		require.NoError(t, err, "%s", output)
+		return
+	}
+	systemRoot := newCertVerifyMatchFixture(t, certFixtureOptions{})
+	systemLeaf := newCertVerifyMatchFixture(t, certFixtureOptions{})
+	system := x509.NewCertPool()
+	system.AddCert(systemRoot.root)
+	system.AddCert(systemLeaf.leaf)
+	x509.SetFallbackRoots(system)
+	for _, test := range []struct {
+		chain    *certVerifyMatchFixture
+		name     string
+		anchor   []byte
+		verified bool
+	}{
+		{chain: systemRoot, name: "system root and explicit leaf", anchor: systemRoot.leafPEM, verified: true},
+		{chain: systemLeaf, name: "system leaf and explicit root", anchor: systemLeaf.rootPEM, verified: true},
+		{chain: systemLeaf, name: "system leaf and unrelated root", anchor: systemRoot.rootPEM},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			input := slices.Concat(test.chain.leafPEM, test.chain.intermediatePEM)
+			stdout, _, err := executeCertTestWithInput(t, input, "cert", "verify",
+				"--system-ca", "--ca-data", string(test.anchor), "--at", certTestCurrentTime.Format(certTestRFC3339), "--format", "json",
+			)
+			if test.verified {
+				require.NoError(t, err)
+			} else {
+				require.ErrorIs(t, err, errCertificateReportNegative)
+			}
+			assertCertBooleanReport(t, stdout, "verified", test.verified)
+		})
+	}
 }
 
 func TestCertificateRejectsInvalidStdinSourcesBeforeIO(t *testing.T) {
@@ -603,7 +691,7 @@ func TestCertVerifyDefaultsToCurrentTimeAndRejectsInvalidAt(t *testing.T) {
 	}
 }
 
-func TestCertVerifyDoesNotFetchChainOCSPOrCRL(t *testing.T) {
+func TestCertVerifyWithCustomRootsDoesNotFetchChainOCSPOrCRL(t *testing.T) {
 	t.Parallel()
 	var requests atomic.Int64
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
@@ -1084,6 +1172,7 @@ func newCertVerifyMatchFixture(tb testing.TB, options certFixtureOptions) *certV
 		root:            root,
 		intermediate:    intermediate,
 		leaf:            leaf,
+		rootKey:         rootKey,
 		rootPEM:         pem.EncodeToMemory(&pem.Block{Type: certificatePEMType, Bytes: rootDER}),
 		intermediatePEM: pem.EncodeToMemory(&pem.Block{Type: certificatePEMType, Bytes: intermediateDER}),
 		leafPEM:         pem.EncodeToMemory(&pem.Block{Type: certificatePEMType, Bytes: leafDER}),

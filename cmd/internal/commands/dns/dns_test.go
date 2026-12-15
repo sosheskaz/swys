@@ -649,6 +649,55 @@ func executeRootCommandStreamsRecover(root *cobra.Command, args ...string) (stri
 	return stdout, panicValue, executeErr
 }
 
+func TestDNSDirectRejectsOverlongMailboxNamesFromWire(t *testing.T) {
+	t.Parallel()
+	// The SOA mailbox is five 63-octet labels made entirely of dots: 321 octets,
+	// over the 255-octet name limit, and twice that with each dot escaped for
+	// presentation. The primary server is the root and the counters are zero.
+	soaData := "00" + strings.Repeat("3f"+strings.Repeat("2e", 63), 5) + "00" + strings.Repeat("00", 20)
+	reply := func(request *dns.Msg) *dns.Msg {
+		response := replyFor(request)
+		// A negative answer to any query type carries the zone's SOA.
+		response.Rcode = dns.RcodeNameError
+		response.Ns = []dns.RR{&dns.RFC3597{
+			Hdr:     dns.Header{Name: "fixture.example.", Class: dns.ClassINET, TTL: 30},
+			RFC3597: rdata.RFC3597{RRType: dns.TypeSOA, Data: soaData},
+		}}
+		return response
+	}
+
+	t.Run("UDP", func(t *testing.T) {
+		t.Parallel()
+		host, port, connection, done := startUDPFixture(t, reply)
+		stdout, panicValue, err := executeRootCommandStreamsRecover(newRootCmd(),
+			"dns", "@"+host, "fixture.example", "--port", port)
+		// Close before draining so a command that fails before sending cannot block the test.
+		closeErr := connection.Close()
+		fixtureErr := <-done
+		if panicValue != nil {
+			t.Fatalf("overlong mailbox name panicked: %v", panicValue)
+		}
+		require.Error(t, err)
+		// A timeout would mean the reply was never decoded.
+		require.NotErrorIs(t, err, context.DeadlineExceeded)
+		require.NoError(t, fixtureErr, "UDP DNS fixture")
+		require.NoError(t, closeErr, "close UDP DNS fixture")
+		assert.Empty(t, stdout)
+	})
+	t.Run("TLS", func(t *testing.T) {
+		t.Parallel()
+		identity := newEncryptedDNSTestIdentity(t, []string{"localhost"}, nil)
+		endpoint, _ := startDoTTestServer(t, identity, false, reply)
+		stdout, panicValue, err := executeRootCommandStreamsRecover(newRootCmd(),
+			"dns", endpoint, "fixture.example", "--ca", identity.caCertPath)
+		if panicValue != nil {
+			t.Fatalf("overlong mailbox name panicked: %v", panicValue)
+		}
+		require.ErrorContains(t, err, "unpack DNS-over-TLS response")
+		assert.Empty(t, stdout)
+	})
+}
+
 func TestDNSDirectServerPortNormalization(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -848,6 +897,31 @@ func TestDNSDirectEscapesWireNames(t *testing.T) {
 			test.check(t, stdout)
 		})
 	}
+}
+
+func TestDNSDirectAcceptsMaximumLengthNamesFromWire(t *testing.T) {
+	t.Parallel()
+	// Labels of 63, 63, 63, and 61 octets, their length octets, and the root
+	// label make a 255-octet wire name, the RFC 1035 maximum.
+	target := strings.Repeat("a", 63) + "." + strings.Repeat("b", 63) + "." +
+		strings.Repeat("c", 63) + "." + strings.Repeat("d", 61) + "."
+	host, port, connection, done := startUDPFixture(t, func(request *dns.Msg) *dns.Msg {
+		response := replyFor(request)
+		response.Answer = []dns.RR{&dns.CNAME{
+			Hdr:   dns.Header{Name: "fixture.example.", Class: dns.ClassINET, TTL: 30},
+			CNAME: rdata.CNAME{Target: target},
+		}}
+		return response
+	})
+	stdout, _, err := executeRootCommandStreams(t, newRootCmd(),
+		"dns", "@"+host, "fixture.example", "CNAME", "--port", port, "--select", "values")
+	// Close before draining so a command that fails before sending cannot block the test.
+	closeErr := connection.Close()
+	fixtureErr := <-done
+	require.NoError(t, err)
+	require.NoError(t, fixtureErr, "UDP DNS fixture")
+	require.NoError(t, closeErr, "close UDP DNS fixture")
+	assert.Equal(t, target+"\n", stdout)
 }
 
 func startUDPFixture(
@@ -1089,6 +1163,44 @@ func TestDNSDirectValuesAllowEmptyAnswers(t *testing.T) {
 			require.NoError(t, err)
 			if want := "{\n  \"values\": []\n}\n"; jsonOutput != want {
 				t.Errorf("empty values JSON = %q, want %q", jsonOutput, want)
+			}
+		})
+	}
+}
+
+func TestDNSDirectMatchesQuestionLabels(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		name     string
+		query    string
+		wireName string
+		match    bool
+	}{
+		{"ASCII case and identical non-ASCII octets", "café.test", "\x05CAFé\x04TEST\x00", true},
+		{"different non-ASCII octets", "café.test", "\x05CAFÉ\x04test\x00", false},
+		{"dot within one label", "shop.web.test", "\x08shop.web\x04test\x00", false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			root := newRootCmdWithDNSDependencies(dnsquery.Dependencies{
+				PlaintextExchange: func(_ context.Context, request *dns.Msg, _ dnsquery.Transport, _ string) (*dns.Msg, error) {
+					reply := replyFor(request)
+					require.NoError(t, reply.Pack())
+					// Keep the reply header, QTYPE and QCLASS around the fixture's wire QNAME.
+					wire := append([]byte(nil), reply.Data[:dns.MsgHeaderSize]...)
+					wire = append(wire, test.wireName...)
+					wire = append(wire, reply.Data[len(reply.Data)-4:]...)
+					response := &dns.Msg{Data: wire}
+					require.NoError(t, response.Unpack())
+					return response, nil
+				},
+			})
+			_, _, err := executeRootCommandStreams(t, root, "dns", "@192.0.2.53", test.query)
+			if test.match {
+				require.NoError(t, err)
+			} else {
+				require.ErrorIs(t, err, dnsquery.ErrResponseMismatch)
 			}
 		})
 	}

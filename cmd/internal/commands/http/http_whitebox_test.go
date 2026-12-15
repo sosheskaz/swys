@@ -97,7 +97,7 @@ func TestHTTPUnavailableReplaySourceReturnsNilBody(t *testing.T) {
 			if source == "input" {
 				body, err = httpFileBody(t.Context(), file, func(r io.Reader) io.Reader { return r }, true)
 			} else {
-				body, err = httpMultipartBody(&httpOptions{files: []string{"sample=" + file}})
+				body, err = httpMultipartBodyWithBoundary(t.Context(), &httpOptions{files: []string{"sample=" + file}}, "")
 			}
 			require.NoError(t, err)
 			require.NoError(t, body.Close())

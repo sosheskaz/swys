@@ -4,6 +4,8 @@ Generate a 256-bit raw key by default. Use --bits 128 for AES-128, or choose a c
 
 Use --output to save the generated key and --mode to select file permissions. Key generation rejects --input because it has no payload to read.
 
+On Unix, a named pipe used for key output must belong to the effective user and grant no group or other access. On macOS it must also be free of extended ACL entries. On FreeBSD, NFSv4 ACLs may grant data access or control over the pipe only to its owner entry. Use --mode only with regular files.
+
 AES-192 is excluded because the Tink AES-GCM-HKDF streaming primitive used by SwYS supports only 128-bit and 256-bit derived AES keys. SwYS supports raw 128-bit and 256-bit keys for its OpenPGP and Tink streaming formats.
 
 ```sh
