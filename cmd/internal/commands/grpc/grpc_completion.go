@@ -565,7 +565,7 @@ func grpcCompletionSchema(
 		if err != nil || !info.Mode().IsRegular() {
 			return nil, nil, ctx
 		}
-		schema, err := loadGRPCProtoset(options.protoset)
+		schema, err := loadGRPCProtoset(ctx, options.protoset)
 		return completionSchemaOrNil(schema, err), nil, ctx
 	}
 

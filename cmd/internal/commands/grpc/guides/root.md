@@ -38,7 +38,10 @@ To extract the response text, install jq and compose the same invocation:
 swys grpc api.example.test:443 example.v1.EchoService/Echo -d '{"text":"hello"}' | jq -r '.text'
 ```
 
-Responses are protobuf JSON followed by a newline by default. Use the format flag with text for protobuf text with dynamic type resolution, including Any; json selects the default JSON explicitly. Streaming methods can be discovered but are not supported for invocation.
+Responses are protobuf JSON followed by a newline by default. Use --format text
+for protobuf text. Both formats use the selected schema to resolve Any values
+and protobuf extensions in the response. SwYS invokes unary methods and can
+list or describe streaming methods.
 
 Discovery defaults to text. Use the format flag with json for JSON lists or descriptors. The encoding flag transforms the complete stdout result, including its trailing newline. For example, base64 encoding applies to the whole protobuf JSON or text response. Verbose diagnostics remain on stderr outside the encoder.
 
@@ -91,7 +94,7 @@ swys grpc localhost:9443 example.v1.EchoService/Echo -d '{"text":"hello"}' \
   --ca ca.pem.b64 --ca-encoding base64 --cert client.pem.hex --cert-encoding hex --key client-key.pem
 ```
 
-An exact - selects original stdin for one credential; ./- names a file. Invocation owns non-terminal stdin implicitly, and --input - owns it explicitly. Use a literal --data request or an input file to release stdin for credentials. Implicit terminal input defaults to an empty object; discovery has no request stdin. Multiple stdin owners fail before reads or connections. Reflection completion stays quiet when any credential selects stdin.
+The --ca option requires a nonempty path. An exact - selects original stdin for one credential, and ./- names a file. Invocation owns non-terminal stdin implicitly, and --input - owns it explicitly. Use a literal --data request or an input file to release stdin for credentials. Implicit terminal input defaults to an empty object; discovery has no request stdin. Multiple stdin owners fail before reads or connections. Reflection completion stays quiet when any credential selects stdin.
 
 The endpoint is still required syntactically for offline discovery; these protoset-only commands do not contact it. Completion can suggest message, enum, and declared nested types from the local set. Live reflection completion lists services and resolves descriptors only for a selected service prefix; it does not crawl every service to discover unrelated type names. Completion contacts the endpoint or suggests schema names only when the completed command passes the option checks SwYS runs before connecting. Offline suggestions check credential files, and for a method invocation TLS files, without reading them, so a credential variable or file content that the command later rejects can still get suggestions. Protoset discovery ignores TLS files, as the command does.
 
@@ -99,9 +102,9 @@ The endpoint is still required syntactically for offline discovery; these protos
 
 Implicit terminal stdin and empty input mean an empty JSON object; use **--input -** to read a request explicitly from a terminal. **--data** and **--input** are mutually exclusive and require a method selector. SwYS collects request input before connecting or starting the overall timeout. SwYS's standard signal handling cancels input collection, including an opened FIFO, and later network work. Unknown fields and trailing JSON values are rejected before invocation.
 
-Reflection v1 is preferred and falls back to v1alpha only when the server reports Unimplemented.
+Reflection v1 is preferred and falls back to v1alpha only when the server reports Unimplemented. A service list may be empty. A different kind of reply to a listing request is a reflection error.
 
-The RPC message limit applies to invoked request and response protobuf messages. Descriptor processing has separate limits: 16 MiB total, 1,024 files, and 100 nested message levels. After request input, including FIFO input, is collected, one overall --timeout (-t) covers connection setup, reflection, and invocation. It defaults to ten seconds; zero disables it. Use an external process timeout when input collection must share the same fixed deadline as network work.
+The RPC message limit applies to invoked request and response protobuf messages. Local and reflected schemas allow 16 MiB of descriptors, 1,024 files, and 100 levels of declared messages, including the top-level message. SwYS checks the file count and nesting before decoding the descriptors. After request input, including FIFO input, is collected, one overall --timeout (-t) covers reading a local protoset, connection setup, reflection, and invocation. It defaults to ten seconds; zero disables it. Use an external process timeout when input collection must share the same fixed deadline as network work.
 
 Verbose reflection diagnostics include response headers immediately. Reflection trailers are available only after a receive error ends the stream; a successful reflection response does not wait for the server to close the stream, so trailers are unavailable in that case.
 

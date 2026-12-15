@@ -1,13 +1,15 @@
 package help
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
+	"os/exec"
 	"os/signal"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -15,6 +17,15 @@ import (
 
 	"github.com/sosheskaz/swys/cmd/internal/cli/interrupt"
 )
+
+func newPagerCommand(ctx context.Context, name string, args ...string) *exec.Cmd {
+	process := exec.CommandContext(ctx, name, args...) //nolint:gosec // PAGER explicitly selects the executable and its arguments.
+	process.Cancel = func() error { return process.Process.Signal(pagerShutdownSignal) }
+	// Give a Unix wrapper time to reap its viewer. Also bound waits for
+	// descendants that keep the pager's pipes open after it exits.
+	process.WaitDelay = time.Second
+	return process
+}
 
 func presentGuideThroughPager(
 	command *cobra.Command,
@@ -35,10 +46,11 @@ func presentGuideThroughPager(
 	process := dependencies.Command(pagerContext, arguments[0], arguments[1:]...)
 	process.Stdout = command.OutOrStdout()
 	process.Stderr = command.ErrOrStderr()
-	input, err := process.StdinPipe()
-	if err != nil {
-		return warnAndWriteGuide(command, rendered, arguments[0], err)
+	if process.Stdin != nil {
+		return warnAndWriteGuide(command, rendered, arguments[0], errPagerStdinInUse)
 	}
+	// Let os/exec own the copy so WaitDelay also bounds a blocked guide write.
+	process.Stdin = bytes.NewReader(rendered)
 	// Let the foreground pager handle terminal interrupts while we wait to reap it.
 	// Notify, unlike Ignore, does not make the child inherit ignored signals.
 	interrupts := make(chan os.Signal, 1)
@@ -54,21 +66,10 @@ func presentGuideThroughPager(
 		}
 	}()
 	if err := process.Start(); err != nil {
-		return warnAndWriteGuide(command, rendered, arguments[0], errors.Join(err, input.Close()))
+		return warnAndWriteGuide(command, rendered, arguments[0], err)
 	}
-
-	writeErr := writeGuide(input, rendered)
-	closeErr := input.Close()
-	waitErr := process.Wait()
-	if waitErr != nil {
-		return fmt.Errorf(
-			"pager %q failed: %w",
-			arguments[0],
-			errors.Join(withoutBrokenPipe(writeErr), withoutBrokenPipe(closeErr), waitErr),
-		)
-	}
-	if err := errors.Join(withoutBrokenPipe(writeErr), withoutBrokenPipe(closeErr)); err != nil {
-		return fmt.Errorf("write guide to pager %q: %w", arguments[0], err)
+	if err := process.Wait(); err != nil {
+		return fmt.Errorf("pager %q failed: %w", arguments[0], err)
 	}
 	return nil
 }
@@ -123,17 +124,6 @@ func warnAndWriteGuide(command *cobra.Command, rendered []byte, pager string, st
 		return fmt.Errorf("report pager failure and write guide directly: %w", err)
 	}
 	return nil
-}
-
-func withoutBrokenPipe(err error) error {
-	if isBrokenPipe(err) {
-		return nil
-	}
-	return err
-}
-
-func isBrokenPipe(err error) bool {
-	return isPlatformBrokenPipe(err) || errors.Is(err, io.ErrClosedPipe) || errors.Is(err, os.ErrClosed)
 }
 
 type pagerQuoteMode uint8

@@ -837,6 +837,42 @@ func TestHTTPRedirectBehavior(t *testing.T) {
 		assert.Equal(t, "redirected upload", record.file, "replayed multipart file")
 	})
 
+	t.Run("continues bodyless redirects after streaming stdin", func(t *testing.T) {
+		t.Parallel()
+
+		server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+			body, err := io.ReadAll(request.Body)
+			if !assert.NoError(t, err) {
+				return
+			}
+			if request.URL.Path == "/start" {
+				assert.Equal(t, http.MethodPost, request.Method)
+				assert.Equal(t, "sample", string(body))
+				assert.Equal(t, "text/plain", request.Header.Get("Content-Type"))
+				http.Redirect(writer, request, "/next", http.StatusSeeOther)
+				return
+			}
+			assert.Equal(t, http.MethodGet, request.Method)
+			assert.Empty(t, body)
+			assert.Empty(t, request.Header.Values("Content-Type"))
+			switch request.URL.Path {
+			case "/next":
+				http.Redirect(writer, request, "/last", http.StatusTemporaryRedirect)
+			case "/last":
+				http.Redirect(writer, request, "/final", http.StatusPermanentRedirect)
+			case "/final":
+				writeHTTPTestString(t, writer, "final")
+			default:
+				http.NotFound(writer, request)
+			}
+		}))
+		t.Cleanup(server.Close)
+		stdout, _, err := executeHTTPStreamsWithInput(t, strings.NewReader("sample"),
+			"http", server.URL+"/start", "--input", "-", "-H", "Content-Type: text/plain")
+		require.NoError(t, err)
+		assert.Equal(t, "final", stdout)
+	})
+
 	t.Run("non-replayable stdin preserves redirect", func(t *testing.T) {
 		t.Parallel()
 
@@ -965,6 +1001,33 @@ func TestHTTPRequestCancellationReachesServer(t *testing.T) {
 	}
 }
 
+func TestHTTPRequestTimeoutInterruptsStreamingStdin(t *testing.T) {
+	t.Parallel()
+	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, request *http.Request) {
+		_, _ = io.Copy(io.Discard, request.Body) //nolint:errcheck // the upload ends at its deadline
+	}))
+	t.Cleanup(server.Close)
+	input := newBlockingReadCloser()
+	t.Cleanup(func() { require.NoError(t, input.Close()) })
+	// The caller controls when the underlying input returns. The HTTP deadline
+	// must release the upload even when stdin cannot be closed by the command.
+	_, done := startCancellableHTTPRequest(t, server, struct{ io.Reader }{input},
+		"http", server.URL, "--input", "-", "--timeout", "500ms")
+	select {
+	case <-input.started:
+	case err := <-done:
+		t.Fatalf("request ended before reading stdin: %v", err)
+	case <-time.After(2 * time.Second):
+		t.Fatal("request did not start reading stdin")
+	}
+	select {
+	case err := <-done:
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+	case <-time.After(2 * time.Second):
+		t.Fatal("request deadline did not interrupt the stdin upload")
+	}
+}
+
 func TestHTTPSetupTimeoutStopsBlockedTLSHandshake(t *testing.T) {
 	t.Parallel()
 
@@ -975,7 +1038,10 @@ func TestHTTPSetupTimeoutStopsBlockedTLSHandshake(t *testing.T) {
 			t.Errorf("close TLS test listener: %v", err)
 		}
 	})
-	accepted := make(chan struct{})
+	// The server never answers the handshake and never hangs up first, so only
+	// the client's --connect-timeout can end the request. A server-side deadline
+	// would race that timeout whenever a stalled host fires both late.
+	testContext := t.Context()
 	serverDone := make(chan error, 1)
 	go func() {
 		connection, acceptErr := listener.Accept()
@@ -983,10 +1049,16 @@ func TestHTTPSetupTimeoutStopsBlockedTLSHandshake(t *testing.T) {
 			serverDone <- acceptErr
 			return
 		}
-		close(accepted)
-		deadlineErr := connection.SetDeadline(time.Now().Add(time.Second))
-		_, readErr := io.Copy(io.Discard, connection)
-		serverDone <- errors.Join(deadlineErr, readErr, connection.Close())
+		// If the test fails while the client still waits on the handshake,
+		// closing the connection when the test ends releases it.
+		release := context.AfterFunc(testContext, func() {
+			_ = connection.Close() //nolint:errcheck // nothing awaits the release
+		})
+		// A timed-out TLS client may reset the connection rather than close it;
+		// either way the read ends when the client hangs up.
+		_, _ = io.Copy(io.Discard, connection) //nolint:errcheck // any read error means the client hung up
+		release()
+		serverDone <- connection.Close()
 	}()
 
 	requestDone := make(chan error, 1)
@@ -1000,14 +1072,10 @@ func TestHTTPSetupTimeoutStopsBlockedTLSHandshake(t *testing.T) {
 		)
 		requestDone <- requestErr
 	}()
-	select {
-	case <-accepted:
-	case requestErr := <-requestDone:
-		t.Fatalf("request ended before the blocking TLS connection was accepted: %v", requestErr)
-	case <-time.After(time.Second):
-		t.Fatal("TLS test listener did not accept the request")
-	}
 
+	// The guard only catches a handshake that nothing stops. It stays under the
+	// 10s that net/http and the --connect-timeout default both allow, so a
+	// transport that lost the 500ms budget still fails here.
 	select {
 	case requestErr := <-requestDone:
 		require.Error(t, requestErr, "blocked TLS handshake succeeded")
@@ -1017,12 +1085,13 @@ func TestHTTPSetupTimeoutStopsBlockedTLSHandshake(t *testing.T) {
 		if !deadline && !networkTimeout {
 			t.Fatalf("error = %v, want a setup timeout", requestErr)
 		}
-	case <-time.After(2 * time.Second):
+	case <-time.After(8 * time.Second):
 		t.Fatal("--connect-timeout did not stop the blocked TLS handshake")
 	}
 	select {
-	case <-serverDone: //nolint:errcheck // only join the server; the timed-out TLS client may reset the connection
-	case <-time.After(2 * time.Second):
+	case serverErr := <-serverDone:
+		require.NoError(t, serverErr, "blocking TLS server")
+	case <-time.After(10 * time.Second):
 		t.Fatal("blocking TLS server did not observe connection shutdown")
 	}
 }

@@ -107,13 +107,16 @@ swys crpc http://localhost:8080/example.v1.Events/Watch --protoset api.protoset 
 
 Reflection uses the Connect protocol, like calls, and requires HTTP/2, using
 cleartext HTTP/2 for http://. It queries the standard reflection service v1,
-falling back to v1alpha only when v1 reports Unimplemented, and fetches the
-requested symbol and imports, not every service. Connect-Go servers accept it;
-for gRPC-only servers, use swys grpc instead.
+and retries once with v1alpha when v1 reports Unimplemented in the reflection
+reply or the stream status. A symbol lookup fetches the requested symbol and
+its imports. Connect-Go servers accept these requests. For gRPC-only servers,
+use swys grpc instead.
 --reflection-timeout defaults to 10 seconds for the whole lookup, including
 stream completion; it is separate from the invocation timeout. Schemas have
-independent limits of 16 MiB of descriptors, 1,024 files, and 100 nested message
-levels. --max-message-size controls RPC payloads only.
+independent limits of 16 MiB of descriptors, 1,024 files, and 100 levels of
+declared messages, including the top-level message. The file count includes
+imports across reflection replies. SwYS checks file counts and nesting before
+decoding the descriptors. --max-message-size controls RPC payloads only.
 
 ## Build a request from the schema
 
@@ -177,11 +180,13 @@ Credentials over http:// also need --insecure-cleartext-auth or --insecure.
 
 --insecure-no-verify lets a call proceed when the certificate or hostname
 fails verification; -v still reports the result. --insecure enables every
-insecure carve-out. Custom CAs replace system roots unless --system-ca is supplied. TLS artifacts
+insecure carve-out. --ca requires a nonempty trust bundle path or - for stdin.
+Custom CAs replace system roots unless --system-ca is supplied. TLS artifacts
 have independent --ca-encoding, --cert-encoding, and --key-encoding flags;
 only one payload or artifact can own stdin. --resolve changes the connection
 address while preserving the URL's host and TLS identity. Standard HTTP proxy
-environment variables apply.
+environment variables apply. SwYS verifies an HTTPS proxy's hostname with system
+roots. Service trust overrides and client certificates apply only to the service.
 
 The response JSON goes to stdout. Raw C1 and bidirectional formatting
 controls in its strings are written as \u escapes, so the decoded JSON is

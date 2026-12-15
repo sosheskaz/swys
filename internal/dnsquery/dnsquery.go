@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"mime"
 	"net"
 	"net/http"
@@ -21,6 +22,7 @@ import (
 
 	externalDNS "codeberg.org/miekg/dns"
 	"codeberg.org/miekg/dns/dnsutil"
+	"golang.org/x/net/dns/dnsmessage"
 
 	"github.com/sosheskaz/swys/internal/netconn"
 )
@@ -87,6 +89,7 @@ type SystemResolver interface {
 }
 
 // PlaintextExchange exchanges a DNS message over UDP or TCP.
+// Received wire messages retain their original bytes in Msg.Data for question validation.
 type PlaintextExchange func(context.Context, *externalDNS.Msg, Transport, string) (*externalDNS.Msg, error)
 
 // Dependencies supplies host and network integrations.
@@ -464,10 +467,29 @@ func validateResponse(q, r *externalDNS.Msg) error {
 		return ErrResponseMismatch
 	}
 	a, b := q.Question[0], r.Question[0]
-	if !strings.EqualFold(a.Header().Name, b.Header().Name) || externalDNS.RRToType(a) != externalDNS.RRToType(b) || a.Header().Class != b.Header().Class {
+	if externalDNS.RRToType(a) != externalDNS.RRToType(b) || a.Header().Class != b.Header().Class ||
+		!matchesQuestionName(a.Header().Name, b.Header().Name, r.Data) {
+
 		return ErrResponseMismatch
 	}
 	return nil
+}
+
+func matchesQuestionName(query, reply string, wire []byte) bool {
+	if !dnsutil.IsFqdn(reply) || !externalDNS.EqualName(query, reply) {
+		return false
+	}
+	if wire == nil {
+		return true
+	}
+	// Our query encoder uses every dot as a label separator. dnsmessage rejects a
+	// dot inside a wire label, which the record decoder flattens into the same text.
+	var parser dnsmessage.Parser
+	if _, err := parser.Start(wire); err != nil {
+		return false
+	}
+	question, err := parser.Question()
+	return err == nil && question.Name.String() == reply
 }
 
 func makeResult(q *Request, server string, t Transport, r *externalDNS.Msg) Result {
@@ -594,7 +616,7 @@ func exchangeHTTPS(ctx context.Context, q *externalDNS.Msg, e Endpoint, c *tls.C
 	if err != nil {
 		return nil, err
 	}
-	tr := &http.Transport{Proxy: http.ProxyFromEnvironment, TLSClientConfig: config}
+	tr := netconn.WithEnvironmentProxy(&http.Transport{TLSClientConfig: config, ForceAttemptHTTP2: true})
 	defer tr.CloseIdleConnections()
 	client := &http.Client{Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.String(), bytes.NewReader(q.Data))
@@ -626,7 +648,35 @@ func exchangeHTTPS(ctx context.Context, q *externalDNS.Msg, e Endpoint, c *tls.C
 	if err := m.Unpack(); err != nil {
 		return nil, fmt.Errorf("unpack DNS-over-HTTPS response: %w", err)
 	}
+	if age := dohResponseAge(resp.Header.Values("Age")); age > 0 {
+		for _, answer := range m.Answer {
+			header := answer.Header()
+			header.TTL -= min(header.TTL, age)
+		}
+	}
 	return m, nil
+}
+
+// RFC 9111 §§1.2.2 and 5.1 use the first list member, ignore invalid ages,
+// and saturate ages too large to represent. RFC 9110 §5.6.1.2 skips empty members.
+func dohResponseAge(fields []string) uint32 {
+	for _, field := range fields {
+		for member := range strings.SplitSeq(field, ",") {
+			value := strings.Trim(member, " \t")
+			if value == "" {
+				continue
+			}
+			if strings.TrimLeft(value, "0123456789") != "" {
+				return 0
+			}
+			age, err := strconv.ParseUint(value, 10, 32)
+			if err != nil {
+				return math.MaxUint32
+			}
+			return uint32(age)
+		}
+	}
+	return 0
 }
 
 func exchangePlaintext(ctx context.Context, q *externalDNS.Msg, t Transport, address string) (*externalDNS.Msg, error) {
