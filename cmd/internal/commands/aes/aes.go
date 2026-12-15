@@ -30,6 +30,7 @@ import (
 const (
 	wireOpenPGP         = "openpgp"
 	wireTink            = "tink"
+	flagChunkSize       = "chunk-size"
 	flagDerivedBits     = "derived-key-bits"
 	keyFlagName         = "key"
 	keyBase64FlagName   = "key-base64"
@@ -111,7 +112,7 @@ func addKeyFlags(cmd *cobra.Command) {
 func addAESWireFlags(cmd *cobra.Command) {
 	cmd.Flags().StringP("wire-format", "F", wireOpenPGP, "wire format (openpgp or tink)")
 	cmd.Flags().String(flagAAD, "", "Tink additional authenticated data")
-	cmd.Flags().String("chunk-size", "1MiB", "OpenPGP plaintext chunk or Tink ciphertext segment size")
+	cmd.Flags().String(flagChunkSize, "1MiB", "OpenPGP plaintext chunk or Tink ciphertext segment size")
 	cmd.Flags().String(flagHKDFHash, hashSHA256, "Tink HKDF hash (sha256 or sha512)")
 	cmd.Flags().Int(flagDerivedBits, 0, "Tink derived AES bits (default matches input key)")
 	registerAESValueCompletion(cmd, "wire-format", func() []string { return []string{wireOpenPGP, wireTink} })
@@ -119,7 +120,7 @@ func addAESWireFlags(cmd *cobra.Command) {
 	registerAESValueCompletion(cmd, flagDerivedBits, func() []string { return []string{"128", "256"} })
 	registerAESNoFileFlagCompletion(cmd, keyBase64FlagName)
 	registerAESNoFileFlagCompletion(cmd, flagAAD)
-	registerAESNoFileFlagCompletion(cmd, "chunk-size")
+	registerAESNoFileFlagCompletion(cmd, flagChunkSize)
 	registerAESValueCompletion(cmd, flagHKDFHash, func() []string { return []string{hashSHA256, hashSHA512} })
 }
 
@@ -190,14 +191,14 @@ func validateAESFormatFlags(cmd *cobra.Command, wire, format string) error {
 			return fmt.Errorf("%w: --%s requires Tink", errAESWireFlag, name)
 		}
 	}
-	if cmd.Name() == commandDecrypt && cmd.Flags().Changed("chunk-size") {
+	if cmd.Name() == commandDecrypt && cmd.Flags().Changed(flagChunkSize) {
 		return fmt.Errorf("%w: OpenPGP decryption reads --chunk-size from the packet", errAESWireFlag)
 	}
 	return nil
 }
 
 func validateAESChunkFlag(cmd *cobra.Command, wire string) error {
-	value, err := getAESString(cmd, "chunk-size")
+	value, err := getAESString(cmd, flagChunkSize)
 	if err != nil {
 		return err
 	}
@@ -239,7 +240,7 @@ func prepareAESOperation(cmd *cobra.Command) error {
 	if err != nil {
 		return err
 	}
-	chunkText, err := getAESString(cmd, "chunk-size")
+	chunkText, err := getAESString(cmd, flagChunkSize)
 	if err != nil {
 		return err
 	}
@@ -363,11 +364,12 @@ func selectOpenPGPKeysetKey(cmd *cobra.Command, handle *keyset.Handle) ([]byte, 
 }
 
 func prepareTinkKeyset(cmd *cobra.Command, op *aesOperation, handle *keyset.Handle) error {
-	params, err := symkey.PrimaryParameters(handle)
+	flags, err := readTinkKeysetFlags(cmd, op.chunk)
 	if err != nil {
 		return err
 	}
-	if err := checkTinkKeysetFlags(cmd, params); err != nil {
+	handle, err = flags.selectKeys(handle, cmd.Name() == commandDecrypt)
+	if err != nil {
 		return err
 	}
 	op.primitive, err = streamingaead.New(handle)
@@ -440,41 +442,63 @@ func tinkRawParams(cmd *cobra.Command, chunk uint32, bits int) (symkey.Parameter
 	return symkey.Parameters{SegmentSize: chunk, Hash: hash, DerivedKeyBits: derived}, nil
 }
 
-func checkTinkKeysetFlags(cmd *cobra.Command, params symkey.Parameters) error {
-	if cmd.Flags().Changed("chunk-size") {
-		text, err := getAESString(cmd, "chunk-size")
-		if err != nil {
-			return err
-		}
-		size, err := parseAESChunkSize(text)
-		if err != nil {
-			return err
-		}
-		if size != params.SegmentSize {
-			return fmt.Errorf("%w: --chunk-size conflicts with Tink keyset", errAESWireFlag)
-		}
+type tinkKeysetFlags struct {
+	derivedBits *int
+	segmentSize uint32
+	hash        commonpb.HashType
+}
+
+func readTinkKeysetFlags(cmd *cobra.Command, chunk uint32) (tinkKeysetFlags, error) {
+	var flags tinkKeysetFlags
+	if cmd.Flags().Changed(flagChunkSize) {
+		flags.segmentSize = chunk
 	}
 	if cmd.Flags().Changed(flagHKDFHash) {
 		text, err := getAESString(cmd, flagHKDFHash)
 		if err != nil {
-			return err
+			return flags, err
 		}
-		hash, err := parseTinkHash(text)
+		flags.hash, err = parseTinkHash(text)
 		if err != nil {
-			return err
-		}
-		if hash != params.Hash {
-			return fmt.Errorf("%w: --hkdf-hash conflicts with Tink keyset", errAESWireFlag)
+			return flags, err
 		}
 	}
 	if cmd.Flags().Changed(flagDerivedBits) {
 		bits, err := getAESInt(cmd, flagDerivedBits)
 		if err != nil {
-			return err
+			return flags, err
 		}
-		if bits != params.DerivedKeyBits {
-			return fmt.Errorf("%w: --derived-key-bits conflicts with Tink keyset", errAESWireFlag)
-		}
+		flags.derivedBits = &bits
 	}
-	return nil
+	return flags, nil
+}
+
+func (f tinkKeysetFlags) conflict(params symkey.Parameters) string {
+	switch {
+	case f.segmentSize != 0 && f.segmentSize != params.SegmentSize:
+		return flagChunkSize
+	case f.hash != 0 && f.hash != params.Hash:
+		return flagHKDFHash
+	case f.derivedBits != nil && *f.derivedBits != params.DerivedKeyBits:
+		return flagDerivedBits
+	default:
+		return ""
+	}
+}
+
+func (f tinkKeysetFlags) selectKeys(handle *keyset.Handle, decrypt bool) (*keyset.Handle, error) {
+	if f == (tinkKeysetFlags{}) {
+		return handle, nil
+	}
+	if decrypt && handle.Len() > 1 {
+		return symkey.DecryptionKeyset(handle, func(p symkey.Parameters) bool { return f.conflict(p) == "" })
+	}
+	primary, err := symkey.PrimaryParameters(handle)
+	if err != nil {
+		return nil, err
+	}
+	if flag := f.conflict(primary); flag != "" {
+		return nil, fmt.Errorf("%w: --%s conflicts with Tink keyset", errAESWireFlag, flag)
+	}
+	return handle, nil
 }
