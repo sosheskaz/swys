@@ -45,6 +45,9 @@ swys cert connect example.com:443 --select 0 -f pem -e base64
 
 ## Inspect details or use JSON
 
+The public-key fingerprint is the SHA-256 digest of the certificate's encoded
+SubjectPublicKeyInfo. JSON also includes those bytes in **public_key_base64**.
+
 ```sh
 swys cert connect example.com:443 --select fullchain -f text
 swys cert connect example.com:443 --select root -f json
@@ -56,7 +59,7 @@ Inspection retrieves certificates even when verification fails. Successful expor
 
 ## Verify against a private CA
 
-Verification uses the system trust store by default. **--ca** reads trust anchors from a PEM or DER file, or - for stdin; **--ca-data** accepts literal certificate content instead. Custom anchors replace the system roots unless **--system-ca** is also set, and **--ca-encoding** decodes their outer bytes. Prepare the CA file before connecting:
+Verification uses the system trust store by default. **--ca** takes a nonempty PEM or DER file path or - for stdin. Use **--ca-data** for literal certificate content. Custom anchors replace the system roots unless **--system-ca** is also set, and **--ca-encoding** decodes their outer bytes. Prepare the CA file before connecting:
 
 ```sh
 swys cert connect localhost:8443 --ca ca.pem -f json

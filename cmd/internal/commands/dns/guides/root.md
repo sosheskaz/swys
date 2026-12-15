@@ -30,6 +30,8 @@ Multiple servers are queried in argument order, with a labeled report for each s
 
 Direct UDP retries a truncated response over TCP. A system lookup may follow operating-system search, hosts-file, or resolver policy that direct DNS bypasses.
 
+Direct replies must echo the question's name, type and class. Name matching preserves label boundaries and ignores differences in ASCII letter case.
+
 ## Use encrypted DNS
 
 Use a reachable DNS-over-TLS or DNS-over-HTTPS provider. Replace resolver.example with its hostname; the HTTPS path must be the provider's DNS query endpoint.
@@ -44,6 +46,8 @@ TLS certificates and hostnames are verified by default. **--ca roots.pem** selec
 DNS-over-HTTPS negotiates HTTP/2 when available, supports HTTP/1.1, and rejects redirects. Standard HTTP proxy environment variables apply. SwYS verifies an HTTPS proxy's hostname with system roots. Resolver trust overrides and client certificates apply only to the resolver.
 
 ## Choose output
+
+Answer TTLs are in seconds. For DNS-over-HTTPS, the reported TTL is the remaining lifetime after subtracting the HTTP Age. Expired answers have a TTL of zero.
 
 The default selection, **result**, includes the resolver, response details when available, and answers. Choose **--select values** for answer values alone. The default **--format text** prints readable lines. **--format json** always prints an object: **result** uses a results array containing one entry per successful resolver, even for a single resolver; **values** uses a values array. **--select values** concatenates answer values in resolver argument order without server labels. An empty values selection prints no text bytes or a JSON object with an empty values array. TXT values retain DNS zone-file quoting and escaping. JSON strings write raw C1 and bidirectional formatting controls, such as those in DNS names, as \u escapes; decoding the JSON yields the original values.
 
@@ -64,7 +68,7 @@ Unsupported output encodings and invalid **--mode** values are rejected before a
 
 ## Use encoded TLS credentials
 
-For DNS over TLS or HTTPS, --ca supplies a trust bundle; --cert and --key supply a matching client identity together. Each source has an independent raw-default companion: --ca-encoding, --cert-encoding, and --key-encoding. These decode the outer source bytes before certificate or key parsing. --encoding still selects lookup output encoding.
+For DNS over TLS or HTTPS, --ca takes a nonempty trust bundle path or - for stdin. The --cert and --key options supply a matching client identity together. Each source has an independent raw-default companion: --ca-encoding, --cert-encoding, and --key-encoding. These decode the outer source bytes before certificate or key parsing. --encoding still selects lookup output encoding.
 
 With a Base64-encoded CA bundle for a local encrypted resolver already running:
 

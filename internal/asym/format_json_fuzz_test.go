@@ -61,16 +61,8 @@ func FuzzCertificateJSON(f *testing.F) {
 			t.Fatalf("inspect parsed certificate: %v", err)
 		}
 		var output bytes.Buffer
-		formatErr := (&JSONFormatter{Indent: indent}).FormatReport(report, &output)
-
-		// The SPKI is the only part of the envelope whose rendering can fail, so
-		// acceptance is differentiated against the standard library marshaller.
-		wantPublicKey, publicKeyErr := x509.MarshalPKIXPublicKey(cert.PublicKey)
-		if (formatErr == nil) != (publicKeyErr == nil) {
-			t.Fatalf("format error = %v, standard library public key error = %v", formatErr, publicKeyErr)
-		}
-		if formatErr != nil {
-			return
+		if err := (&JSONFormatter{Indent: indent}).FormatReport(report, &output); err != nil {
+			t.Fatalf("format parsed certificate: %v", err)
 		}
 		if !utf8.Valid(output.Bytes()) {
 			t.Fatalf("certificate JSON is not valid UTF-8: %x", output.Bytes())
@@ -89,11 +81,11 @@ func FuzzCertificateJSON(f *testing.F) {
 		if decoded.Selection != SelectLeaf || len(decoded.Certificates) != 1 || decoded.Verification.Verified || decoded.Verification.Error == "" {
 			t.Fatalf("unexpected inspection report: %s", output.Bytes())
 		}
-		checkFuzzCertificateEnvelope(t, decoded.Certificates[0], cert, wantPublicKey)
+		checkFuzzCertificateEnvelope(t, decoded.Certificates[0], cert)
 	})
 }
 
-func checkFuzzCertificateEnvelope(t *testing.T, encoded []byte, cert *x509.Certificate, publicKey []byte) {
+func checkFuzzCertificateEnvelope(t *testing.T, encoded []byte, cert *x509.Certificate) {
 	t.Helper()
 	var decoded struct {
 		PEM               string    `json:"pem"`
@@ -150,12 +142,12 @@ func checkFuzzCertificateEnvelope(t *testing.T, encoded []byte, cert *x509.Certi
 	}
 
 	checkFuzzCertificateBase64(t, "signature", decoded.SignatureBase64, cert.Signature)
-	checkFuzzCertificateBase64(t, "public key", decoded.PublicKeyBase64, publicKey)
+	checkFuzzCertificateBase64(t, "public key", decoded.PublicKeyBase64, cert.RawSubjectPublicKeyInfo)
 	certFingerprint := sha256.Sum256(cert.Raw)
 	if want := fuzzColonHex(certFingerprint[:]); decoded.SHA256Fingerprint != want {
 		t.Fatalf("certificate fingerprint = %q, want %q", decoded.SHA256Fingerprint, want)
 	}
-	publicKeyFingerprint := sha256.Sum256(publicKey)
+	publicKeyFingerprint := sha256.Sum256(cert.RawSubjectPublicKeyInfo)
 	if want := fuzzColonHex(publicKeyFingerprint[:]); decoded.PublicKeySHA256 != want {
 		t.Fatalf("public key fingerprint = %q, want %q", decoded.PublicKeySHA256, want)
 	}

@@ -5,6 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -20,6 +23,53 @@ import (
 )
 
 var errGRPCTestReflectionSend = errors.New("fixture reflection send failed")
+
+func TestGRPCListServicesRequiresAServiceList(t *testing.T) {
+	t.Parallel()
+	for _, method := range []string{
+		reflectionv1.ServerReflection_ServerReflectionInfo_FullMethodName,
+		reflectionv1alpha.ServerReflection_ServerReflectionInfo_FullMethodName,
+	} {
+		t.Run(method, func(t *testing.T) {
+			t.Parallel()
+			for _, valid := range []bool{true, false} {
+				server := grpc.NewServer(grpc.UnknownServiceHandler(func(_ any, stream grpc.ServerStream) error {
+					if actual, _ := grpc.MethodFromServerStream(stream); actual != method {
+						return status.Error(codes.Unimplemented, "version unavailable")
+					}
+					// The v1 and v1alpha requests and responses are wire-compatible.
+					if err := stream.RecvMsg(new(reflectionv1.ServerReflectionRequest)); err != nil {
+						return fmt.Errorf("receive list request: %w", err)
+					}
+					reply := &reflectionv1.ServerReflectionResponse{}
+					if valid {
+						reply.MessageResponse = &reflectionv1.ServerReflectionResponse_ListServicesResponse{
+							ListServicesResponse: &reflectionv1.ListServiceResponse{},
+						}
+					} else {
+						reply.MessageResponse = &reflectionv1.ServerReflectionResponse_FileDescriptorResponse{
+							FileDescriptorResponse: &reflectionv1.FileDescriptorResponse{},
+						}
+					}
+					return stream.SendMsg(reply)
+				}))
+				fixture := httptest.NewUnstartedServer(server)
+				fixture.Config.Protocols = new(http.Protocols)
+				fixture.Config.Protocols.SetUnencryptedHTTP2(true)
+				fixture.Start()
+				t.Cleanup(fixture.Close)
+				output, _, err := executeRootStreams(t, "grpc", strings.TrimPrefix(fixture.URL, "http://"), "--plaintext", "--format", "json")
+				if valid {
+					require.NoError(t, err)
+					require.JSONEq(t, "[]", output)
+				} else {
+					require.ErrorContains(t, err, "invalid gRPC reflection response")
+					require.Empty(t, output)
+				}
+			}
+		})
+	}
+}
 
 func TestGRPCReflectionSendEOFUsesTerminalStatusForV1Fallback(t *testing.T) {
 	t.Parallel()

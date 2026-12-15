@@ -85,10 +85,6 @@ func Validate(set *descriptorpb.FileDescriptorSet) error {
 		depth   int
 	}
 	for _, file := range set.GetFile() {
-		total += proto.Size(file)
-		if total > MaxBytes {
-			return fmt.Errorf("%w: descriptors exceed %d bytes", ErrLimit, MaxBytes)
-		}
 		stack := make([]item, 0, len(file.GetMessageType()))
 		for _, message := range file.GetMessageType() {
 			stack = append(stack, item{message: message, depth: 1})
@@ -103,6 +99,11 @@ func Validate(set *descriptorpb.FileDescriptorSet) error {
 				stack = append(stack, item{message: nested, depth: current.depth + 1})
 			}
 		}
+		size := proto.Size(file)
+		if size > MaxBytes-total {
+			return fmt.Errorf("%w: descriptors exceed %d bytes", ErrLimit, MaxBytes)
+		}
+		total += size
 	}
 	return nil
 }
@@ -117,7 +118,7 @@ func Read(reader io.Reader) (*descriptorpb.FileDescriptorSet, error) {
 		return nil, fmt.Errorf("%w: protoset file is too large", ErrLimit)
 	}
 	set := &descriptorpb.FileDescriptorSet{}
-	if err := proto.Unmarshal(data, set); err != nil {
+	if err := NewDecoder().unmarshalSet(data, set); err != nil {
 		return nil, fmt.Errorf("parse protoset: %w", err)
 	}
 	if err := Validate(set); err != nil {
