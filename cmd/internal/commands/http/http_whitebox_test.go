@@ -97,7 +97,7 @@ func TestHTTPUnavailableReplaySourceReturnsNilBody(t *testing.T) {
 			var body *httpBody
 			var err error
 			if source == "input" {
-				body, err = httpFileBody(t.Context(), file, func(r io.Reader) io.Reader { return r }, true)
+				body, err = httpSourceBody(t.Context(), file, nil, func(r io.Reader) io.Reader { return r }, true)
 			} else {
 				body, err = httpMultipartBodyWithBoundary(t.Context(), &httpOptions{files: []string{"sample=" + file}}, "")
 			}
