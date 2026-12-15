@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"mime"
 	"net"
 	"net/http"
@@ -624,7 +625,35 @@ func exchangeHTTPS(ctx context.Context, q *externalDNS.Msg, e Endpoint, c *tls.C
 	if err := m.Unpack(); err != nil {
 		return nil, fmt.Errorf("unpack DNS-over-HTTPS response: %w", err)
 	}
+	if age := dohResponseAge(resp.Header.Values("Age")); age > 0 {
+		for _, answer := range m.Answer {
+			header := answer.Header()
+			header.TTL -= min(header.TTL, age)
+		}
+	}
 	return m, nil
+}
+
+// RFC 9111 §§1.2.2 and 5.1 use the first list member, ignore invalid ages,
+// and saturate ages too large to represent. RFC 9110 §5.6.1.2 skips empty members.
+func dohResponseAge(fields []string) uint32 {
+	for _, field := range fields {
+		for member := range strings.SplitSeq(field, ",") {
+			value := strings.Trim(member, " \t")
+			if value == "" {
+				continue
+			}
+			if strings.TrimLeft(value, "0123456789") != "" {
+				return 0
+			}
+			age, err := strconv.ParseUint(value, 10, 32)
+			if err != nil {
+				return math.MaxUint32
+			}
+			return uint32(age)
+		}
+	}
+	return 0
 }
 
 func exchangePlaintext(ctx context.Context, q *externalDNS.Msg, t Transport, address string) (*externalDNS.Msg, error) {
