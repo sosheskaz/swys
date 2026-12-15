@@ -4,7 +4,7 @@ go 1.27.4
 
 require (
 	codeberg.org/miekg/dns v0.6.150
-	connectrpc.com/connect/v2 v2.0.2
+	connectrpc.com/connect/v2 v2.1.0
 	connectrpc.com/grpcreflect/v2 v2.0.0
 	github.com/ProtonMail/go-crypto v1.5.2
 	github.com/ProtonMail/gopenpgp/v3 v3.5.2
