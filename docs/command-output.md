@@ -49,6 +49,11 @@ gRPC text retains protobuf syntax and list framing. Output encoding still covers
 the entire formatted stdout, including delimiters and newlines. Diagnostics remain
 outside that encoder.
 
+Final diagnostics write each error on one line, escaping embedded control
+characters. Joined errors use separate lines, and Cobra's command suggestions
+keep their layout. HTTP URL parse errors omit the entered URL, which may contain
+credentials.
+
 JSON output writes raw C1 controls (U+0080 through U+009F) and Unicode
 bidirectional formatting controls (U+061C, U+200E, U+200F, U+202A through
 U+202E, and U+2066 through U+2069) inside strings as lowercase `\u` escapes,

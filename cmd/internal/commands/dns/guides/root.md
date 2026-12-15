@@ -36,6 +36,8 @@ Direct replies must echo the question's name, type and class. Name matching pres
 
 Use a reachable DNS-over-TLS or DNS-over-HTTPS provider. Replace resolver.example with its hostname; the HTTPS path must be the provider's DNS query endpoint.
 
+For an unsuccessful HTTP response, DNS-over-HTTPS reports the numeric status code.
+
 ```sh
 swys dns @tls://resolver.example example.com AAAA
 swys dns @https://resolver.example/dns-query example.com A --select values

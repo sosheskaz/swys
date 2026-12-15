@@ -1,8 +1,10 @@
 package http_test
 
 import (
+	"bytes"
 	"net/http"
 	"net/http/httptest"
+	neturl "net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sosheskaz/swys/cmd/internal/cli/certinput"
+	"github.com/sosheskaz/swys/cmd/internal/cli/presentation"
 )
 
 func TestHTTPAuthValidationPrecedesIO(t *testing.T) {
@@ -81,6 +84,21 @@ func TestHTTPAuthFileCannotBeOutput(t *testing.T) {
 	data, readErr := os.ReadFile(path)
 	require.NoError(t, readErr)
 	assert.Equal(t, "token\n", string(data), "the credential file was overwritten")
+}
+
+func TestHTTPMalformedURLKeepsUserinfoOutOfDiagnostics(t *testing.T) {
+	t.Parallel()
+	const marker = "example-identifier"
+	_, stderr, err := executeRootStreams(t, "http", "https://user:"+marker+"@example.test/%")
+	var parseErr *neturl.Error
+	require.ErrorAs(t, err, &parseErr)
+	root := newRootCmd()
+	root.SetContext(t.Context())
+	var diagnostic bytes.Buffer
+	root.SetErr(&diagnostic)
+	require.NoError(t, presentation.WriteError(root, err))
+	assert.Contains(t, diagnostic.String(), "invalid URL syntax")
+	assert.NotContains(t, err.Error()+stderr+diagnostic.String(), marker)
 }
 
 func TestHTTPAuthReadsStdinWhenPayloadDoesNot(t *testing.T) {

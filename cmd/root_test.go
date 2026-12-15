@@ -24,8 +24,37 @@ import (
 
 	"github.com/sosheskaz/swys/cmd/internal/cli/commandio"
 	byteencoding "github.com/sosheskaz/swys/cmd/internal/cli/encoding"
+	"github.com/sosheskaz/swys/internal/asym"
 	"github.com/sosheskaz/swys/internal/securefile"
 )
+
+func TestFinalDiagnosticKeepsCobraSuggestionLayout(t *testing.T) {
+	t.Parallel()
+	root := newRootCmd()
+	var diagnostic bytes.Buffer
+	root.SetErr(&diagnostic)
+	root.SetContext(t.Context())
+	root.SetArgs([]string{"dnsx"})
+	require.Error(t, executeCommandWithDiagnostics(root))
+	assert.Contains(t, diagnostic.String(), "unknown command \"dnsx\" for \"swys\"\n\nDid you mean this?\n\tdns\n")
+}
+
+func TestFinalDiagnosticKeepsKeyParserErrorsOnSeparateLines(t *testing.T) {
+	t.Parallel()
+	root := NewCommand()
+	var stdout, diagnostic bytes.Buffer
+	root.SetContext(t.Context())
+	root.SetIn(bytes.NewReader([]byte{0x30, 0x00})) // Valid DER sequence, invalid in every supported key format.
+	root.SetOut(&stdout)
+	root.SetErr(&diagnostic)
+	root.SetArgs([]string{"cert", "key-inspect"})
+
+	err := executeCommandWithDiagnostics(root)
+	require.ErrorIs(t, err, asym.ErrMalformedKey)
+	require.ErrorContains(t, err, "\nparse as PKCS#1 RSA private key:")
+	assert.Empty(t, stdout.String())
+	assert.Equal(t, "swys: "+err.Error()+"\n", diagnostic.String())
+}
 
 var errTestCommandFailed = errors.New("command failed")
 

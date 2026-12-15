@@ -108,28 +108,10 @@ func TestOwnedFileReaderCloseIsIdempotentAndClosesInput(t *testing.T) {
 func TestOwnedFileReaderCancellationReleasesEnteredRead(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithCancelCause(t.Context())
-	reader, input, writer, entered := newEnteredOwnedFileReader(ctx, t)
-	readDone := make(chan ownedReadResult, 1)
-	go func() {
-		n, err := reader.Read(make([]byte, 1))
-		readDone <- ownedReadResult{err: err, n: n}
-	}()
-	waitForSignal(t, entered, "owned reader did not enter its delegated Read")
+	_, input, readDone := startOwnedPipeRead(ctx, t, observeEnteredRead)
 
 	cancel(errOwnedFileCanceled)
-	var result ownedReadResult
-	select {
-	case result = <-readDone:
-	case <-time.After(2 * time.Second):
-		_ = writer.Close() //nolint:errcheck // release the delegated pipe read before failing
-		_ = reader.Close() //nolint:errcheck // best effort after a test timeout
-		select {
-		case <-readDone:
-		case <-time.After(5 * time.Second):
-			t.Fatal("entered delegated Read remained blocked after cleanup")
-		}
-		t.Fatal("cancellation did not release an entered delegated Read")
-	}
+	result := awaitOwnedRead(t, readDone, "cancellation")
 	require.Zero(t, result.n)
 	require.ErrorIs(t, result.err, errOwnedFileCanceled)
 	waitUntil(t, func() bool { return fileClosed(input) }, "cancellation left the entered reader's owned input open")
@@ -137,33 +119,13 @@ func TestOwnedFileReaderCancellationReleasesEnteredRead(t *testing.T) {
 
 func TestOwnedFileReaderCloseReleasesEnteredRead(t *testing.T) {
 	t.Parallel()
-	reader, input, writer, entered := newEnteredOwnedFileReader(context.WithoutCancel(t.Context()), t)
-	readDone := make(chan ownedReadResult, 1)
-	go func() {
-		n, err := reader.Read(make([]byte, 1))
-		readDone <- ownedReadResult{err: err, n: n}
-	}()
-	waitForSignal(t, entered, "owned reader did not enter its delegated Read")
+	reader, input, readDone := startOwnedPipeRead(context.WithoutCancel(t.Context()), t, observeEnteredRead)
 
-	if err := reader.Close(); err != nil {
-		t.Fatalf("Close entered reader: %v", err)
-	}
-	select {
-	case result := <-readDone:
-		require.Zero(t, result.n)
-		require.Error(t, result.err)
-	case <-time.After(2 * time.Second):
-		_ = writer.Close() //nolint:errcheck // release the delegated pipe read before failing
-		select {
-		case <-readDone:
-		case <-time.After(5 * time.Second):
-			t.Fatal("entered delegated Read remained blocked after cleanup")
-		}
-		t.Fatal("Close did not release an entered delegated Read")
-	}
-	if !fileClosed(input) {
-		t.Fatal("entered reader input remained open after Close")
-	}
+	closeEnteredReader(t, reader)
+	result := awaitOwnedRead(t, readDone, "Close")
+	require.Zero(t, result.n)
+	require.Error(t, result.err)
+	require.True(t, fileClosed(input), "entered reader input remained open after Close")
 }
 
 type ownedReadResult struct {
@@ -172,38 +134,87 @@ type ownedReadResult struct {
 }
 
 type enteredFileReader struct {
-	file    *os.File
+	reader  io.Reader
 	entered chan struct{}
+	release <-chan struct{}
 	once    sync.Once
 }
 
 func (reader *enteredFileReader) Read(buffer []byte) (int, error) {
 	reader.once.Do(func() { close(reader.entered) })
-	return reader.file.Read(buffer) //nolint:wrapcheck // expose the owned file's result to the wrapper
+	if reader.release != nil {
+		<-reader.release
+	}
+	return reader.reader.Read(buffer) //nolint:wrapcheck // expose the delegated reader's result to the wrapper
 }
 
-func newEnteredOwnedFileReader(
+func observeEnteredRead(owned *ownedFileReader) <-chan struct{} {
+	entered := make(chan struct{})
+	owned.reader = &enteredFileReader{reader: owned.reader, entered: entered}
+	return entered
+}
+
+func startOwnedPipeRead(
 	ctx context.Context,
 	t *testing.T,
-) (*ownedFileReader, *os.File, *os.File, <-chan struct{}) {
+	observe func(*ownedFileReader) <-chan struct{},
+) (*ownedFileReader, *os.File, <-chan ownedReadResult) {
 	t.Helper()
 	input, writer, err := os.Pipe()
 	require.NoError(t, err)
-	entered := make(chan struct{})
-	reader := &ownedFileReader{
-		ctx:    ctx,
-		file:   input,
-		reader: &enteredFileReader{file: input, entered: entered},
-		done:   make(chan struct{}),
+	stream, err := NewOwnedFileReader(ctx, input)
+	if err != nil {
+		t.Fatalf("construct owned pipe reader: %v", errors.Join(err, writer.Close()))
 	}
-	if ctx != nil && ctx.Done() != nil {
-		go reader.closeOnCancellation()
-	}
+	var readDone chan ownedReadResult
 	t.Cleanup(func() {
+		// Keep the peer open through the assertions. Only cleanup may release a stuck read.
 		_ = writer.Close() //nolint:errcheck // test cleanup is best effort
-		_ = reader.Close() //nolint:errcheck // test cleanup is best effort
+		closeEnteredReader(t, stream)
+		if readDone != nil {
+			select {
+			case <-readDone:
+			case <-time.After(5 * time.Second):
+				t.Error("entered delegated Read remained blocked after cleanup")
+			}
+		}
 	})
-	return reader, input, writer, entered
+	owned, ok := stream.(*ownedFileReader)
+	require.True(t, ok, "unexpected owned pipe reader %T", stream)
+	entered := observe(owned)
+	readDone = make(chan ownedReadResult, 1)
+	go func() {
+		defer close(readDone)
+		n, err := owned.Read(make([]byte, 1))
+		readDone <- ownedReadResult{err: err, n: n}
+	}()
+	waitForSignal(t, entered, "owned reader did not enter its delegated Read")
+	return owned, input, readDone
+}
+
+func closeEnteredReader(t *testing.T, reader io.Closer) {
+	t.Helper()
+	closed := make(chan error, 1)
+	go func() { closed <- reader.Close() }()
+	select {
+	case err := <-closed:
+		if err != nil {
+			t.Errorf("Close entered reader: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Error("Close remained blocked with an entered delegated Read")
+	}
+}
+
+func awaitOwnedRead(t *testing.T, readDone <-chan ownedReadResult, operation string) ownedReadResult {
+	t.Helper()
+	select {
+	case result := <-readDone:
+		return result
+	case <-time.After(2 * time.Second):
+		t.Fatalf("%s did not release an entered delegated Read", operation)
+		return ownedReadResult{}
+	}
 }
 
 func openOwnedTestFile(t *testing.T, content []byte) *os.File {
