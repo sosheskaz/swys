@@ -72,8 +72,9 @@ func NewCommand(lifecycle *commandio.Lifecycle) *cobra.Command {
 	options := &httpOptions{}
 	var prepared *httpPreparedRequest
 	command := &cobra.Command{
-		Use:   "http URL",
-		Short: "Make an HTTP request, optionally tracing its connection",
+		Annotations: lifecycle.FlagCompletions.Annotations(),
+		Use:         "http URL",
+		Short:       "Make an HTTP request, optionally tracing its connection",
 		Long: `Make an HTTP request and stream its response body.
 
 A bare URL uses GET and does not consume stdin. Explicit body selection implies
@@ -101,6 +102,10 @@ Accept-Encoding value disables automatic negotiation and decompression.`,
 	lifecycle.Register(command, commandio.Behavior{
 		SupportsInput:  true,
 		SupportsOutput: true,
+		UsesStdin: func(cmd *cobra.Command) bool {
+			return auth.UsesStdin(cmd.Flags()) || tlsconfig.UsesStdin(cmd) ||
+				httpBodyUsesStdin(cmd, options, cmd.Flag("method").Value.String())
+		},
 		BeforeIO: func(cmd *cobra.Command, args []string) (func(error) error, error) {
 			prepared = nil
 			if len(args) == 0 {
@@ -113,6 +118,7 @@ Accept-Encoding value disables automatic negotiation and decompression.`,
 			prepared = request
 			return func(configureErr error) error {
 				if configureErr != nil {
+					request.cancel()
 					prepared = nil
 					return errors.Join(configureErr, request.body.Close())
 				}
@@ -214,13 +220,19 @@ func httpMethodURL(cmd *cobra.Command, args []string) (string, *url.URL, error) 
 	}
 	address, err := url.Parse(httpURLWithDefaultScheme(args[0]))
 	if err != nil {
-		return "", nil, fmt.Errorf("parse HTTP URL: %w", err)
+		return "", nil, &httpURLParseError{cause: err}
 	}
 	if (address.Scheme != httpCommandName && address.Scheme != "https") || address.Hostname() == "" {
 		return "", nil, fmt.Errorf("%w: URL must use http:// or https:// and include a host", ErrInvalidFlags)
 	}
 	return method, address, nil
 }
+
+// The parser's error includes the raw URL, which may contain credentials.
+type httpURLParseError struct{ cause error }
+
+func (*httpURLParseError) Error() string   { return "parse HTTP URL: invalid URL syntax" }
+func (e *httpURLParseError) Unwrap() error { return e.cause }
 
 func httpURLWithDefaultScheme(address string) string {
 	lower := strings.ToLower(address)

@@ -5,6 +5,7 @@ package commandio
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 )
 
@@ -13,5 +14,10 @@ func openStreamFIFO(_ context.Context, path string) (*os.File, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open output pipe %q: %w", path, err)
 	}
+	return file, nil
+}
+
+func streamFIFOWriter(_ context.Context, file *os.File) (io.WriteCloser, error) {
+	// Synchronous Windows pipe handles do not support write deadlines.
 	return file, nil
 }

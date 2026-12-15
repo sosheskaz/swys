@@ -161,7 +161,7 @@ func TestCertificateInspectDescribesUnverifiedCertificates(t *testing.T) {
 func TestCertificateSupportedFormatsDriveHelpErrorsAndCompletion(t *testing.T) {
 	t.Parallel()
 	wantFormats := []string{"json", "pem", "plain", "text"}
-	root := rootcmd.NewCommand()
+	root := rootcmd.NewCommandWithCompletions()
 	command, _, err := root.Find([]string{"cert", "inspect"})
 	require.NoError(t, err)
 	flag := command.Flags().Lookup(commandio.FormatFlagName)

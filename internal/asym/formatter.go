@@ -146,6 +146,7 @@ func (c *CertInfo) PublicKeySHA256Fingerprint() (string, error) {
 
 func (c *CertInfo) publicKeyDERBytes() ([]byte, error) {
 	if len(c.publicKeyDER) == 0 && c.cert != nil {
+		// A certificate constructed in memory may have only a decoded key.
 		publicKey, err := x509.MarshalPKIXPublicKey(c.cert.PublicKey)
 		if err != nil {
 			return nil, fmt.Errorf("marshal certificate public key: %w", err)
@@ -185,6 +186,7 @@ func NewCertInfo(cert *x509.Certificate) *CertInfo {
 		PublicKeyAlgorithm: cert.PublicKeyAlgorithm.String(),
 		IsCA:               cert.IsCA,
 		RawDER:             cert.Raw,
+		publicKeyDER:       cert.RawSubjectPublicKeyInfo,
 		cert:               cert, // Keep for lazy loading
 	}
 

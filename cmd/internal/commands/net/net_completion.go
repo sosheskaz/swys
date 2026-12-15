@@ -8,6 +8,7 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/sosheskaz/swys/cmd/internal/cli/commandio"
+	"github.com/sosheskaz/swys/cmd/internal/cli/flagcompletion"
 	"github.com/sosheskaz/swys/cmd/internal/cli/tlsconfig"
 )
 
@@ -18,7 +19,7 @@ const (
 )
 
 func registerALPNCompletion(command *cobra.Command) {
-	if err := command.RegisterFlagCompletionFunc(netALPNFlagName, completeALPN); err != nil {
+	if err := flagcompletion.Register(command, netALPNFlagName, completeALPN); err != nil {
 		panic(err)
 	}
 }
@@ -31,13 +32,13 @@ func completeALPN(cmd *cobra.Command, _ []string, toComplete string) ([]string, 
 }
 
 func registerNoFileFlagCompletion(command *cobra.Command, name string) {
-	if err := command.RegisterFlagCompletionFunc(name, cobra.NoFileCompletions); err != nil {
+	if err := flagcompletion.Register(command, name, cobra.NoFileCompletions); err != nil {
 		panic(err)
 	}
 }
 
 func configureTLSConnectFlagCompletion(command *cobra.Command) {
-	if err := command.RegisterFlagCompletionFunc(tlsconfig.CAFlagName, func(cmd *cobra.Command, _ []string, _ string) ([]string, cobra.ShellCompDirective) {
+	if err := flagcompletion.Register(command, tlsconfig.CAFlagName, func(cmd *cobra.Command, _ []string, _ string) ([]string, cobra.ShellCompDirective) {
 		if !netFlagValueCompletionApplicable(cmd, tlsconfig.CAFlagName) {
 			return nil, cobra.ShellCompDirectiveNoFileComp
 		}
@@ -49,7 +50,7 @@ func configureTLSConnectFlagCompletion(command *cobra.Command) {
 		panic(err)
 	}
 	for _, name := range []string{tlsconfig.SystemCAFlagName, netInsecureFlagName, tlsconfig.InsecureNoVerifyFlagName} {
-		if err := command.RegisterFlagCompletionFunc(name, completeTLSBoolean(name)); err != nil {
+		if err := flagcompletion.Register(command, name, completeTLSBoolean(name)); err != nil {
 			panic(err)
 		}
 	}
@@ -252,7 +253,7 @@ func registerNetDefaultValueCompletions(command *cobra.Command) {
 		if _, registered := command.GetFlagCompletionFunc(name); registered {
 			continue
 		}
-		if err := command.RegisterFlagCompletionFunc(name, func(cmd *cobra.Command, _ []string, prefix string) ([]string, cobra.ShellCompDirective) {
+		if err := flagcompletion.Register(command, name, func(cmd *cobra.Command, _ []string, prefix string) ([]string, cobra.ShellCompDirective) {
 			if name == netProtocolUDP {
 				if !netUDPCompletionAllowed(cmd) {
 					return filterNetBooleanCompletions(prefix, completionBoolFalse), cobra.ShellCompDirectiveNoFileComp

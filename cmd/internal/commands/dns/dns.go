@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"codeberg.org/miekg/dns"
@@ -21,6 +22,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/sosheskaz/swys/cmd/internal/cli/commandio"
+	"github.com/sosheskaz/swys/cmd/internal/cli/flagcompletion"
 	"github.com/sosheskaz/swys/cmd/internal/cli/help"
 	"github.com/sosheskaz/swys/cmd/internal/cli/presentation"
 	"github.com/sosheskaz/swys/cmd/internal/cli/tlsconfig"
@@ -110,9 +112,10 @@ func NewCommand(lifecycle *commandio.Lifecycle, deps dnsquery.Dependencies) *cob
 		timeout:    commandio.DefaultNetworkTimeout,
 	}
 	command := &cobra.Command{
-		Use:     "dns name [type] [@server ...]",
-		Aliases: []string{"dig", "nslookup"},
-		Short:   "Resolve DNS names and records",
+		Annotations: lifecycle.FlagCompletions.Annotations(),
+		Use:         "dns name [type] [@server ...]",
+		Aliases:     []string{"dig", "nslookup"},
+		Short:       "Resolve DNS names and records",
 		Long: `Resolve a name through the operating system or query a DNS server directly.
 
 The default system resolver supports A, AAAA, and PTR through net.DefaultResolver;
@@ -122,8 +125,8 @@ nameservers over UDP and retries truncated responses over TCP.
 
 Direct endpoints use @host, @udp://host, @tcp://host, @tls://host, or
 @https://host/path. Endpoints may appear anywhere among name and type arguments.
-Multiple endpoints are queried in argument order. DNS over TLS and HTTPS verify
-certificates by default.`,
+Multiple endpoints are queried in parallel under one timeout. Results are
+reported in argument order. DNS over TLS and HTTPS verify certificates by default.`,
 		Args: cobra.MinimumNArgs(1),
 		ValidArgsFunction: func(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
 			return completeDNSArguments(cmd, args, toComplete, options)
@@ -148,6 +151,7 @@ certificates by default.`,
 	}
 	lifecycle.Register(command, commandio.Behavior{
 		SupportsOutput: true,
+		UsesStdin:      tlsconfig.UsesStdin,
 		BeforeIO: func(cmd *cobra.Command, args []string) (func(error) error, error) {
 			queries, err := parseDNSQueries(cmd, args, options)
 			if err != nil {
@@ -194,7 +198,7 @@ certificates by default.`,
 	flags.StringVar(&options.serverName, tlsconfig.ServerNameFlagName, "", "override TLS SNI and verification name")
 	flags.BoolVar(&options.insecure, dnsInsecureFlagName, false, "permit unverified TLS certificates; enables every --insecure-* behavior")
 	flags.BoolVar(&options.noVerify, tlsconfig.InsecureNoVerifyFlagName, false, tlsconfig.InsecureNoVerifyUsage)
-	if err := command.RegisterFlagCompletionFunc("resolver", func(cmd *cobra.Command, args []string, _ string) ([]string, cobra.ShellCompDirective) {
+	if err := flagcompletion.Register(command, "resolver", func(cmd *cobra.Command, args []string, _ string) ([]string, cobra.ShellCompDirective) {
 		values := []string{dnsResolverSystem, dnsResolverDirect}
 		if dnsDirectSelectorSupplied(cmd, args) {
 			values = []string{dnsResolverDirect}
@@ -225,17 +229,17 @@ certificates by default.`,
 
 func registerDNSContextCompletions(command *cobra.Command) {
 	for _, name := range []string{tlsconfig.CertFlagName, tlsconfig.KeyFlagName, tlsconfig.CAFlagName} {
-		if err := command.RegisterFlagCompletionFunc(name, completeDNSCredentialPath(name)); err != nil {
+		if err := flagcompletion.Register(command, name, completeDNSCredentialPath(name)); err != nil {
 			panic(err)
 		}
 	}
 	for _, name := range []string{"port", "timeout", tlsconfig.ServerNameFlagName} {
-		if err := command.RegisterFlagCompletionFunc(name, cobra.NoFileCompletions); err != nil {
+		if err := flagcompletion.Register(command, name, cobra.NoFileCompletions); err != nil {
 			panic(err)
 		}
 	}
 	for _, name := range []string{dnsInsecureFlagName, tlsconfig.InsecureNoVerifyFlagName, tlsconfig.SystemCAFlagName} {
-		if err := command.RegisterFlagCompletionFunc(name, completeDNSTrustBoolean(name)); err != nil {
+		if err := flagcompletion.Register(command, name, completeDNSTrustBoolean(name)); err != nil {
 			panic(err)
 		}
 	}
@@ -625,20 +629,7 @@ func selectDNSResult(result *dnsResult, selection string) dnsSelectedOutput {
 func prepareDNSOutput(ctx context.Context, queries []dnsQuery, deps dnsquery.Dependencies, options textdisplay.Options) (dnsPreparedOutput, error) {
 	lookupContext, cancel := commandio.NetworkSetupContext(ctx, queries[0].timeout)
 	defer cancel()
-	results := make([]dnsResult, 0, len(queries))
-	var lookupErrors []error
-	for i := range queries {
-		result, err := resolveDNSQuery(lookupContext, &queries[i], deps)
-		if err != nil {
-			if len(queries) > 1 {
-				err = fmt.Errorf("DNS resolver %s (%s): %w", queries[i].server, queries[i].transport, err)
-			}
-			lookupErrors = append(lookupErrors, err)
-			continue
-		}
-		results = append(results, result)
-	}
-	lookupErr := errors.Join(lookupErrors...)
+	results, lookupErr := resolveDNSQueries(lookupContext, queries, deps)
 	if len(results) == 0 {
 		return dnsPreparedOutput{}, lookupErr
 	}
@@ -647,6 +638,31 @@ func prepareDNSOutput(ctx context.Context, queries []dnsQuery, deps dnsquery.Dep
 		return dnsPreparedOutput{}, errors.Join(lookupErr, err)
 	}
 	return dnsPreparedOutput{data: data, lookupErr: lookupErr}, nil
+}
+
+func resolveDNSQueries(ctx context.Context, queries []dnsQuery, deps dnsquery.Dependencies) ([]dnsResult, error) {
+	// Each resolver owns its slot, so completion order cannot reorder answers or errors.
+	results := make([]dnsResult, len(queries))
+	errs := make([]error, len(queries))
+	resolve := func(i int) {
+		results[i], errs[i] = resolveDNSQuery(ctx, &queries[i], deps)
+	}
+	var workers sync.WaitGroup
+	for i := 1; i < len(queries); i++ {
+		workers.Go(func() { resolve(i) })
+	}
+	resolve(0)
+	workers.Wait()
+
+	successes := results[:0]
+	for i, err := range errs {
+		if err == nil {
+			successes = append(successes, results[i])
+		} else if len(queries) > 1 {
+			errs[i] = fmt.Errorf("DNS resolver %s (%s): %w", queries[i].server, queries[i].transport, err)
+		}
+	}
+	return successes, errors.Join(errs...)
 }
 
 func resolveDNSQuery(ctx context.Context, query *dnsQuery, deps dnsquery.Dependencies) (dnsResult, error) {

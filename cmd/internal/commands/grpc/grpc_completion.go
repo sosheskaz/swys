@@ -18,6 +18,7 @@ import (
 
 	"github.com/sosheskaz/swys/cmd/internal/cli/auth"
 	"github.com/sosheskaz/swys/cmd/internal/cli/commandio"
+	"github.com/sosheskaz/swys/cmd/internal/cli/flagcompletion"
 	"github.com/sosheskaz/swys/cmd/internal/cli/presentation"
 	"github.com/sosheskaz/swys/cmd/internal/cli/tlsconfig"
 	"github.com/sosheskaz/swys/internal/protoschema"
@@ -110,7 +111,7 @@ func registerGRPCSelectionCompletion(command *cobra.Command, options *grpcOption
 }
 
 func mustRegisterGRPCCompletion(command *cobra.Command, name string, completion cobra.CompletionFunc) {
-	if err := command.RegisterFlagCompletionFunc(name, completion); err != nil {
+	if err := flagcompletion.Register(command, name, completion); err != nil {
 		panic(err)
 	}
 }
@@ -565,7 +566,7 @@ func grpcCompletionSchema(
 		if err != nil || !info.Mode().IsRegular() {
 			return nil, nil, ctx
 		}
-		schema, err := loadGRPCProtoset(options.protoset)
+		schema, err := loadGRPCProtoset(ctx, options.protoset)
 		return completionSchemaOrNil(schema, err), nil, ctx
 	}
 

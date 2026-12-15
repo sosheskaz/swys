@@ -35,10 +35,11 @@ var keyFormatters = map[string]func() asym.KeyFormatter{
 	"text":      func() asym.KeyFormatter { return &asym.KeyTextFormatter{} },
 }
 
-func newKeyPublicCmd() *cobra.Command {
+func newKeyPublicCmd(lifecycle *commandio.Lifecycle) *cobra.Command {
 	keyPublicCmd := commandio.BinaryOutputCommand(&cobra.Command{
-		Use:   "key-public",
-		Short: "Derive or canonicalize a public key",
+		Annotations: lifecycle.FlagCompletions.Annotations(),
+		Use:         "key-public",
+		Short:       "Derive or canonicalize a public key",
 		Long: `Derive the public component of a private key or canonicalize an existing public key.
 The --to flag selects PKIX PEM, PKIX DER, or one canonical OpenSSH
 authorized_keys entry. It defaults to PKIX PEM.
@@ -67,10 +68,11 @@ or one unencrypted OpenSSH private key or authorized_keys public entry.`,
 	return keyPublicCmd
 }
 
-func newKeyInspectCmd() *cobra.Command {
+func newKeyInspectCmd(lifecycle *commandio.Lifecycle) *cobra.Command {
 	keyInspectCmd := commandio.EncodedInputCommand(commandio.StructuredOutputCommand(&cobra.Command{
-		Use:   "key-inspect",
-		Short: "Inspect public or private key metadata",
+		Annotations: lifecycle.FlagCompletions.Annotations(),
+		Use:         "key-inspect",
+		Short:       "Inspect public or private key metadata",
 		Long: `Inspect public or private key metadata without printing private material.
 Inputs accept one unencrypted PKCS#8, PKCS#1, or SEC1 private key or a PKIX public key in PEM or DER,
 or one unencrypted OpenSSH private key or authorized_keys public entry.`,
@@ -88,10 +90,11 @@ or one unencrypted OpenSSH private key or authorized_keys public entry.`,
 	return keyInspectCmd
 }
 
-func newKeyConvertCmd() *cobra.Command {
+func newKeyConvertCmd(lifecycle *commandio.Lifecycle) *cobra.Command {
 	keyConvertCmd := commandio.BinaryOutputCommand(&cobra.Command{
-		Use:   "key-convert",
-		Short: "Convert a key to another standard container",
+		Annotations: lifecycle.FlagCompletions.Annotations(),
+		Use:         "key-convert",
+		Short:       "Convert a key to another standard container",
 		Long: `Convert a key to another standard container without changing whether it is private or public.
 Use cert key-public to derive public material from a private key.
 Inputs accept one unencrypted PKCS#8, PKCS#1, or SEC1 private key or a PKIX public key in PEM or DER,

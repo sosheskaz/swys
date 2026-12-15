@@ -23,7 +23,7 @@ The main input is a contiguous leaf-first chain. Each certificate after the leaf
 
 Use **--intermediates intermediates.pem** as an untrusted issuer pool to supply additional issuers, for example when the main input contains only the leaf. This pool can extend a contiguous partial chain, but it does not repair invalid order or gaps between certificates already included in the main input.
 
-**--ca root.pem** reads a file; **--ca-data** accepts literal certificate content. Choose one source. Custom trust anchors replace system roots unless **--system-ca** is also set. Neither choice modifies your trust store.
+**--ca** takes a nonempty trust anchor file path or - for stdin. **--ca-data** accepts literal certificate content. Choose one source. Custom trust anchors replace system roots unless **--system-ca** is also set. Neither choice modifies your trust store.
 
 ## Verify using certificate strings from JSON
 
@@ -77,13 +77,16 @@ Check that the issued certificate also belongs to the intended key:
 swys cert match --cert chain.pem --key server-key.pem --format json
 ```
 
-Use **--purpose client** for a client certificate or **--purpose any** to accept any extended key usage. Use **--at** with an RFC 3339 timestamp for reproducible checks.
+To check the leaf identity, pass a DNS name or IP address with **--hostname**. An empty hostname is rejected. Use **--purpose client** for a client certificate or **--purpose any** to accept any extended key usage. Use **--at** with an RFC 3339 timestamp for reproducible checks.
 
 With a client certificate in client.pem and its untrusted issuer in issuer.pem:
 
 ```sh
 swys cert verify --input client.pem --intermediates issuer.pem --ca root.pem --purpose client --at 2026-01-01T00:00:00Z --format json
 ```
+
+The public-key fingerprint is the SHA-256 digest of the leaf certificate's
+encoded SubjectPublicKeyInfo, including when verification fails.
 
 JSON reports write raw C1 and bidirectional formatting controls in their strings, such as a **--hostname** value repeated in **details**, as \u escapes; decoding the JSON yields the original values.
 

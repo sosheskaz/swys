@@ -82,6 +82,9 @@ func configureIO(cmd *cobra.Command, behavior *Behavior, preflight *ioSetup) (fu
 			return fail(openErr)
 		}
 		closers = append(closers, openedInput)
+		if err := setup.protectInput(openedInput); err != nil {
+			return fail(err)
+		}
 		input = openedInput
 	}
 	input = setup.decoder(contextio.NewReader(cmd.Context(), input))
@@ -102,13 +105,13 @@ func configureIO(cmd *cobra.Command, behavior *Behavior, preflight *ioSetup) (fu
 	}
 
 	openOutput := func(ctx context.Context) (io.Writer, error) {
-		output, outputClosers, openErr := openEncodedOutput(ctx, setup, originalOut)
+		output, outputClosers, openErr := openEncodedOutput(ctx, cmd, behavior, &setup, originalOut)
 		closers = append(closers, outputClosers...)
 		return output, openErr
 	}
 	var output io.Writer
 	if setup.deferred {
-		ctx := behavior.DeferredOutputContext()
+		ctx := behavior.destination().DeferredContext()
 		output = deferredOutput(sync.OnceValues(func() (io.Writer, error) { return openOutput(ctx) }))
 	} else {
 		output, err = openOutput(originalContext)
@@ -153,11 +156,55 @@ type ioSetup struct {
 	decoder               encoding.InputDecoder
 	encoder               encoding.OutputEncoder
 	outputOptions         OutputOptions
+	inputFiles            []os.FileInfo
 	deferred              bool
 }
 
+type preparedInputKey struct{}
+
+// Commands with InputPrepared open their selected request file during BeforeIO,
+// sometimes before a network call. Keep its identity until the output opens.
+func (setup *ioSetup) beforeIO(cmd *cobra.Command, args []string, behavior *Behavior) (func(error) error, error) {
+	if setup != nil && setup.outputPath != "" && behavior.InputPrepared {
+		ctx := cmd.Context()
+		cmd.SetContext(context.WithValue(ctx, preparedInputKey{}, setup))
+		defer cmd.SetContext(ctx)
+	}
+	return behavior.BeforeIO(cmd, args)
+}
+
+func (setup *ioSetup) protectInput(file *os.File) error {
+	if setup.outputPath == "" {
+		return nil
+	}
+	info, err := file.Stat()
+	if err != nil {
+		return fmt.Errorf("inspect opened input: %w", err)
+	}
+	if info.Mode().IsRegular() {
+		setup.inputFiles = append(setup.inputFiles, info)
+		return rejectSameExistingOutput(info, setup.outputPath)
+	}
+	return nil
+}
+
+func (setup *ioSetup) protectStdin(cmd *cobra.Command, behavior *Behavior) error {
+	stdin, ok := cmd.InOrStdin().(*os.File)
+	if !ok || setup.outputPath == "" {
+		return nil
+	}
+	usesStdin := setup.inputPath == "" && (behavior == nil || behavior.SupportsInput)
+	if behavior != nil && behavior.UsesStdin != nil {
+		usesStdin = behavior.UsesStdin(cmd)
+	}
+	if !usesStdin {
+		return nil
+	}
+	return setup.protectInput(stdin)
+}
+
 func readIOSetup(cmd *cobra.Command, behavior *Behavior) (ioSetup, error) {
-	setup := ioSetup{deferred: behavior != nil && behavior.DeferredOutputContext != nil}
+	setup := ioSetup{deferred: behavior.destination().DeferredContext != nil}
 	var err error
 	if behavior == nil || !behavior.InputPrepared {
 		setup.inputPath, err = commandInputPath(cmd)
@@ -189,6 +236,9 @@ func readIOSetup(cmd *cobra.Command, behavior *Behavior) (ioSetup, error) {
 	if err := RejectSameFile(setup.inputPath, setup.outputPath); err != nil {
 		return ioSetup{}, err
 	}
+	if err := setup.protectStdin(cmd, behavior); err != nil {
+		return ioSetup{}, err
+	}
 	return setup, nil
 }
 
@@ -204,17 +254,38 @@ func validateDeferredDestination(path string, options OutputOptions) error {
 	return nil
 }
 
-func openEncodedOutput(ctx context.Context, setup ioSetup, original io.Writer) (io.Writer, []io.Closer, error) {
+func openEncodedOutput(ctx context.Context, cmd *cobra.Command, behavior *Behavior, setup *ioSetup, original io.Writer) (io.Writer, []io.Closer, error) {
 	output := original
 	var closers []io.Closer
+	var opened *OutputFile
+	var err error
 	if setup.outputPath != "" {
-		// The path is intentionally supplied by the CLI user.
-		opened, err := openCommandDestination(ctx, setup)
+		var writer io.WriteCloser
+		opened, writer, err = openCommandDestination(ctx, setup)
 		if err != nil {
 			return nil, nil, err
 		}
-		closers = append(closers, opened)
-		output = opened
+		closers = append(closers, writer)
+		for _, input := range setup.inputFiles {
+			if err := rejectSameOpenedOutput(input, opened.Info, setup.outputPath); err != nil {
+				return nil, closers, err
+			}
+		}
+		output = writer
+	}
+	if destination := behavior.destination(); destination.Prepare != nil {
+		companion, err := destination.prepareCompanion(cmd, opened, original)
+		if companion != nil {
+			closers = append(closers, companion)
+		}
+		if err != nil {
+			return nil, closers, err
+		}
+	}
+	if opened != nil {
+		if err := opened.BeginWrite(); err != nil {
+			return nil, closers, err
+		}
 	}
 	underlying := output
 	output, closer := setup.encoder(output)
@@ -224,6 +295,21 @@ func openEncodedOutput(ctx context.Context, setup ioSetup, original io.Writer) (
 		output = finalizer
 	}
 	return output, closers, nil
+}
+
+func (destination DestinationBehavior) prepareCompanion(cmd *cobra.Command, opened *OutputFile, original io.Writer) (io.Closer, error) {
+	if opened != nil {
+		return destination.Prepare(cmd, opened.Info)
+	}
+	var info os.FileInfo
+	if file, ok := original.(*os.File); ok {
+		var err error
+		info, err = file.Stat()
+		if err != nil {
+			return nil, fmt.Errorf("inspect stdout: %w", err)
+		}
+	}
+	return destination.Prepare(cmd, info)
 }
 
 func validateCommandOutputMode(outputPath string, options commandOutputOptions) error {
@@ -286,8 +372,8 @@ var ErrOutputModeUnsupported = errors.New("--mode is unsupported on this operati
 
 func commandOutputOptionsWithBehavior(cmd *cobra.Command, behavior *Behavior, goos string) (commandOutputOptions, error) {
 	options := commandOutputOptions{Sensitive: HasShape(cmd, "sensitive-output")}
-	if behavior != nil && behavior.Sensitive != nil {
-		sensitive, err := behavior.Sensitive(cmd)
+	if destination := behavior.destination(); destination.Sensitive != nil {
+		sensitive, err := destination.Sensitive(cmd)
 		if err != nil {
 			return commandOutputOptions{}, err
 		}

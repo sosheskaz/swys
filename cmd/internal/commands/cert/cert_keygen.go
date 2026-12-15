@@ -2,6 +2,7 @@ package cert
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/sosheskaz/swys/cmd/internal/cli/artifact"
 	"github.com/sosheskaz/swys/cmd/internal/cli/commandio"
+	"github.com/sosheskaz/swys/cmd/internal/cli/flagcompletion"
 	"github.com/sosheskaz/swys/internal/asym"
 )
 
@@ -39,13 +41,14 @@ func generatedPublicFormatNames() []string {
 	return []string{string(asym.KeyFormatOpenSSH), string(asym.KeyFormatPKIXDER), string(asym.KeyFormatPKIXPEM)}
 }
 
-func newCertKeygenCmd() *cobra.Command {
+func newCertKeygenCmd(lifecycle *commandio.Lifecycle) *cobra.Command {
 	cmd := commandio.SensitiveBinaryOutputCommand(&cobra.Command{
-		Use:   "keygen",
-		Short: "Generate a certificate private key",
-		Long:  certKeygenHelp(),
-		Args:  cobra.NoArgs,
-		RunE:  runCertKeygen,
+		Annotations: lifecycle.FlagCompletions.Annotations(),
+		Use:         "keygen",
+		Short:       "Generate a certificate private key",
+		Long:        certKeygenHelp(),
+		Args:        cobra.NoArgs,
+		RunE:        runCertKeygen,
 	}, false)
 	cmd.Flags().StringP("algorithm", "a", "ed25519", "private-key algorithm ("+strings.Join(keyAlgorithmNames(), ", ")+")")
 	cmd.Flags().StringP("public-out", "P", "", "write the corresponding public key to a file")
@@ -53,10 +56,10 @@ func newCertKeygenCmd() *cobra.Command {
 	if err := cmd.MarkFlagFilename("public-out"); err != nil {
 		panic(err)
 	}
-	if err := cmd.RegisterFlagCompletionFunc("algorithm", completeCertKeyAlgorithms); err != nil {
+	if err := flagcompletion.Register(cmd, "algorithm", completeCertKeyAlgorithms); err != nil {
 		panic(err)
 	}
-	if err := cmd.RegisterFlagCompletionFunc("public-format", completeGeneratedPublicFormats); err != nil {
+	if err := flagcompletion.Register(cmd, "public-format", completeGeneratedPublicFormats); err != nil {
 		panic(err)
 	}
 	cmd.ValidArgsFunction = cobra.NoFileCompletions
@@ -153,7 +156,7 @@ func runCertKeygen(cmd *cobra.Command, _ []string) error {
 	if publicOut == "" {
 		return nil
 	}
-	if err := writeGeneratedPublicKey(publicOut, publicEncoded); err != nil {
+	if err := writeGeneratedPublicKey(cmd, publicOut, publicEncoded); err != nil {
 		privateOut, flagErr := cmd.Flags().GetString("output")
 		if flagErr != nil {
 			return errors.Join(err, fmt.Errorf("read output flag: %w", flagErr))
@@ -167,17 +170,91 @@ func runCertKeygen(cmd *cobra.Command, _ []string) error {
 	return nil
 }
 
-func writeGeneratedPublicKey(path string, encoded []byte) (err error) {
-	file, err := commandio.OpenOutput(path, commandio.OutputOptions{})
+type generatedPublicOutputKey struct{}
+
+type generatedPublicOutput struct {
+	private os.FileInfo
+	file    *commandio.OutputFile
+	openErr error
+}
+
+// Close releases the sidecar once, including when setup or the private write failed.
+func (output *generatedPublicOutput) Close() error {
+	if output.file == nil {
+		return nil
+	}
+	file := output.file
+	output.file = nil
+	if err := file.Close(); err != nil {
+		return fmt.Errorf("close --public-out %q: %w", file.Name(), err)
+	}
+	return nil
+}
+
+func (output *generatedPublicOutput) open(ctx context.Context, path string) error {
+	file, err := commandio.OpenOutput(ctx, path, commandio.OutputOptions{})
 	if err != nil {
 		return fmt.Errorf("open --public-out %q: %w", path, err)
 	}
-	defer func() {
-		if closeErr := file.Close(); closeErr != nil {
-			err = errors.Join(err, fmt.Errorf("close --public-out %q: %w", path, closeErr))
+	output.file = file
+	if output.private != nil && os.SameFile(output.private, file.Info) {
+		return fmt.Errorf("%w: --public-out %q", ErrKeyOutputCollision, path)
+	}
+	return nil
+}
+
+func prepareGeneratedPublicOutput(cmd *cobra.Command, private os.FileInfo) (io.Closer, error) {
+	path := cmd.Flag("public-out").Value.String()
+	if path == "" {
+		return nil, nil //nolint:nilnil // No companion destination was selected.
+	}
+	output := &generatedPublicOutput{private: private}
+	cmd.SetContext(context.WithValue(cmd.Context(), generatedPublicOutputKey{}, output))
+	if private == nil {
+		return output, nil
+	}
+	info, err := os.Stat(path)
+	if err == nil {
+		// Windows may deny a second open of an owner-only private file.
+		if os.SameFile(private, info) {
+			return output, fmt.Errorf("%w: --public-out %q", ErrKeyOutputCollision, path)
 		}
+		if !info.Mode().IsRegular() {
+			// A FIFO consumer may wait for private output before opening its reader.
+			return output, nil
+		}
+	}
+	output.openErr = output.open(cmd.Context(), path)
+	if errors.Is(output.openErr, ErrKeyOutputCollision) {
+		return output, output.openErr
+	}
+	if err := context.Cause(cmd.Context()); err != nil {
+		return output, fmt.Errorf("prepare --public-out %q: %w", path, err)
+	}
+	// Preserve the private key when an independent public destination fails to open.
+	return output, nil
+}
+
+func writeGeneratedPublicKey(cmd *cobra.Command, path string, encoded []byte) (err error) {
+	output, ok := cmd.Context().Value(generatedPublicOutputKey{}).(*generatedPublicOutput)
+	if !ok {
+		return commandio.ErrPreparedOutputUnavailable
+	}
+	defer func() {
+		err = errors.Join(err, output.Close())
 	}()
-	if _, err := io.Copy(file, bytes.NewReader(encoded)); err != nil {
+	if output.openErr != nil {
+		return output.openErr
+	}
+	if output.file == nil {
+		if err := output.open(cmd.Context(), path); err != nil {
+			return err
+		}
+	}
+	if err := output.file.BeginWrite(); err != nil {
+		return err
+	}
+	if _, err := io.Copy(output.file, bytes.NewReader(encoded)); err != nil {
 		return fmt.Errorf("write --public-out %q: %w", path, err)
 	}
 	return nil

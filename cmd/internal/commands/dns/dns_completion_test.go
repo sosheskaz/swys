@@ -11,6 +11,8 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	rootcmd "github.com/sosheskaz/swys/cmd"
 )
 
 func TestDNSCompletionRecordTypesFollowResolverContext(t *testing.T) {
@@ -191,7 +193,7 @@ func TestDNSCompletionFiltersEncryptedTrustValues(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 			args := append([]string{"dns"}, test.args...)
-			values, directive := executeDNSRootCompletion(t, newRootCmd(), args...)
+			values, directive := executeDNSRootCompletion(t, rootcmd.NewCommandWithCompletions(), args...)
 			if len(test.want) == 0 {
 				assert.Empty(t, values)
 			} else {
@@ -290,7 +292,7 @@ func TestDNSCompletionPreservesReusedRootReferenceHelp(t *testing.T) {
 	helpArgs := []string{"dns", "--resolver", "system", "--help"}
 	freshHelp, _, err := executeRootStreams(t, helpArgs...)
 	require.NoError(t, err)
-	root := newRootCmd()
+	root := rootcmd.NewCommandWithCompletions()
 	_, _, err = executeRootCommandStreams(t, root, "__complete", "dns", "--resolver", "system", "--")
 	require.NoError(t, err)
 	reusedHelp, _, err := executeRootCommandStreams(t, root, helpArgs...)

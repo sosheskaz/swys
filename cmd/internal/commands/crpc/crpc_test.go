@@ -5,20 +5,25 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"encoding/pem"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/sosheskaz/swys/cmd/internal/cli/certinput"
+	"github.com/sosheskaz/swys/cmd/internal/cli/commandio"
 	"github.com/sosheskaz/swys/cmd/internal/testcmd"
 )
 
@@ -108,6 +113,80 @@ func TestCRPCRejectsInvalidRequestBeforeIO(t *testing.T) {
 			assert.Equal(t, "existing", string(contents))
 		})
 	}
+}
+
+func TestCRPCRejectsExplicitInputOutputAliasBeforeRPC(t *testing.T) {
+	t.Parallel()
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { calls.Add(1) }))
+	t.Cleanup(server.Close)
+	dir := t.TempDir()
+	input, output := filepath.Join(dir, "input"), filepath.Join(dir, "output")
+	const message = `{"text":"original"}`
+	require.NoError(t, os.WriteFile(input, []byte(message), 0o600))
+	require.NoError(t, os.Link(input, output))
+
+	_, _, err := run(t, nil, "crpc", server.URL+echoMethod, "--reflect", "-i", input, "-o", output)
+	require.ErrorIs(t, err, certinput.ErrPathCollision)
+	assert.Zero(t, calls.Load())
+	content, err := os.ReadFile(input)
+	require.NoError(t, err)
+	if string(content) != message {
+		t.Errorf("request changed to %q", content)
+	}
+}
+
+func TestCRPCProtectsTheRequestFileOpenedAfterPreflight(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	input, output := filepath.Join(dir, "input"), filepath.Join(dir, "output")
+	next := filepath.Join(dir, "next")
+	const message = `{"text":"actual request"}`
+	require.NoError(t, os.WriteFile(input, []byte("{}"), 0o600))
+	require.NoError(t, os.WriteFile(next, []byte(message), 0o600))
+	before, err := os.Stat(next)
+	require.NoError(t, err)
+
+	// Reflection runs after pathname preflight and before the request file opens.
+	// By the time the response arrives, the actual request exists only at output.
+	swap := sync.OnceValue(func() error {
+		if err := os.Rename(input, filepath.Join(dir, "preflight")); err != nil {
+			return fmt.Errorf("move fixture input: %w", err)
+		}
+		if err := os.Rename(next, input); err != nil {
+			return fmt.Errorf("install fixture input: %w", err)
+		}
+		return nil
+	})
+	handler, methods := schemaHandler(t, schemaSet(false), "")
+	server := startSchemaServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var moveErr error
+		if r.URL.Path == echoMethod {
+			moveErr = os.Rename(input, output)
+		} else {
+			moveErr = swap()
+		}
+		if !assert.NoError(t, moveErr) {
+			http.Error(w, "fixture file move failed", http.StatusInternalServerError)
+			return
+		}
+		handler.ServeHTTP(w, r)
+	}))
+	args := []string{"crpc", server.URL + echoMethod, "--reflect", "-i", input, "-o", output}
+	if runtime.GOOS != "windows" {
+		args = append(args, "--mode", "0640")
+	}
+	_, _, err = run(t, nil, args...)
+	require.ErrorIs(t, err, commandio.ErrSameInputOutput)
+	assert.EqualValues(t, 1, methods.Load())
+	content, err := os.ReadFile(output)
+	require.NoError(t, err)
+	if string(content) != message {
+		t.Errorf("request changed to %q", content)
+	}
+	after, err := os.Stat(output)
+	require.NoError(t, err)
+	assert.Equal(t, before.Mode(), after.Mode())
 }
 
 func TestCRPCFailurePreservesOutputAndDoesNotFollowRedirects(t *testing.T) {

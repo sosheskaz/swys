@@ -61,6 +61,7 @@ func NewCommand(lifecycle *commandio.Lifecycle) *cobra.Command {
 
 func newHashAlgorithmCmd(lifecycle *commandio.Lifecycle, name, description string) *cobra.Command {
 	command := commandio.BinaryOutputCommand(&cobra.Command{
+		Annotations:       lifecycle.FlagCompletions.Annotations(),
 		Use:               name,
 		Short:             description,
 		Args:              cobra.NoArgs,

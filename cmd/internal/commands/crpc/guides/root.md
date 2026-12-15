@@ -180,22 +180,30 @@ Credentials over http:// also need --insecure-cleartext-auth or --insecure.
 
 --insecure-no-verify lets a call proceed when the certificate or hostname
 fails verification; -v still reports the result. --insecure enables every
-insecure carve-out. Custom CAs replace system roots unless --system-ca is supplied. TLS artifacts
+insecure carve-out. --ca requires a nonempty trust bundle path or - for stdin.
+Custom CAs replace system roots unless --system-ca is supplied. TLS artifacts
 have independent --ca-encoding, --cert-encoding, and --key-encoding flags;
 only one payload or artifact can own stdin. --resolve changes the connection
 address while preserving the URL's host and TLS identity. Standard HTTP proxy
-environment variables apply.
+environment variables apply. SwYS verifies an HTTPS proxy's hostname with system
+roots. Service trust overrides and client certificates apply only to the service.
 
 The response JSON goes to stdout. Raw C1 and bidirectional formatting
 controls in its strings are written as \u escapes, so the decoded JSON is
 unchanged. -v/--verbose writes RPC status, response metadata, and transport
-details to stderr. RPC and protocol failures exit
-nonzero. Request validation and unary failures preserve existing output files.
+details to stderr. RPC and protocol failures exit nonzero. Request validation
+and unary failures preserve existing output files.
+
 A streaming call opens -o when the first response is ready and writes each
 response as it arrives. A later failure leaves those responses in the file.
 A successful stream with no responses creates an empty file or empties the
-existing file. SwYS checks the destination's file type before calling the
-service.
+existing file.
+
+SwYS checks the destination type before calling the service. When it opens
+the output, it also checks that the file differs from the request file before
+changing permissions or contents. The server may already have processed the
+request when an output error occurs. Check the result before retrying a call
+that changes server state.
 
 ## Limits and timeouts
 

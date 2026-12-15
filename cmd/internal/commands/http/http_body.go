@@ -53,29 +53,29 @@ func httpHasBodySource(cmd *cobra.Command) bool {
 	return false
 }
 
-func prepareHTTPBody(cmd *cobra.Command, options *httpOptions, method string) (*httpBody, error) {
+func prepareHTTPBody(ctx context.Context, cmd *cobra.Command, options *httpOptions, method string) (*httpBody, error) {
 	decoder, err := encoding.GetInputDecoder(options.inputEncoding)
 	if err != nil {
 		return nil, err
 	}
 	input := cmd.Flag("input").Value.String()
 	if cmd.Flags().Changed("input") {
-		return httpSourceBody(cmd.Context(), input, cmd.InOrStdin(), decoder, options.inputEncoding == httpEncodingRaw)
+		return httpSourceBody(ctx, input, cmd.InOrStdin(), decoder, options.inputEncoding == httpEncodingRaw)
 	}
 	if cmd.Flags().Changed(httpDataFlagName) {
 		return httpLiteralBody(options.data, decoder, options.inputEncoding == httpEncodingRaw), nil
 	}
 	if cmd.Flags().Changed(httpFormatJSON) {
-		return httpJSONBody(cmd.Context(), options, cmd.InOrStdin(), decoder)
+		return httpJSONBody(ctx, options, cmd.InOrStdin(), decoder)
 	}
 	if len(options.files) != 0 {
-		return httpMultipartBody(options)
+		return httpMultipartBodyWithBoundary(ctx, options, "")
 	}
 	if len(options.forms) != 0 {
 		return httpFormBody(options.forms)
 	}
 	if httpBodyUsesStdin(cmd, options, method) {
-		return httpSourceBody(cmd.Context(), "-", cmd.InOrStdin(), decoder, options.inputEncoding == httpEncodingRaw)
+		return httpSourceBody(ctx, "-", cmd.InOrStdin(), decoder, options.inputEncoding == httpEncodingRaw)
 	}
 	return &httpBody{reader: http.NoBody}, nil
 }
@@ -110,35 +110,26 @@ func httpLiteralBody(value string, decoder encoding.InputDecoder, raw bool) *htt
 
 func httpSourceBody(ctx context.Context, path string, stdin io.Reader, decoder encoding.InputDecoder, raw bool) (*httpBody, error) {
 	if path != "-" {
-		return httpFileBody(ctx, path, decoder, raw)
+		return httpFileBody(ctx, path, decoder, raw, commandio.OpenPreparedInput)
 	}
-	// Closing a blocking stdin does not wake a pending read, so the body reads
-	// through a reader that also stops on cancellation.
-	body := &httpBody{reader: decoder(contextio.NewReader(ctx, stdin)), length: -1}
-	if closer, ok := stdin.(io.Closer); ok {
-		// The HTTP transport must be able to interrupt a blocked stdin read
-		// when the peer responds early or the request is canceled.
-		body.close = closer.Close
-	}
-	return body, nil
-}
-
-// openHTTPBodyFile opens the body path without blocking a signal, since a FIFO
-// with no peer blocks the open itself.
-func openHTTPBodyFile(ctx context.Context, path string) (*os.File, error) {
-	return contextio.OpenFile(ctx, func() (*os.File, error) {
-		file, err := os.Open(path) //nolint:gosec // opening an explicitly selected HTTP body is intended
-		if err != nil {
-			return nil, fmt.Errorf("open HTTP body: %w", err)
+	// net/http may close the body before the request context ends. Release the
+	// transport's Read even when the underlying stdin read cannot be interrupted.
+	readCtx, cancel := context.WithCancel(ctx)
+	return &httpBody{reader: decoder(contextio.NewReader(readCtx, stdin)), length: -1, close: func() error {
+		cancel()
+		if closer, ok := stdin.(io.Closer); ok {
+			return closer.Close()
 		}
-		return file, nil
-	})
+		return nil
+	}}, nil
 }
 
-func httpFileBody(ctx context.Context, path string, decoder encoding.InputDecoder, raw bool) (*httpBody, error) {
-	file, err := openHTTPBodyFile(ctx, path)
+func httpFileBody(
+	ctx context.Context, path string, decoder encoding.InputDecoder, raw bool, open func(context.Context, string) (*os.File, error),
+) (*httpBody, error) {
+	file, err := open(ctx, path)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("open HTTP body: %w", err)
 	}
 	info, err := file.Stat()
 	if err != nil {
@@ -157,7 +148,12 @@ func httpFileBody(ctx context.Context, path string, decoder encoding.InputDecode
 			body.length = info.Size()
 		}
 		body.getBody = func() (io.ReadCloser, error) {
-			return httpFileBody(ctx, path, decoder, raw)
+			// Redirect replay happens after the output has already opened.
+			replayed, err := httpFileBody(ctx, path, decoder, raw, commandio.OpenInput)
+			if err != nil {
+				return nil, err
+			}
+			return replayed, nil
 		}
 	}
 	return body, nil
@@ -237,28 +233,64 @@ type httpUpload struct {
 	name string
 }
 
-func httpMultipartBody(options *httpOptions) (*httpBody, error) {
-	return httpMultipartBodyWithBoundary(options, "")
+func requireHTTPUploadFile(info os.FileInfo, err error) error {
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("%w: multipart uploads require regular files", ErrInvalidFlags)
+	}
+	return nil
 }
 
-func httpMultipartBodyWithBoundary(options *httpOptions, boundary string) (*httpBody, error) {
+func openHTTPUpload(ctx context.Context, path string) (*os.File, error) {
+	file, err := contextio.OpenFile(ctx, func() (*os.File, error) {
+		if err := requireHTTPUploadFile(os.Stat(path)); err != nil {
+			return nil, err
+		}
+		return openRegularHTTPUpload(path)
+	})
+	if err != nil {
+		// Name the upload for every failure, including a canceled open.
+		return nil, fmt.Errorf("open HTTP upload %q: %w", path, err)
+	}
+	return file, nil
+}
+
+// openRegularHTTPUpload opens a path that was a regular file at Stat. A FIFO
+// can replace it afterward, so the Unix open does not wait for a FIFO peer, and
+// the opened file is verified before blocking reads are restored for the encoder.
+func openRegularHTTPUpload(path string) (*os.File, error) {
+	file, err := os.OpenFile(path, os.O_RDONLY|httpUploadOpenFlags, 0) //nolint:gosec // explicitly selected upload
+	if err != nil {
+		return nil, err //nolint:wrapcheck // openHTTPUpload names the upload
+	}
+	if err := requireHTTPUploadFile(file.Stat()); err != nil {
+		return nil, errors.Join(err, file.Close())
+	}
+	if err := restoreHTTPUploadBlocking(file); err != nil {
+		return nil, errors.Join(err, file.Close())
+	}
+	return file, nil
+}
+
+func httpMultipartBodyWithBoundary(ctx context.Context, options *httpOptions, boundary string) (*httpBody, error) {
 	uploads := make([]httpUpload, 0, len(options.files))
 	for _, field := range options.files {
 		name, path, err := httpField(field)
 		if err != nil {
 			return nil, errors.Join(err, closeHTTPUploads(uploads))
 		}
-		file, err := os.Open(path) //nolint:gosec // opening an explicitly selected upload is intended
+		file, err := openHTTPUpload(ctx, path)
 		if err != nil {
-			return nil, errors.Join(fmt.Errorf("open HTTP upload: %w", err), closeHTTPUploads(uploads))
+			return nil, errors.Join(err, closeHTTPUploads(uploads))
 		}
 		uploads = append(uploads, httpUpload{file: file, name: name})
-		info, err := file.Stat()
-		if err != nil {
-			return nil, errors.Join(fmt.Errorf("stat HTTP upload: %w", err), closeHTTPUploads(uploads))
-		}
-		if !info.Mode().IsRegular() {
-			return nil, errors.Join(fmt.Errorf("%w: multipart uploads require regular files", ErrInvalidFlags), closeHTTPUploads(uploads))
+		// A redirect reuses the original boundary after output is already open.
+		if boundary == "" {
+			if err := commandio.ProtectPreparedInput(ctx, file); err != nil {
+				return nil, errors.Join(err, closeHTTPUploads(uploads))
+			}
 		}
 	}
 	reader, writer := io.Pipe()
@@ -285,7 +317,11 @@ func httpMultipartBodyWithBoundary(options *httpOptions, boundary string) (*http
 	return &httpBody{
 		reader: read, length: -1, contentType: form.FormDataContentType(),
 		getBody: func() (io.ReadCloser, error) {
-			return httpMultipartBodyWithBoundary(options, form.Boundary())
+			replayed, err := httpMultipartBodyWithBoundary(ctx, options, form.Boundary())
+			if err != nil {
+				return nil, err
+			}
+			return replayed, nil
 		},
 		close: func() error {
 			// Serialize producer creation with cleanup before waiting for it.

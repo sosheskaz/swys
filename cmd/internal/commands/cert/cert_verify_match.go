@@ -73,12 +73,13 @@ func (report certificateReport) MarshalJSON() ([]byte, error) {
 	return encoded, nil
 }
 
-func newCertVerifyCmd() *cobra.Command {
+func newCertVerifyCmd(lifecycle *commandio.Lifecycle) *cobra.Command {
 	command := commandio.StructuredOutputCommand(&cobra.Command{
-		Use:   certVerifyCommandName,
-		Short: "Verify an X.509 certificate chain",
-		Args:  cobra.NoArgs,
-		RunE:  runPreparedCertificateReport,
+		Annotations: lifecycle.FlagCompletions.Annotations(),
+		Use:         certVerifyCommandName,
+		Short:       "Verify an X.509 certificate chain",
+		Args:        cobra.NoArgs,
+		RunE:        runPreparedCertificateReport,
 	}, certificateReportFormatNames)
 	commandio.AddInputEncodingFlag(command)
 	commandio.AddOutputEncodingFlag(command)
@@ -106,12 +107,13 @@ func newCertVerifyCmd() *cobra.Command {
 	return command
 }
 
-func newCertMatchCmd() *cobra.Command {
+func newCertMatchCmd(lifecycle *commandio.Lifecycle) *cobra.Command {
 	command := commandio.StructuredOutputCommand(&cobra.Command{
-		Use:   "match",
-		Short: "Compare public keys in certificates, keys, and CSRs",
-		Args:  cobra.NoArgs,
-		RunE:  runPreparedCertificateReport,
+		Annotations: lifecycle.FlagCompletions.Annotations(),
+		Use:         "match",
+		Short:       "Compare public keys in certificates, keys, and CSRs",
+		Args:        cobra.NoArgs,
+		RunE:        runPreparedCertificateReport,
 	}, certificateReportFormatNames)
 	commandio.AddInputEncodingFlag(command)
 	commandio.AddOutputEncodingFlag(command)
@@ -159,6 +161,9 @@ func validateCertVerifyFlags(cmd *cobra.Command) error {
 		return err
 	}
 	if _, err := certVerificationTime(cmd); err != nil {
+		return err
+	}
+	if _, err := certVerificationHostname(cmd); err != nil {
 		return err
 	}
 	if err := validateCertificateChainInputSelection(cmd, "ca", certIntermediatesFlagName); err != nil {
@@ -273,7 +278,7 @@ func prepareCertVerifyReport(cmd *cobra.Command, input io.Reader) (certificateRe
 		Details:      details,
 		Fingerprints: map[string]string{
 			"certificate_sha256_fingerprint": fingerprint(certificates[0].Raw),
-			"public_key_sha256_fingerprint":  publicKeyFingerprint(certificates[0].PublicKey),
+			"public_key_sha256_fingerprint":  fingerprint(certificates[0].RawSubjectPublicKeyInfo),
 		},
 	}
 	return report, verified, nil
@@ -460,9 +465,9 @@ func certVerifyOptionsFromCommand(cmd *cobra.Command, roots, intermediates *x509
 	if err != nil {
 		return x509.VerifyOptions{}, err
 	}
-	hostname, err := cmd.Flags().GetString("hostname")
+	hostname, err := certVerificationHostname(cmd)
 	if err != nil {
-		return x509.VerifyOptions{}, fmt.Errorf("read hostname flag: %w", err)
+		return x509.VerifyOptions{}, err
 	}
 	return x509.VerifyOptions{
 		Roots: roots, Intermediates: intermediates, DNSName: hostname,
@@ -585,6 +590,17 @@ func certVerificationTime(cmd *cobra.Command) (time.Time, error) {
 	return parsed, nil
 }
 
+func certVerificationHostname(cmd *cobra.Command) (string, error) {
+	name, err := cmd.Flags().GetString("hostname")
+	if err != nil {
+		return "", fmt.Errorf("read hostname flag: %w", err)
+	}
+	if name == "" && cmd.Flags().Changed("hostname") {
+		return "", fmt.Errorf("%w: --hostname requires a DNS name or IP address", errInvalidCertificateFlags)
+	}
+	return name, nil
+}
+
 func readCertificateBundle(cmd *cobra.Command, name, path string) ([]*x509.Certificate, error) {
 	// The main chain is a separate stream; supplemental stdin retains its own codec.
 	decoder, err := certificateArtifactDecoder(cmd, name)
@@ -670,14 +686,6 @@ func encodeCertificateReport(cmd *cobra.Command, report certificateReport) ([]by
 	}
 	printer.Fields(fields)
 	return []byte(output.String()), printer.Err()
-}
-
-func publicKeyFingerprint(public any) string {
-	der, err := x509.MarshalPKIXPublicKey(public)
-	if err != nil {
-		return "unavailable"
-	}
-	return fingerprint(der)
 }
 
 func fingerprint(data []byte) string {

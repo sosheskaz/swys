@@ -8,10 +8,11 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/sosheskaz/swys/cmd/internal/cli/commandio"
+	"github.com/sosheskaz/swys/cmd/internal/cli/flagcompletion"
 )
 
 func registerAESNoFileFlagCompletion(cmd *cobra.Command, name string) {
-	if err := cmd.RegisterFlagCompletionFunc(name, func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
+	if err := flagcompletion.Register(cmd, name, func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
 		return nil, cobra.ShellCompDirectiveNoFileComp
 	}); err != nil {
 		panic(err)
@@ -28,7 +29,7 @@ var aesCompletionDescriptions = map[string]string{
 }
 
 func registerAESValueCompletion(cmd *cobra.Command, name string, values func() []string) {
-	if err := cmd.RegisterFlagCompletionFunc(name, func(cmd *cobra.Command, _ []string, prefix string) ([]string, cobra.ShellCompDirective) {
+	if err := flagcompletion.Register(cmd, name, func(cmd *cobra.Command, _ []string, prefix string) ([]string, cobra.ShellCompDirective) {
 		if name == passwordFlagName && aesCompletionAnyChanged(cmd.Flags().Changed,
 			keyFlagName, keyBase64FlagName, "password-command", "password-env") {
 

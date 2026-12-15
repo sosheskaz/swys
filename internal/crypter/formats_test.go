@@ -2,6 +2,7 @@ package crypter
 
 import (
 	"bytes"
+	"compress/zlib"
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"math/rand"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"testing"
 	"testing/iotest"
@@ -236,6 +238,55 @@ func TestOpenPGPReleasesOnlyAuthenticatedChunks(t *testing.T) {
 			}
 			require.True(t, bytes.HasPrefix(plaintext, opened.Bytes()))
 			require.Less(t, opened.Len(), len(plaintext))
+		})
+	}
+}
+
+func TestOpenPGPPaddingPacketBoundaries(t *testing.T) {
+	t.Parallel()
+	literal := []byte{0xcb, 7, 'b', 0, 0, 0, 0, 0, 'x'}
+	compress := func(message []byte) []byte {
+		body := bytes.NewBuffer([]byte{byte(packet.CompressionZLIB)})
+		z := zlib.NewWriter(body)
+		_, err := z.Write(message)
+		require.NoError(t, err)
+		require.NoError(t, z.Close())
+		var encoded bytes.Buffer
+		require.NoError(t, (&packet.OpaquePacket{Tag: 8, Contents: body.Bytes()}).Serialize(&encoded))
+		return encoded.Bytes()
+	}
+	var padding bytes.Buffer
+	require.NoError(t, packet.Padding(1024).SerializePadding(&padding, aesZeroReader{}))
+	emptyPadding := []byte{0xd5, 0}
+	for _, tc := range []struct {
+		name    string
+		message []byte
+		valid   bool
+	}{
+		{name: "padding spans chunks after compression", message: slices.Concat(compress(literal), padding.Bytes()), valid: true},
+		{name: "padding inside compression", message: compress(slices.Concat(literal, emptyPadding))},
+		{name: "second padding packet", message: slices.Concat(literal, emptyPadding, emptyPadding)},
+		{name: "truncated padding body", message: slices.Concat(literal, []byte{0xd5, 1})},
+		{name: "partial padding length", message: slices.Concat(literal, []byte{0xd5, 224})},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			key := bytes.Repeat([]byte{0x42}, 32)
+			var wire bytes.Buffer
+			writer := encryptedTestWriter(t, &wire, key, 64)
+			_, err := writer.Write(tc.message)
+			require.NoError(t, err)
+			require.NoError(t, writer.Close())
+			reader, err := PrepareOpenPGP(key, &wire)
+			require.NoError(t, err)
+			var opened bytes.Buffer
+			err = reader.CopyTo(&opened)
+			if tc.valid {
+				require.NoError(t, err)
+			} else {
+				require.Error(t, err)
+			}
+			require.Equal(t, "x", opened.String())
 		})
 	}
 }

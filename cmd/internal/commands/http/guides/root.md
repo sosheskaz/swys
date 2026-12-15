@@ -15,6 +15,8 @@ swys http example.com --select response
 
 An explicit body implies POST unless --method (-X) selects another method. Body selection includes --data (even an empty value), --json (-j), --input (-i), form/file fields, and --stdin always. The --stdin auto or never policy alone leaves a bare request as GET.
 
+Use --file name=path for a multipart field backed by a regular file. To stream a named pipe as the request body, use --input.
+
 The --json (-j) flag supplies the body and content type.
 
 ```sh
@@ -27,11 +29,16 @@ Use an explicit method to override POST, including GET, HEAD, or a custom method
 swys http https://api.example.test/items -X PUT -d 'literal body'
 ```
 
-The --connect-timeout (-c) option bounds connection setup and TLS handshaking, with a ten-second default. The --timeout (-t) option bounds the whole request, including upload and response transfer; zero, the default, disables it.
+The --connect-timeout (-c) option bounds connection setup and TLS handshaking, with a ten-second default. The --timeout (-t) option bounds the whole request, including a wait for upload input and the response transfer. Zero, the default, disables the whole-request timeout.
+
+SwYS follows redirects by default. A 307 or 308 preserves the current method and body. If that hop still needs a body streamed from stdin, SwYS writes the redirect response and returns an error. Once a 301, 302, or 303 drops the body, later redirects continue without it. File and multipart uploads reopen their files only for a replay. Use --follow=false to return the first response.
 
 Tracing writes connection and timing diagnostics to stderr, leaving ordinary body output on stdout. TLS verification is enabled by default; use custom trust settings for private services instead of disabling verification when possible. --insecure-no-verify lets a request proceed when the certificate or hostname fails verification, and --trace still reports the result, including against --ca. --insecure enables every insecure carve-out, including cleartext credentials.
 
 ## Authenticate
+
+If a URL cannot be parsed, the diagnostic omits the URL and any embedded
+credentials.
 
 --auth-bearer-file, --auth-bearer-env, and --auth-bearer send the token alone as Authorization: Bearer. The matching --auth-basic forms take USER:PASSWORD and send Basic credentials. Prefer the file and environment forms; literal values are visible to other local users in process listings and shell history. One trailing line ending is removed from a credential file.
 
@@ -40,7 +47,9 @@ swys http https://api.example.test/items --auth-bearer-file token.txt
 swys http https://api.example.test/items --auth-basic-env API_CREDENTIALS
 ```
 
-These flags own the Authorization header, so an Authorization --header (-H) or credentials in the URL are rejected alongside them. Credentials require HTTPS: an http:// URL also needs --insecure-cleartext-auth or the --insecure umbrella. A redirect chain drops the credential once it leaves HTTPS or reaches a host other than the original host or its subdomains. An exact - reads the credential file from stdin when no body or TLS credential owns it.
+These flags own the Authorization header, so an Authorization --header (-H) or credentials in the URL are rejected alongside them. Sending a flag-supplied credential over HTTP requires --insecure-cleartext-auth or --insecure. An exact - reads the credential file from stdin when no body or TLS credential owns it.
+
+Redirects forward the original Authorization header only to the original host or its subdomains. Once a redirect leaves HTTPS, SwYS omits Authorization and URL credentials for the rest of the chain. This also protects Authorization supplied with --header (-H).
 
 ## Compose the response
 
@@ -54,7 +63,7 @@ The default selection is body, and its default format is raw bytes. Select respo
 
 ## Use encoded TLS credentials
 
---ca supplies a trust bundle, while --cert and --key supply a matching client identity together. --ca-encoding, --cert-encoding, and --key-encoding independently decode outer credential bytes and default to raw. --input-encoding decodes request bytes; --encoding encodes response output. Credential decoding does not select HTTPS or change verification.
+--ca takes a nonempty trust bundle path or - for stdin. Use --cert and --key together to supply a matching client identity. --ca-encoding, --cert-encoding, and --key-encoding independently decode outer credential bytes and default to raw. --input-encoding decodes request bytes; --encoding encodes response output. Credential decoding does not select HTTPS or change verification.
 
 With a local HTTPS service running and an encoded CA bundle:
 
@@ -69,6 +78,8 @@ swys http https://localhost:8443 -X POST --data '@-' --ca - --ca-encoding base64
 ```
 
 TLS credentials also apply to HTTPS redirects from an initial HTTP URL. Explicit companion flags require their corresponding source; conflicting stdin sources fail before reads or requests.
+
+Standard HTTP proxy environment variables apply. SwYS verifies an HTTPS proxy's hostname with system roots. The server name override, custom roots, client identity, and insecure verification flags apply only to the destination server.
 
 For raw application bytes over a transport, use the network family.
 

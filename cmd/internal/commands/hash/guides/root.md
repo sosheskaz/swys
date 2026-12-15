@@ -2,6 +2,8 @@
 
 Hash a file or stdin to produce a digest for comparison. Choose the algorithm explicitly; SwYS writes only the digest, without a filename or checksum-manifest record.
 
+Choose a separate file for --output. SwYS also checks the input file when the shell opens it as stdin.
+
 **--style** does not change digest bytes or framing. Raw digests have no newline; other encodings retain their final unencoded newline.
 
 ## Choose an algorithm

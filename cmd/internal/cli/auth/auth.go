@@ -14,6 +14,7 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/sosheskaz/swys/cmd/internal/cli/artifact"
+	"github.com/sosheskaz/swys/cmd/internal/cli/flagcompletion"
 	"github.com/sosheskaz/swys/cmd/internal/cli/tlsconfig"
 )
 
@@ -56,7 +57,7 @@ func AddFlags(cmd *cobra.Command, flags *pflag.FlagSet) {
 		}
 	}
 	for _, name := range []string{BearerFlagName, BearerEnvFlagName, BasicFlagName, BasicEnvFlagName} {
-		if err := cmd.RegisterFlagCompletionFunc(name, cobra.NoFileCompletions); err != nil {
+		if err := flagcompletion.Register(cmd, name, cobra.NoFileCompletions); err != nil {
 			panic(err)
 		}
 	}

@@ -25,6 +25,9 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
+	grpcencoding "google.golang.org/grpc/encoding"
+	grpcproto "google.golang.org/grpc/encoding/proto"
+	"google.golang.org/grpc/mem"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/peer"
 	reflectionv1 "google.golang.org/grpc/reflection/grpc_reflection_v1"
@@ -183,9 +186,10 @@ func newGRPCCommand(lifecycle *commandio.Lifecycle) (*cobra.Command, *grpcOption
 	var prepared *grpcPreparation
 	var pending *grpcPreparation
 	command := &cobra.Command{
-		Use:   "grpc HOST:PORT [SERVICE/METHOD]",
-		Short: "Discover gRPC schemas and invoke unary methods",
-		Args:  cobra.RangeArgs(1, 2),
+		Annotations: lifecycle.FlagCompletions.Annotations(),
+		Use:         "grpc HOST:PORT [SERVICE/METHOD]",
+		Short:       "Discover gRPC schemas and invoke unary methods",
+		Args:        cobra.RangeArgs(1, 2),
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if prepared == nil {
 				return commandio.ErrPreparedOutputUnavailable
@@ -209,6 +213,7 @@ func newGRPCCommand(lifecycle *commandio.Lifecycle) (*cobra.Command, *grpcOption
 	lifecycle.Register(command, commandio.Behavior{
 		SupportsInput:  true,
 		SupportsOutput: true,
+		UsesStdin:      grpcUsesStdin,
 		BeforeIO: func(cmd *cobra.Command, args []string) (func(error) error, error) {
 			prepared, pending = nil, nil
 			result, err := prepareGRPC(cmd, args, options)
@@ -320,7 +325,7 @@ func prepareGRPC(cmd *cobra.Command, args []string, options *grpcOptions) (*grpc
 	var schema *grpcSchema
 	var reflectionDetails grpcCallDetails
 	if cmd.Flags().Changed("protoset") {
-		schema, err = loadGRPCProtoset(options.protoset)
+		schema, err = loadGRPCProtoset(ctx, options.protoset)
 	} else {
 		conn, tlsCapture, err = dialGRPC(cmd, args[0], options)
 		if err == nil {
@@ -400,6 +405,7 @@ func prepareGRPC(cmd *cobra.Command, args []string, options *grpcOptions) (*grpc
 		grpc.Peer(&remotePeer),
 		grpc.MaxCallSendMsgSize(options.maxMessageSize),
 		grpc.MaxCallRecvMsgSize(options.maxMessageSize),
+		grpc.ForceCodecV2(grpcResponseCodec{CodecV2: grpcencoding.GetCodecV2(grpcproto.Name), types: types}),
 	)
 	details := grpcCallDetails{header: header, trailer: trailer, peer: remotePeer, status: status.Convert(err)}
 	applyGRPCTLSCapture(&details, tlsCapture)
@@ -429,6 +435,29 @@ func prepareGRPC(cmd *cobra.Command, args []string, options *grpcOptions) (*grpc
 		result.diagnostics = grpcDiagnostics(options, details)
 	}
 	return result, nil
+}
+
+// grpcResponseCodec keeps protobuf request marshaling and resolves extensions in
+// the unary response against the descriptors selected for this call.
+type grpcResponseCodec struct {
+	grpcencoding.CodecV2
+	types *dynamicpb.Types
+}
+
+// Name leaves the wire subtype empty so ForceCodecV2 preserves application/grpc.
+func (grpcResponseCodec) Name() string { return "" }
+
+// Unmarshal uses the call's resolver for dynamic replies and the stock codec's buffer lifetime.
+//
+//nolint:wrapcheck // gRPC wraps codec errors with decoding context and an RPC status.
+func (codec grpcResponseCodec) Unmarshal(data mem.BufferSlice, value any) error {
+	response, ok := value.(*dynamicpb.Message)
+	if !ok {
+		return codec.CodecV2.Unmarshal(data, value)
+	}
+	buf := data.MaterializeToBuffer(mem.DefaultBufferPool())
+	defer buf.Free()
+	return (proto.UnmarshalOptions{Resolver: codec.types}).Unmarshal(buf.ReadOnlyData(), response)
 }
 
 func requireUnaryGRPCMethod(method protoreflect.MethodDescriptor, selector string) error {
@@ -725,6 +754,14 @@ func grpcTransportCredentials(cmd *cobra.Command, endpoint string, options *grpc
 	return credentials.NewTLS(config), nil
 }
 
+func grpcUsesStdin(cmd *cobra.Command) bool {
+	args := cmd.Flags().Args()
+	invokes := len(args) == 2 && args[1] != ""
+	dials := invokes || !cmd.Flags().Changed("protoset")
+	return auth.UsesStdin(cmd.Flags()) || dials && tlsconfig.UsesStdin(cmd) ||
+		invokes && grpcRequestUsesStdin(cmd)
+}
+
 func grpcRequestUsesStdin(cmd *cobra.Command) bool {
 	if cmd.Flags().Changed("data") {
 		return false
@@ -772,7 +809,7 @@ func readGRPCRequestReader(ctx context.Context, reader io.Reader, limit int64) (
 }
 
 func readGRPCRequestFile(ctx context.Context, path string, limit int64) ([]byte, error) {
-	file, err := commandio.OpenInput(ctx, path)
+	file, err := commandio.OpenPreparedInput(ctx, path)
 	if err != nil {
 		return nil, fmt.Errorf("read gRPC request JSON: %w", err)
 	}
@@ -814,14 +851,17 @@ func newGRPCSchema(set *descriptorpb.FileDescriptorSet) (*grpcSchema, error) {
 	return &grpcSchema{files: schema.Files, fileSet: set, services: schema.Services}, nil
 }
 
-func loadGRPCProtoset(path string) (*grpcSchema, error) {
-	file, err := os.Open(path) //nolint:gosec // user-selected descriptor path
+func loadGRPCProtoset(ctx context.Context, path string) (*grpcSchema, error) {
+	file, err := contextio.OpenFile(ctx, func() (*os.File, error) { return os.Open(path) }) //nolint:gosec // user-selected descriptor path
 	if err != nil {
 		return nil, fmt.Errorf("open gRPC protoset %q: %w", path, err)
 	}
-	defer file.Close() //nolint:errcheck // read/unmarshal result is authoritative
-	set, err := protoschema.Read(file)
+	input, err := contextio.NewOwnedFileReader(ctx, file)
 	if err != nil {
+		return nil, fmt.Errorf("prepare gRPC protoset: %w", err)
+	}
+	set, readErr := protoschema.Read(input)
+	if err := errors.Join(readErr, input.Close()); err != nil {
 		return nil, fmt.Errorf("read gRPC protoset: %w", err)
 	}
 	return newGRPCSchema(set)

@@ -181,9 +181,10 @@ func prepareAESKeygenOutput(cmd *cobra.Command, _ io.Reader) ([]byte, error) {
 	return symkey.Write(handle, format)
 }
 
-func newAESKeyConvertCmd() *cobra.Command {
+func newAESKeyConvertCmd(lifecycle *commandio.Lifecycle) *cobra.Command {
 	cmd := commandio.SensitiveBinaryOutputCommand(&cobra.Command{
-		Use: commandKeyConvert, Short: "Convert raw AES keys and cleartext Tink keysets", Args: cobra.NoArgs,
+		Annotations: lifecycle.FlagCompletions.Annotations(),
+		Use:         commandKeyConvert, Short: "Convert raw AES keys and cleartext Tink keysets", Args: cobra.NoArgs,
 		RunE: writePreparedAESKey,
 	}, true)
 	cmd.Flags().String("from", keyFormatAuto, "source key format (auto, raw, tink-json, tink-binary)")
@@ -317,9 +318,10 @@ func writePreparedAESKey(cmd *cobra.Command, _ []string) error {
 	return nil
 }
 
-func newAESKeyInspectCmd() *cobra.Command {
+func newAESKeyInspectCmd(lifecycle *commandio.Lifecycle) *cobra.Command {
 	cmd := commandio.EncodedInputCommand(commandio.StructuredOutputCommand(&cobra.Command{
-		Use: "key-inspect", Short: "Inspect AES key metadata without revealing key material", Args: cobra.NoArgs,
+		Annotations: lifecycle.FlagCompletions.Annotations(),
+		Use:         "key-inspect", Short: "Inspect AES key metadata without revealing key material", Args: cobra.NoArgs,
 		RunE: writePreparedAESKey,
 	}, func() []string { return []string{"text", "plain", inspectionJSON} }))
 	commandio.AddOutputEncodingFlag(cmd)

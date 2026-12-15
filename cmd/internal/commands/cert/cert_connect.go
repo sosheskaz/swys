@@ -41,12 +41,13 @@ var (
 	}
 )
 
-func newConnectCmd() *cobra.Command {
+func newConnectCmd(lifecycle *commandio.Lifecycle) *cobra.Command {
 	cmd := commandio.NetworkCommand(commandio.StructuredOutputCommand(&cobra.Command{
-		Aliases: []string{"c", "conn"},
-		Use:     "connect host:port",
-		Short:   "Fetch and display certificates from a TLS connection",
-		RunE:    runPreparedInspection,
+		Annotations: lifecycle.FlagCompletions.Annotations(),
+		Aliases:     []string{"c", "conn"},
+		Use:         "connect host:port",
+		Short:       "Fetch and display certificates from a TLS connection",
+		RunE:        runPreparedInspection,
 	}, certFormatNames))
 	commandio.AddOutputEncodingFlag(cmd)
 	addCertificateSelection(cmd, asym.SelectLeaf)
@@ -269,9 +270,9 @@ func connectServerNames(cmd *cobra.Command, host string) (string, string, error)
 // addConnectVerificationRoots keeps nil roots, and therefore the platform
 // verifier, unless custom anchors were supplied; --system-ca alone is that default.
 func addConnectVerificationRoots(cmd *cobra.Command, options *x509.VerifyOptions) error {
-	caPath, err := cmd.Flags().GetString("ca")
+	caPath, err := tlsconfig.CAPath(cmd)
 	if err != nil {
-		return fmt.Errorf("read ca flag: %w", err)
+		return err
 	}
 	caData, err := cmd.Flags().GetString(certCADataFlagName)
 	if err != nil {

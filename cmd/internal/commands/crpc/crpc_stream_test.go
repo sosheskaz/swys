@@ -202,6 +202,45 @@ func TestCRPCStreamRejectsInvalidDestinationBeforeCall(t *testing.T) {
 	assert.Zero(t, calls.Load())
 }
 
+func TestCRPCStreamProtectsRequestFileWhenOpeningDeferredOutput(t *testing.T) {
+	t.Parallel()
+	directory := t.TempDir()
+	input := filepath.Join(directory, "request.json")
+	output := filepath.Join(directory, "replies.jsonl")
+	original := []byte("{\n  \"text\": \"request\"\n}\n")
+	require.NoError(t, os.WriteFile(input, original, 0o600))
+	before, err := os.Stat(input)
+	require.NoError(t, err)
+
+	server := streamHandlerServer(t, connect.StreamTypeServer, func(_ context.Context, _ connect.Spec, stream connect.ServerStream) error {
+		var request structpb.Struct
+		if err := stream.Receive(&request); err != nil {
+			return fmt.Errorf("receive fixture request: %w", err)
+		}
+		assert.Equal(t, "request", request.GetFields()["text"].GetStringValue())
+		// Link the destination after preflight but before the first reply
+		// triggers the deferred open.
+		if err := os.Link(input, output); err != nil {
+			return fmt.Errorf("link fixture output to request: %w", err)
+		}
+		return stream.Send(&structpb.Struct{})
+	})
+	args := []string{"crpc", server.URL + echoMethod, "--stream", "server", "--input", input, "--output", output, "--timeout", "5s"}
+	if runtime.GOOS != "windows" {
+		args = append(args, "--mode", "0644")
+	}
+	_, _, runErr := run(t, nil, args...)
+
+	got, err := os.ReadFile(input)
+	require.NoError(t, err)
+	after, err := os.Stat(output)
+	require.NoError(t, err)
+	assert.True(t, os.SameFile(before, after), "the deferred destination must name the request file")
+	assert.Equal(t, original, got)
+	assert.Equal(t, before.Mode().Perm(), after.Mode().Perm())
+	require.ErrorIs(t, runErr, commandio.ErrSameInputOutput)
+}
+
 func TestCRPCStreamPreservesOutputOnEarlyStatus(t *testing.T) {
 	t.Parallel()
 	server := streamHandlerServer(t, connect.StreamTypeServer, func(_ context.Context, _ connect.Spec, stream connect.ServerStream) error {

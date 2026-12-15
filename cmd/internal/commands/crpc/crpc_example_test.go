@@ -13,11 +13,13 @@ import (
 
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/types/known/structpb"
 
 	"github.com/sosheskaz/swys/cmd"
+	"github.com/sosheskaz/swys/cmd/internal/cli/flagcompletion"
 	"github.com/sosheskaz/swys/cmd/internal/testcmd"
 )
 
@@ -159,12 +161,19 @@ func streamingServer(t *testing.T, mode string, secure bool) *httptest.Server {
 	return server
 }
 
+func newRootForArgs(args []string) *cobra.Command {
+	if flagcompletion.IsRequest(args) {
+		return cmd.NewCommandWithCompletions()
+	}
+	return cmd.NewCommand()
+}
+
 func run(t *testing.T, input io.Reader, args ...string) (string, string, error) {
 	t.Helper()
 	if input == nil {
 		input = strings.NewReader("")
 	}
-	root := cmd.NewCommand()
+	root := newRootForArgs(args)
 	root.SetContext(t.Context())
 	output, diagnostics, err := testcmd.RunStreams(t, root, input, args...)
 	return string(output), string(diagnostics), err

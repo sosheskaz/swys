@@ -12,11 +12,17 @@ import (
 
 	"github.com/sosheskaz/swys/cmd"
 	"github.com/sosheskaz/swys/cmd/internal/cli/commandio"
+	"github.com/sosheskaz/swys/cmd/internal/cli/flagcompletion"
 	httpcmd "github.com/sosheskaz/swys/cmd/internal/commands/http"
 	"github.com/sosheskaz/swys/cmd/internal/testcmd"
 )
 
-func newRootCmd() *cobra.Command { return cmd.NewCommand() }
+func newRootCmd(args ...string) *cobra.Command {
+	if flagcompletion.IsRequest(args) {
+		return cmd.NewCommandWithCompletions()
+	}
+	return cmd.NewCommand()
+}
 
 var errInvalidHTTPFlags = httpcmd.ErrInvalidFlags
 
@@ -52,7 +58,7 @@ func executeCommand(root *cobra.Command) error { return commandio.Execute(root) 
 
 func executeRootStreams(t *testing.T, args ...string) (string, string, error) {
 	t.Helper()
-	stdout, stderr, err := testcmd.RunStreams(t, newRootCmd(), nil, args...)
+	stdout, stderr, err := testcmd.RunStreams(t, newRootCmd(args...), nil, args...)
 	return string(stdout), string(stderr), err
 }
 

@@ -23,8 +23,9 @@ import (
 
 func newNetListenCmd(lifecycle *commandio.Lifecycle) *cobra.Command {
 	command := commandio.BinaryOutputCommand(commandio.StreamNetworkCommandWithTimeout(&cobra.Command{
-		Use:   "listen [host:]port",
-		Short: "Serve one TCP, UDP, or TLS exchange",
+		Annotations: lifecycle.FlagCompletions.Annotations(),
+		Use:         "listen [host:]port",
+		Short:       "Serve one TCP, UDP, or TLS exchange",
 		Long: `Listen for one exchange using TCP by default, --udp for UDP, or --tls for TLS.
 
 TCP and TLS accept one stream connection; --recv-only reads peer data without
@@ -40,7 +41,8 @@ available local IPv4 and IPv6 addresses.`,
 	command.Flags().BoolP(netProtocolTLS, "T", false, "use a verified TLS stream instead of TCP")
 	command.Flags().Lookup(netCloseWriteFlagName).Usage += netStreamOnlyHelp
 	command.Flags().Lookup(netDuplexFlagName).Usage += netStreamOnlyHelp
-	command.Flags().Lookup(netWaitFlagName).Usage += " (TCP/TLS only; UDP listener uses --connect-timeout)"
+	command.Flags().Lookup(netWaitFlagName).Usage = "maximum TCP/TLS drain time after input EOF or from stream setup with --recv-only " +
+		"(0 waits indefinitely, expiry returns an error with partial output preserved, UDP uses --connect-timeout)"
 	command.Flags().BoolP(netRecvOnlyFlagName, "r", false, "receive peer data without reading or sending input (TCP/TLS only)")
 	command.Flags().String(tlsconfig.CertFlagName, "", "TLS server certificate chain PEM path (TLS only; required)")
 	command.Flags().StringP(tlsconfig.KeyFlagName, "k", "", "TLS server private key path (TLS only; required)")
@@ -59,7 +61,7 @@ available local IPv4 and IPv6 addresses.`,
 	commandio.AddShape(command, netProtocolShape)
 	command.Args = netProtocolAddressArgs(nil, true)
 	lifecycle.Register(command, commandio.Behavior{
-		SupportsInput: true, SupportsOutput: true, Validate: validateNetCommand,
+		SupportsInput: true, SupportsOutput: true, Validate: validateNetCommand, UsesStdin: netUsesStdin,
 		BeforeIO: prepareNetTLSBeforeIO(prepareNetListenTLS),
 	})
 	return command
@@ -162,7 +164,7 @@ func receiveAndRespondUDPDatagram(
 		return errors.Join(err, listener.Close())
 	}
 	if verbose {
-		if err := writeUDPReceivedDetails(cmd.ErrOrStderr(), presentation.Diagnostics(cmd), listener.LocalAddr(), peer); err != nil {
+		if err := writeUDPReceivedDetails(cmd.ErrOrStderr(), presentation.Diagnostics(cmd), listener.LocalAddr(), peer.Remote); err != nil {
 			return errors.Join(err, listener.Close())
 		}
 	}
@@ -197,7 +199,7 @@ func networkDatagramListenOptionsFromCommand(cmd *cobra.Command) (networkDatagra
 func respondUDPDatagram(
 	ctx context.Context,
 	connection *net.UDPConn,
-	peer *net.UDPAddr,
+	peer netconn.UDPReplyAddr,
 	request []byte,
 	input io.Reader,
 	output io.Writer,

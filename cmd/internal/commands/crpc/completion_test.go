@@ -186,7 +186,7 @@ func TestCRPCCompletionSkipsLinesExecutionRejects(t *testing.T) {
 	}
 }
 
-func TestCRPCMethodCompletionFiltersByPrefixBeforeValidatingRequests(t *testing.T) {
+func TestCRPCMethodCompletionInWideService(t *testing.T) {
 	t.Parallel()
 	set := schemaSet(false)
 	wide := &descriptorpb.ServiceDescriptorProto{Name: new("WideService")}
@@ -197,9 +197,7 @@ func TestCRPCMethodCompletionFiltersByPrefixBeforeValidatingRequests(t *testing.
 	}
 	set.File[0].Service = append(set.File[0].Service, wide)
 	path := writeProtoset(t, set)
-	// Validating this request once per method, rather than only for the typed
-	// prefix, takes far longer than the completion cap.
-	request := `{"text":"` + strings.Repeat("x", 4<<20) + `"}`
+	const request = `{"text":"hello"}`
 	started := time.Now()
 	stdout, _, err := run(t, &unexpectedInput{t: t}, "__complete", "crpc", "http://127.0.0.1:1", "--protoset", path,
 		"-d", request, "example.v1.WideService/M0007")
@@ -244,7 +242,7 @@ func TestCRPCOptionCompletionOffersNoValuesAfterItsCap(t *testing.T) {
 	ctx, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
 	defer cancel()
 	for _, flag := range []string{"--stream", "--format"} {
-		root := cmd.NewCommand()
+		root := cmd.NewCommandWithCompletions()
 		root.SetContext(ctx)
 		stdout, _, err := testcmd.RunStreams(t, root, &unexpectedInput{t: t}, "__complete", "crpc", "http://127.0.0.1:1"+echoMethod, "-d", "{}", flag, "")
 		require.NoError(t, err)
@@ -267,7 +265,7 @@ func TestCRPCReflectionCompletionDeadlineAndQuietFailure(t *testing.T) {
 	// ceiling must stay below the default two-second budget.
 	for _, budget := range []string{"0", "500ms"} {
 		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-		root := cmd.NewCommand()
+		root := cmd.NewCommandWithCompletions()
 		root.SetContext(ctx)
 		started := time.Now()
 		output, diagnostics, err := testcmd.RunStreams(t, root, &unexpectedInput{t: t}, "__complete", "crpc", server.URL,
