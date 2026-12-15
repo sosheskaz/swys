@@ -213,6 +213,56 @@ func TestCertKeygenRejectsPublicOutputAliasesBeforeOpeningEither(t *testing.T) {
 	})
 }
 
+func TestCertKeygenProtectsFileBackedStdoutFromSidecar(t *testing.T) {
+	t.Parallel()
+	private, err := os.CreateTemp(t.TempDir(), "output")
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, private.Close()) })
+	const original = "existing output"
+	_, err = private.WriteString(original)
+	require.NoError(t, err)
+
+	root := newRootCmd()
+	root.SetOut(private)
+	root.SetErr(new(bytes.Buffer))
+	root.SetArgs([]string{"cert", "keygen", "--encoding", "base64", "--public-out", private.Name()})
+	require.ErrorIs(t, executeCommand(root), cert.ErrKeyOutputCollision)
+	info, err := private.Stat()
+	require.NoError(t, err)
+	require.EqualValues(t, len(original), info.Size())
+	got := make([]byte, len(original))
+	_, err = private.ReadAt(got, 0)
+	require.NoError(t, err)
+	assert.Equal(t, original, string(got))
+}
+
+func TestCertKeygenDistinguishesNewOutputNamesOnThisFilesystem(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "probe"), nil, 0o600))
+	_, probeErr := os.Stat(filepath.Join(dir, "PROBE"))
+	require.True(t, probeErr == nil || errors.Is(probeErr, os.ErrNotExist), "probe filesystem: %v", probeErr)
+
+	private := filepath.Join(dir, "example.pem")
+	public := filepath.Join(dir, "EXAMPLE.pem")
+	_, _, err := executeRootStreams(t, "cert", "keygen", "--output", private, "--public-out", public)
+	if probeErr == nil {
+		require.ErrorIs(t, err, cert.ErrKeyOutputCollision)
+		info, statErr := os.Stat(private)
+		if !errors.Is(statErr, os.ErrNotExist) {
+			require.NoError(t, statErr)
+			assert.Zero(t, info.Size(), "aliased output received key material")
+		}
+		return
+	}
+	require.NoError(t, err)
+	privateInfo, err := os.Stat(private)
+	require.NoError(t, err)
+	publicInfo, err := os.Stat(public)
+	require.NoError(t, err)
+	assert.False(t, os.SameFile(privateInfo, publicInfo))
+}
+
 func TestCertKeygenPublicSidecarUsesOrdinaryOverwriteSemantics(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()

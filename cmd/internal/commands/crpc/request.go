@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"strings"
 
 	"connectrpc.com/connect/v2"
@@ -240,16 +239,10 @@ func prepareMessages(
 		return nil, nil, err
 	}
 	input := io.NopCloser(strings.NewReader(""))
-	if cmd.Flags().Changed(flagInput) && cmd.Flag(flagInput).Value.String() != "-" {
-		file, err := contextio.OpenFile(cmd.Context(), func() (*os.File, error) {
-			return os.Open(cmd.Flag(flagInput).Value.String())
-		})
+	if requestFileSelected(cmd) {
+		input, err = openRequestFile(cmd)
 		if err != nil {
-			return nil, nil, fmt.Errorf("open Connect input: %w", err)
-		}
-		input, err = contextio.NewOwnedFileReader(cmd.Context(), file)
-		if err != nil {
-			return nil, nil, fmt.Errorf("prepare Connect input: %w", err)
+			return nil, nil, err
 		}
 	} else if usesStdin(cmd, settings) {
 		input = io.NopCloser(cmd.InOrStdin())
@@ -267,6 +260,22 @@ func prepareMessages(
 	}, input.Close, nil
 }
 
+func requestFileSelected(cmd *cobra.Command) bool {
+	return cmd.Flags().Changed(flagInput) && cmd.Flag(flagInput).Value.String() != "-"
+}
+
+func openRequestFile(cmd *cobra.Command) (io.ReadCloser, error) {
+	file, err := commandio.OpenPreparedInput(cmd.Context(), cmd.Flag(flagInput).Value.String())
+	if err != nil {
+		return nil, fmt.Errorf("open Connect input: %w", err)
+	}
+	input, err := contextio.NewOwnedFileReader(cmd.Context(), file)
+	if err != nil {
+		return nil, fmt.Errorf("prepare Connect input: %w", err)
+	}
+	return input, nil
+}
+
 func readRequest(cmd *cobra.Command, settings *options) ([]byte, error) {
 	decoder, err := commandio.InputDecoderFromCommand(cmd)
 	if err != nil {
@@ -276,8 +285,13 @@ func readRequest(cmd *cobra.Command, settings *options) ([]byte, error) {
 	switch {
 	case cmd.Flags().Changed(flagData):
 		data, err = artifact.Read(decoder(strings.NewReader(settings.data)), int64(settings.maxMessageSize))
-	case cmd.Flags().Changed(flagInput):
-		data, err = artifact.ReadEncodedSource(cmd.Context(), cmd.InOrStdin(), cmd.Flag(flagInput).Value.String(), decoder, int64(settings.maxMessageSize))
+	case requestFileSelected(cmd):
+		input, openErr := openRequestFile(cmd)
+		if openErr != nil {
+			return nil, openErr
+		}
+		data, err = artifact.Read(decoder(input), int64(settings.maxMessageSize))
+		err = errors.Join(err, input.Close())
 	case usesStdin(cmd, settings):
 		data, err = artifact.ReadEncodedSource(cmd.Context(), cmd.InOrStdin(), "-", decoder, int64(settings.maxMessageSize))
 	}

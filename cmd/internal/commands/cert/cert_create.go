@@ -473,6 +473,11 @@ func certificateValidityDays(cmd *cobra.Command, isCA bool) (int, error) {
 	return days, nil
 }
 
+func certificateOperandUsesStdin(cmd *cobra.Command) bool {
+	return commandio.NormalizeMainStreamPath(cmd.Flag("input").Value.String()) == "" &&
+		certificateStdinOwnedByOtherFlag(cmd, "")
+}
+
 func validateCertificateInputSelection(cmd *cobra.Command, sourceFlags ...string) error {
 	stdinOwners := 0
 	for _, name := range sourceFlags {

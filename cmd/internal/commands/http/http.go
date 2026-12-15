@@ -101,6 +101,10 @@ Accept-Encoding value disables automatic negotiation and decompression.`,
 	lifecycle.Register(command, commandio.Behavior{
 		SupportsInput:  true,
 		SupportsOutput: true,
+		UsesStdin: func(cmd *cobra.Command) bool {
+			return auth.UsesStdin(cmd.Flags()) || tlsconfig.UsesStdin(cmd) ||
+				httpBodyUsesStdin(cmd, options, cmd.Flag("method").Value.String())
+		},
 		BeforeIO: func(cmd *cobra.Command, args []string) (func(error) error, error) {
 			prepared = nil
 			if len(args) == 0 {

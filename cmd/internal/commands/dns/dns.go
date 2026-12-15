@@ -149,6 +149,7 @@ reported in argument order. DNS over TLS and HTTPS verify certificates by defaul
 	}
 	lifecycle.Register(command, commandio.Behavior{
 		SupportsOutput: true,
+		UsesStdin:      tlsconfig.UsesStdin,
 		BeforeIO: func(cmd *cobra.Command, args []string) (func(error) error, error) {
 			queries, err := parseDNSQueries(cmd, args, options)
 			if err != nil {

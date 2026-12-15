@@ -105,9 +105,14 @@ func InputDecoderFromCommand(command *cobra.Command) (encoding.InputDecoder, err
 	return encoding.GetInputDecoder(name)
 }
 
+// PositionalInputUsesStream reports whether the first operand selects the command input.
+func PositionalInputUsesStream(args []string) bool {
+	return len(args) == 0 || args[0] == "-"
+}
+
 // CommandInput selects positional input or the command input stream.
 func CommandInput(command *cobra.Command, args []string) (io.Reader, error) {
-	if len(args) == 0 || args[0] == "-" {
+	if PositionalInputUsesStream(args) {
 		return command.InOrStdin(), nil
 	}
 	input := strings.NewReader(strings.Join(args, " "))

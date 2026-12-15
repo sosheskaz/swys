@@ -32,7 +32,7 @@ func TestHTTPFileBodyReadCancellationClosesFIFO(t *testing.T) {
 	}
 	bodyReady := make(chan openedBody, 1)
 	go func() {
-		body, err := httpFileBody(ctx, path, func(reader io.Reader) io.Reader { return reader }, true)
+		body, err := httpSourceBody(ctx, path, nil, func(reader io.Reader) io.Reader { return reader }, true)
 		bodyReady <- openedBody{body: body, err: err}
 	}()
 
