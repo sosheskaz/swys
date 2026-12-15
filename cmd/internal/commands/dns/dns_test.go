@@ -153,6 +153,46 @@ func TestDNSMultipleResolverOutput(t *testing.T) {
 	}
 }
 
+func TestDNSMultipleResolverAnswersFollowArgumentOrder(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		replies := map[string]struct {
+			value string
+			delay time.Duration
+		}{
+			"192.0.2.53:53": {"192.0.2.20", 2 * time.Second},
+			"192.0.2.51:53": {"192.0.2.30", time.Second},
+			"192.0.2.52:53": {"192.0.2.10", 0},
+		}
+		var mu sync.Mutex
+		var completed []string
+		root := newRootCmdWithDNSDependencies(dnsquery.Dependencies{
+			PlaintextExchange: func(_ context.Context, request *dns.Msg, _ dnsquery.Transport, address string) (*dns.Msg, error) {
+				reply, ok := replies[address]
+				if !ok {
+					return nil, errTestDNSExchangeFailed
+				}
+				time.Sleep(reply.delay)
+				response := replyFor(request)
+				response.Answer = []dns.RR{&dns.A{
+					Hdr: dns.Header{Name: "example.test.", Class: dns.ClassINET, TTL: 60},
+					A:   rdata.A{Addr: netip.MustParseAddr(reply.value)},
+				}}
+				mu.Lock()
+				completed = append(completed, reply.value)
+				mu.Unlock()
+				return response, nil
+			},
+		})
+		stdout, _, err := executeRootCommandStreams(t, root,
+			"dns", "@192.0.2.53", "example.test", "@192.0.2.51", "A", "@192.0.2.52", "--select", "values")
+		require.NoError(t, err)
+		require.Equal(t, []string{"192.0.2.10", "192.0.2.30", "192.0.2.20"}, completed)
+		assert.Equal(t, "192.0.2.20\n192.0.2.30\n192.0.2.10\n", stdout)
+	})
+}
+
 func TestDNSMultipleResolverFailures(t *testing.T) {
 	t.Parallel()
 	for _, fail := range []string{"192.0.2.53:53", "192.0.2.54:53", "all"} {
