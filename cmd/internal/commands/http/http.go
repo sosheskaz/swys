@@ -113,6 +113,7 @@ Accept-Encoding value disables automatic negotiation and decompression.`,
 			prepared = request
 			return func(configureErr error) error {
 				if configureErr != nil {
+					request.cancel()
 					prepared = nil
 					return errors.Join(configureErr, request.body.Close())
 				}

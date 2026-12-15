@@ -965,6 +965,33 @@ func TestHTTPRequestCancellationReachesServer(t *testing.T) {
 	}
 }
 
+func TestHTTPRequestTimeoutInterruptsStreamingStdin(t *testing.T) {
+	t.Parallel()
+	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, request *http.Request) {
+		_, _ = io.Copy(io.Discard, request.Body) //nolint:errcheck // the upload ends at its deadline
+	}))
+	t.Cleanup(server.Close)
+	input := newBlockingReadCloser()
+	t.Cleanup(func() { require.NoError(t, input.Close()) })
+	// The caller controls when the underlying input returns. The HTTP deadline
+	// must release the upload even when stdin cannot be closed by the command.
+	_, done := startCancellableHTTPRequest(t, server, struct{ io.Reader }{input},
+		"http", server.URL, "--input", "-", "--timeout", "500ms")
+	select {
+	case <-input.started:
+	case err := <-done:
+		t.Fatalf("request ended before reading stdin: %v", err)
+	case <-time.After(2 * time.Second):
+		t.Fatal("request did not start reading stdin")
+	}
+	select {
+	case err := <-done:
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+	case <-time.After(2 * time.Second):
+		t.Fatal("request deadline did not interrupt the stdin upload")
+	}
+}
+
 func TestHTTPSetupTimeoutStopsBlockedTLSHandshake(t *testing.T) {
 	t.Parallel()
 
