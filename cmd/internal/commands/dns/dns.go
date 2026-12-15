@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"codeberg.org/miekg/dns"
@@ -122,8 +123,8 @@ nameservers over UDP and retries truncated responses over TCP.
 
 Direct endpoints use @host, @udp://host, @tcp://host, @tls://host, or
 @https://host/path. Endpoints may appear anywhere among name and type arguments.
-Multiple endpoints are queried in argument order. DNS over TLS and HTTPS verify
-certificates by default.`,
+Multiple endpoints are queried in parallel under one timeout. Results are
+reported in argument order. DNS over TLS and HTTPS verify certificates by default.`,
 		Args: cobra.MinimumNArgs(1),
 		ValidArgsFunction: func(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
 			return completeDNSArguments(cmd, args, toComplete, options)
@@ -625,20 +626,7 @@ func selectDNSResult(result *dnsResult, selection string) dnsSelectedOutput {
 func prepareDNSOutput(ctx context.Context, queries []dnsQuery, deps dnsquery.Dependencies, options textdisplay.Options) (dnsPreparedOutput, error) {
 	lookupContext, cancel := commandio.NetworkSetupContext(ctx, queries[0].timeout)
 	defer cancel()
-	results := make([]dnsResult, 0, len(queries))
-	var lookupErrors []error
-	for i := range queries {
-		result, err := resolveDNSQuery(lookupContext, &queries[i], deps)
-		if err != nil {
-			if len(queries) > 1 {
-				err = fmt.Errorf("DNS resolver %s (%s): %w", queries[i].server, queries[i].transport, err)
-			}
-			lookupErrors = append(lookupErrors, err)
-			continue
-		}
-		results = append(results, result)
-	}
-	lookupErr := errors.Join(lookupErrors...)
+	results, lookupErr := resolveDNSQueries(lookupContext, queries, deps)
 	if len(results) == 0 {
 		return dnsPreparedOutput{}, lookupErr
 	}
@@ -647,6 +635,31 @@ func prepareDNSOutput(ctx context.Context, queries []dnsQuery, deps dnsquery.Dep
 		return dnsPreparedOutput{}, errors.Join(lookupErr, err)
 	}
 	return dnsPreparedOutput{data: data, lookupErr: lookupErr}, nil
+}
+
+func resolveDNSQueries(ctx context.Context, queries []dnsQuery, deps dnsquery.Dependencies) ([]dnsResult, error) {
+	// Each resolver owns its slot, so completion order cannot reorder answers or errors.
+	results := make([]dnsResult, len(queries))
+	errs := make([]error, len(queries))
+	resolve := func(i int) {
+		results[i], errs[i] = resolveDNSQuery(ctx, &queries[i], deps)
+	}
+	var workers sync.WaitGroup
+	for i := 1; i < len(queries); i++ {
+		workers.Go(func() { resolve(i) })
+	}
+	resolve(0)
+	workers.Wait()
+
+	successes := results[:0]
+	for i, err := range errs {
+		if err == nil {
+			successes = append(successes, results[i])
+		} else if len(queries) > 1 {
+			errs[i] = fmt.Errorf("DNS resolver %s (%s): %w", queries[i].server, queries[i].transport, err)
+		}
+	}
+	return successes, errors.Join(errs...)
 }
 
 func resolveDNSQuery(ctx context.Context, query *dnsQuery, deps dnsquery.Dependencies) (dnsResult, error) {

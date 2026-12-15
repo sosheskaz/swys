@@ -4,7 +4,7 @@ Resolve common names through the operating system or query DNS servers directly.
 
 Use --output to save the lookup result and --mode to select file permissions. DNS reads its query from command arguments, so an explicit --input is an error.
 
-The --timeout (-t) option covers the whole lookup across all resolvers, with a ten-second default; zero disables it.
+The --timeout (-t) option sets one deadline for the whole lookup and defaults to ten seconds. Zero disables the lookup timeout.
 
 Human reports default to **text**, with restrained styling on supported terminals. **--format plain** keeps the same layout without generated ANSI controls. **--style auto|rich|plain** overrides human text styling; the plain format takes precedence. Values remain intact and use terminal wrapping. File and encoded output default to plain presentation.
 
@@ -26,7 +26,7 @@ swys dns example.com MX @tcp://1.1.1.1 --select values
 swys dns example.com @1.1.1.1 AAAA @8.8.8.8
 ```
 
-Multiple servers are queried in argument order, with a labeled report for each successful response. If a server fails, successful answers are still printed and the command exits with an error identifying the failed server. If every server fails, an existing output file is preserved.
+SwYS queries all explicit servers in parallel. Each server has until the same deadline to respond. SwYS reports answers and errors in argument order, with a label for each successful response. If a server fails, successful answers are still printed and the command exits with an error identifying the failed server. If every server fails, an existing output file is preserved.
 
 Direct UDP retries a truncated response over TCP. A system lookup may follow operating-system search, hosts-file, or resolver policy that direct DNS bypasses.
 

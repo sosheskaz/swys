@@ -13,8 +13,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"codeberg.org/miekg/dns"
 	"codeberg.org/miekg/dns/dnsutil"
@@ -103,10 +106,13 @@ func TestDNSMultipleResolverOutput(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
+			var mu sync.Mutex
 			var addresses []string
 			root := newRootCmdWithDNSDependencies(dnsquery.Dependencies{
 				PlaintextExchange: func(_ context.Context, request *dns.Msg, _ dnsquery.Transport, address string) (*dns.Msg, error) {
+					mu.Lock()
 					addresses = append(addresses, address)
+					mu.Unlock()
 					response := standardDNSReply(request)
 					if address == "192.0.2.54:53" {
 						response.Rcode = dns.RcodeNameError
@@ -119,14 +125,15 @@ func TestDNSMultipleResolverOutput(t *testing.T) {
 			stdout, stderr, err := executeRootCommandStreams(t, root, append(args, test.flags...)...)
 			require.NoError(t, err)
 			assert.Empty(t, stderr)
-			assert.Equal(t, []string{"192.0.2.53:53", "192.0.2.54:53", "192.0.2.53:53"}, addresses)
+			wantServers := []string{"192.0.2.53:53", "192.0.2.54:53", "192.0.2.53:53"}
+			assert.ElementsMatch(t, wantServers, addresses)
 			switch test.name {
 			case "result JSON":
 				var document dnsJSONDocument
 				require.NoError(t, json.Unmarshal([]byte(stdout), &document))
 				results := document.Results
 				require.Len(t, results, 3)
-				for i, wantServer := range addresses {
+				for i, wantServer := range wantServers {
 					require.NotNil(t, results[i].Server)
 					assert.Equal(t, wantServer, *results[i].Server)
 				}
@@ -146,16 +153,59 @@ func TestDNSMultipleResolverOutput(t *testing.T) {
 	}
 }
 
+func TestDNSMultipleResolverAnswersFollowArgumentOrder(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		replies := map[string]struct {
+			value string
+			delay time.Duration
+		}{
+			"192.0.2.53:53": {"192.0.2.20", 2 * time.Second},
+			"192.0.2.51:53": {"192.0.2.30", time.Second},
+			"192.0.2.52:53": {"192.0.2.10", 0},
+		}
+		var mu sync.Mutex
+		var completed []string
+		root := newRootCmdWithDNSDependencies(dnsquery.Dependencies{
+			PlaintextExchange: func(_ context.Context, request *dns.Msg, _ dnsquery.Transport, address string) (*dns.Msg, error) {
+				reply, ok := replies[address]
+				if !ok {
+					return nil, errTestDNSExchangeFailed
+				}
+				time.Sleep(reply.delay)
+				response := replyFor(request)
+				response.Answer = []dns.RR{&dns.A{
+					Hdr: dns.Header{Name: "example.test.", Class: dns.ClassINET, TTL: 60},
+					A:   rdata.A{Addr: netip.MustParseAddr(reply.value)},
+				}}
+				mu.Lock()
+				completed = append(completed, reply.value)
+				mu.Unlock()
+				return response, nil
+			},
+		})
+		stdout, _, err := executeRootCommandStreams(t, root,
+			"dns", "@192.0.2.53", "example.test", "@192.0.2.51", "A", "@192.0.2.52", "--select", "values")
+		require.NoError(t, err)
+		require.Equal(t, []string{"192.0.2.10", "192.0.2.30", "192.0.2.20"}, completed)
+		assert.Equal(t, "192.0.2.20\n192.0.2.30\n192.0.2.10\n", stdout)
+	})
+}
+
 func TestDNSMultipleResolverFailures(t *testing.T) {
 	t.Parallel()
 	for _, fail := range []string{"192.0.2.53:53", "192.0.2.54:53", "all"} {
 		t.Run(fail, func(t *testing.T) {
 			t.Parallel()
 			path := writeExistingDNSOutput(t)
+			var mu sync.Mutex
 			var addresses []string
 			root := newRootCmdWithDNSDependencies(dnsquery.Dependencies{
 				PlaintextExchange: func(_ context.Context, request *dns.Msg, _ dnsquery.Transport, address string) (*dns.Msg, error) {
+					mu.Lock()
 					addresses = append(addresses, address)
+					mu.Unlock()
 					if fail == "all" || address == fail {
 						return nil, errTestDNSExchangeFailed
 					}
@@ -168,7 +218,7 @@ func TestDNSMultipleResolverFailures(t *testing.T) {
 				"dns", "@192.0.2.53", "example.test", "A", "@192.0.2.54", "--format", "json", "--output", path)
 			require.ErrorIs(t, err, errTestDNSExchangeFailed)
 			assert.Empty(t, stdout)
-			assert.Equal(t, []string{"192.0.2.53:53", "192.0.2.54:53"}, addresses)
+			assert.ElementsMatch(t, []string{"192.0.2.53:53", "192.0.2.54:53"}, addresses)
 			command, _, findErr := root.Find([]string{"dns"})
 			require.NoError(t, findErr)
 			assert.Equal(t, original, command.Context(), "context restored after lookup failure")
@@ -176,6 +226,7 @@ func TestDNSMultipleResolverFailures(t *testing.T) {
 				assertExistingDNSOutput(t, path)
 				require.ErrorContains(t, err, "192.0.2.53:53")
 				require.ErrorContains(t, err, "192.0.2.54:53")
+				assert.Less(t, strings.Index(err.Error(), "192.0.2.53:53"), strings.Index(err.Error(), "192.0.2.54:53"))
 				return
 			}
 			require.ErrorContains(t, err, fail)
@@ -191,6 +242,91 @@ func TestDNSMultipleResolverFailures(t *testing.T) {
 			assert.Equal(t, "192.0.2.44", results[0].Answers[0].Value)
 		})
 	}
+}
+
+func TestDNSExplicitResolversShareLookupDeadline(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		type exchange struct {
+			server          string
+			start, deadline time.Duration
+		}
+		start := time.Now()
+		var mu sync.Mutex
+		var calls []exchange
+		root := newRootCmdWithDNSDependencies(dnsquery.Dependencies{
+			PlaintextExchange: func(ctx context.Context, request *dns.Msg, _ dnsquery.Transport, address string) (*dns.Msg, error) {
+				deadline, _ := ctx.Deadline()
+				mu.Lock()
+				calls = append(calls, exchange{address, time.Since(start), deadline.Sub(start)})
+				mu.Unlock()
+
+				// The first resolver stalls. The third answers before the second,
+				// which needs more than an equal share of the timeout.
+				var delay time.Duration
+				switch address {
+				case "192.0.2.1:53":
+					delay = 13 * time.Second
+				case "192.0.2.2:53":
+					delay = 8 * time.Second
+				}
+				select {
+				case <-ctx.Done():
+					return nil, fmt.Errorf("fixture exchange: %w", ctx.Err())
+				case <-time.After(delay):
+					return standardDNSReply(request), nil
+				}
+			},
+		})
+		stdout, _, err := executeRootCommandStreams(t, root, "dns", "example.test", "@192.0.2.1", "@192.0.2.2", "@192.0.2.3", "-t", "12s", "--format", "json")
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		require.ErrorContains(t, err, "192.0.2.1:53")
+		const timeout = 12 * time.Second
+		assert.Equal(t, timeout, time.Since(start))
+		assert.ElementsMatch(t, []exchange{
+			{"192.0.2.1:53", 0, timeout},
+			{"192.0.2.2:53", 0, timeout},
+			{"192.0.2.3:53", 0, timeout},
+		}, calls)
+		var doc dnsJSONDocument
+		require.NoError(t, json.Unmarshal([]byte(stdout), &doc))
+		require.Len(t, doc.Results, 2)
+		for i, server := range []string{"192.0.2.2:53", "192.0.2.3:53"} {
+			require.NotNil(t, doc.Results[i].Server)
+			assert.Equal(t, server, *doc.Results[i].Server)
+		}
+	})
+}
+
+func TestDNSExplicitResolversCancelTogetherWithoutTimeout(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		parent, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		var started atomic.Int32
+		root := newRootCmdWithDNSDependencies(dnsquery.Dependencies{
+			PlaintextExchange: func(ctx context.Context, _ *dns.Msg, _ dnsquery.Transport, _ string) (*dns.Msg, error) {
+				if _, ok := ctx.Deadline(); ok {
+					return nil, errTestDNSExchangeFailed
+				}
+				if started.Add(1) == 2 {
+					cancel()
+				}
+				select {
+				case <-ctx.Done():
+					return nil, fmt.Errorf("fixture exchange: %w", ctx.Err())
+				case <-time.After(time.Second):
+					return nil, errTestDNSExchangeFailed
+				}
+			},
+		})
+		root.SetContext(parent)
+		_, _, err := executeRootCommandStreams(t, root, "dns", "example.test", "@192.0.2.1", "@192.0.2.2", "-t", "0")
+		require.ErrorIs(t, err, context.Canceled)
+		require.NotErrorIs(t, err, errTestDNSExchangeFailed)
+		assert.EqualValues(t, 2, started.Load())
+	})
 }
 
 func TestDNSPartialFailurePreservesOutputErrors(t *testing.T) {
@@ -238,10 +374,10 @@ func TestDNSValidatesAllResolversBeforeQueries(t *testing.T) {
 	} {
 		t.Run(strings.Join(args, "_"), func(t *testing.T) {
 			t.Parallel()
-			var queries int
+			var queries atomic.Int32
 			root := newRootCmdWithDNSDependencies(dnsquery.Dependencies{
 				PlaintextExchange: func(context.Context, *dns.Msg, dnsquery.Transport, string) (*dns.Msg, error) {
-					queries++
+					queries.Add(1)
 					return nil, errTestDNSExchangeFailed
 				},
 			})
@@ -250,7 +386,7 @@ func TestDNSValidatesAllResolversBeforeQueries(t *testing.T) {
 			invocation = append(invocation, "--output", path)
 			_, _, err := executeRootCommandStreams(t, root, invocation...)
 			require.ErrorIs(t, err, errInvalidDNSOptions)
-			assert.Zero(t, queries)
+			assert.Zero(t, queries.Load())
 			assertExistingDNSOutput(t, path)
 		})
 	}
