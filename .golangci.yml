@@ -280,13 +280,6 @@ linters:
           - govet
         text: "declaration of \"err\" shadows declaration"
 
-      # InsecureSkipVerify in conn.go is intentional: the tool inspects remote
-      # certs (including invalid/expired ones), it does not trust the connection
-      - path: internal/asym/conn\.go
-        linters:
-          - gosec
-        text: "G402"
-
       # WithCause attaches an unwrap-compatible cause to an error that already
       # supplies the Connect protocol status and message.
       - path: ^internal/connectrpc/(json|stream)\.go$
