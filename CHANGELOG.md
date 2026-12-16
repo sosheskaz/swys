@@ -1,5 +1,43 @@
 # Changelog
 
+## [0.5.2](https://github.com/sosheskaz/swys/compare/v0.5.1...v0.5.2) (2026-12-16)
+
+
+### Bug Fixes
+
+* **aes:** accept authenticated OpenPGP padding ([#193](https://github.com/sosheskaz/swys/issues/193)) ([8a959bd](https://github.com/sosheskaz/swys/commit/8a959bd0a47689f8cc43b1a91c81922f5bada0ea))
+* **aes:** honor Tink parameters when selecting decryption keys ([#196](https://github.com/sosheskaz/swys/issues/196)) ([d7bf895](https://github.com/sosheskaz/swys/commit/d7bf89537963d8da277c7235ea6407b9769901e5))
+* **cert:** preserve encoded key boundaries and certificate fingerprints ([#204](https://github.com/sosheskaz/swys/issues/204)) ([d4b13bd](https://github.com/sosheskaz/swys/commit/d4b13bde92a9c293a3e86e172670979ae1921b28))
+* **cli:** bound completion registrations across command trees ([#210](https://github.com/sosheskaz/swys/issues/210)) ([5c21250](https://github.com/sosheskaz/swys/commit/5c21250ba77bdfa380868899082051f6e359f7d8))
+* **cli:** redact unsafe diagnostics and unblock Windows pipe reads ([#211](https://github.com/sosheskaz/swys/issues/211)) ([b3f3377](https://github.com/sosheskaz/swys/commit/b3f3377f26bb0dceca9b8baab961279a44c081e3))
+* **crpc:** protect request files and defer streaming output ([#208](https://github.com/sosheskaz/swys/issues/208)) ([cf9de0d](https://github.com/sosheskaz/swys/commit/cf9de0d29a220b1def6c8ec561d958f79f88c274))
+* **dns:** account for HTTP cache age in DNS-over-HTTPS answers ([#199](https://github.com/sosheskaz/swys/issues/199)) ([61d3928](https://github.com/sosheskaz/swys/commit/61d39281cda53c44191e9514b0ac116ac90544dc))
+* **dns:** match response questions using wire label identity ([#197](https://github.com/sosheskaz/swys/issues/197)) ([3d69028](https://github.com/sosheskaz/swys/commit/3d6902886b12763b5f90bcc17ac2b7d7f2020264))
+* **dns:** query explicit resolvers in parallel under one deadline ([#198](https://github.com/sosheskaz/swys/issues/198)) ([f831582](https://github.com/sosheskaz/swys/commit/f8315826a4c06d326eb20c5c187988376b708d9c))
+* **dns:** stop crafted DNS responses from crashing direct lookups ([baa31de](https://github.com/sosheskaz/swys/commit/baa31de23a70f32e16c5673738c7be34c627910f))
+* **grpc:** decode response extensions with the command schema ([#200](https://github.com/sosheskaz/swys/issues/200)) ([3cc186b](https://github.com/sosheskaz/swys/commit/3cc186ba4513ca35464332e5a82b6aad5ac959fc))
+* **http:** cancel streaming uploads at the request deadline ([#194](https://github.com/sosheskaz/swys/issues/194)) ([2174f1f](https://github.com/sosheskaz/swys/commit/2174f1fa404fa598b371eb0a941c6a8c2681b258))
+* **http:** enforce redirect credential and body policies ([#192](https://github.com/sosheskaz/swys/issues/192)) ([eaaf2ab](https://github.com/sosheskaz/swys/commit/eaaf2ab61d93f4af06bffbe421ffc0c635c6d891))
+* **io:** honor cancellation during file preparation ([#206](https://github.com/sosheskaz/swys/issues/206)) ([01314d0](https://github.com/sosheskaz/swys/commit/01314d057ff3f234e5be0e2394d94fce9d771f44))
+* **io:** stop --output from overwriting a file the command is reading ([#207](https://github.com/sosheskaz/swys/issues/207)) ([8f791b0](https://github.com/sosheskaz/swys/commit/8f791b0015326f374284024434970c8fbcf0b346))
+* **net:** apply drain limits to receive-only listeners ([#191](https://github.com/sosheskaz/swys/issues/191)) ([bb5e63f](https://github.com/sosheskaz/swys/commit/bb5e63fcd93c1ccd8097517cd1910fe69be350fb))
+* **net:** preserve the local address of UDP replies ([#209](https://github.com/sosheskaz/swys/issues/209)) ([d4ce214](https://github.com/sosheskaz/swys/commit/d4ce21431146b3f672e30753273ba1a16688810a))
+* **net:** scope TLS configuration to each proxy and origin ([#195](https://github.com/sosheskaz/swys/issues/195)) ([4e62fcf](https://github.com/sosheskaz/swys/commit/4e62fcf0b80761a552c3b627ce4b29908e5f224e))
+* **tls:** reject explicitly empty trust inputs ([#190](https://github.com/sosheskaz/swys/issues/190)) ([ec58242](https://github.com/sosheskaz/swys/commit/ec582425dd147618a61fdb46edac7f36fb21c98a))
+
+
+### Dependencies
+
+* **go:** update codeberg.org/miekg/dns to v0.6.150 ([baa31de](https://github.com/sosheskaz/swys/commit/baa31de23a70f32e16c5673738c7be34c627910f))
+* **go:** update module connectrpc.com/connect/v2 to v2.1.0 ([#256](https://github.com/sosheskaz/swys/issues/256)) ([304c714](https://github.com/sosheskaz/swys/commit/304c714beb73f13f56685ccef2ef881826d7ce3d))
+* **go:** update module connectrpc.com/connect/v2 to v2.2.0 ([#264](https://github.com/sosheskaz/swys/issues/264)) ([4ea6080](https://github.com/sosheskaz/swys/commit/4ea60806faa2c3bf8cfa52e8e75b3a4af060c43d))
+* **go:** update module github.com/yuin/goldmark/v2 to v2.1.17 ([#260](https://github.com/sosheskaz/swys/issues/260)) ([2982834](https://github.com/sosheskaz/swys/commit/29828342fbb71a3f583336d735dc3880e43ed5b0))
+* **go:** update module golang.org/x/crypto to v0.61.0 ([#244](https://github.com/sosheskaz/swys/issues/244)) ([ee10226](https://github.com/sosheskaz/swys/commit/ee102267d2fdd2e417bb7331b9b113b8541edad6))
+* **go:** update module golang.org/x/net to v0.64.0 [security] ([#236](https://github.com/sosheskaz/swys/issues/236)) ([e0e678a](https://github.com/sosheskaz/swys/commit/e0e678ad29ced8d770861f5811cc9fcc4abd7a5b))
+* **go:** update module golang.org/x/net to v0.65.0 ([#248](https://github.com/sosheskaz/swys/issues/248)) ([a3dd835](https://github.com/sosheskaz/swys/commit/a3dd835aaae07ea78097801fab7cf29169129070))
+* **go:** update module golang.org/x/sys to v0.51.0 ([#231](https://github.com/sosheskaz/swys/issues/231)) ([575fc2c](https://github.com/sosheskaz/swys/commit/575fc2cc7083f82b2b45690d2ddee3d9f150d1dc))
+* **go:** update module google.golang.org/grpc to v1.85.1 ([#250](https://github.com/sosheskaz/swys/issues/250)) ([2392e2d](https://github.com/sosheskaz/swys/commit/2392e2dc4b05a41b1676a8e35d794782e2deced9))
+
 ## [0.5.1](https://github.com/sosheskaz/swys/compare/v0.5.0...v0.5.1) (2026-12-09)
 
 
