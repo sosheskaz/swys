@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"runtime"
 
@@ -34,9 +35,12 @@ type OutputFile struct {
 // OpenOutput opens or creates a destination without changing existing contents
 // or permissions. The caller must call BeginWrite before writing, and close it.
 func OpenOutput(ctx context.Context, outputPath string, options OutputOptions) (*OutputFile, error) {
+	return openOutput(ctx, outputPath, options, false)
+}
+
+func inspectOutput(outputPath string, options OutputOptions) (os.FileInfo, error) {
 	info, err := os.Stat(outputPath)
 	switch {
-	case errors.Is(err, os.ErrNotExist):
 	case err != nil:
 		return nil, fmt.Errorf("inspect output %q: %w", outputPath, err)
 	case info.IsDir():
@@ -44,13 +48,24 @@ func OpenOutput(ctx context.Context, outputPath string, options OutputOptions) (
 	case options.Mode != nil && !info.Mode().IsRegular():
 		return nil, fmt.Errorf("%w: %q is not a regular file", ErrModeRequiresRegularOutput, outputPath)
 	}
+	return info, nil
+}
+
+func openOutput(ctx context.Context, outputPath string, options OutputOptions, deferred bool) (*OutputFile, error) {
 	output, err := contextio.OpenFile(ctx, func() (*os.File, error) {
+		info, err := inspectOutput(outputPath, options)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+		if deferred && !options.Sensitive && info != nil && info.Mode()&os.ModeNamedPipe != 0 {
+			return openStreamFIFO(ctx, outputPath)
+		}
 		return openOutputFile(outputPath, options)
 	})
 	if err != nil {
 		return nil, err
 	}
-	info, err = output.Stat()
+	info, err := output.Stat()
 	if err != nil {
 		return nil, errors.Join(fmt.Errorf("inspect opened output %q: %w", outputPath, err), output.Close())
 	}
@@ -73,6 +88,24 @@ func (output *OutputFile) BeginWrite() error {
 		}
 	}
 	return nil
+}
+
+// openCommandDestination returns the opened identity and the writer that owns
+// its close. On Unix a deferred FIFO writer also forwards the operation deadline.
+func openCommandDestination(ctx context.Context, setup *ioSetup) (*OutputFile, io.WriteCloser, error) {
+	opened, err := openOutput(ctx, setup.outputPath, setup.outputOptions, setup.deferred)
+	if err != nil {
+		return nil, nil, err
+	}
+	file := opened.File
+	if !setup.deferred || opened.Info.Mode()&os.ModeNamedPipe == 0 {
+		return opened, file, nil
+	}
+	writer, err := streamFIFOWriter(ctx, file)
+	if err != nil {
+		return nil, nil, errors.Join(err, file.Close())
+	}
+	return opened, writer, nil
 }
 
 func openOutputFile(outputPath string, options OutputOptions) (*os.File, error) {

@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strconv"
+	"sync"
 
 	"github.com/spf13/cobra"
 
@@ -95,21 +97,58 @@ func configureIO(cmd *cobra.Command, behavior *Behavior, preflight *ioSetup) (fu
 	}
 
 	var preparedOutput []byte
-	if behavior != nil && behavior.Prepare != nil {
+	if preparesOutput {
 		preparedOutput, err = behavior.Prepare(cmd, input)
 	}
 	if err != nil {
 		return fail(err)
 	}
 
-	output, outputClosers, err := openEncodedOutput(cmd, behavior, &setup, originalOut)
-	closers = append(closers, outputClosers...)
-	if err != nil {
-		return fail(err)
+	openOutput := func(ctx context.Context) (io.Writer, error) {
+		output, outputClosers, openErr := openEncodedOutput(ctx, cmd, behavior, &setup, originalOut)
+		closers = append(closers, outputClosers...)
+		return output, openErr
+	}
+	var output io.Writer
+	if setup.deferred {
+		ctx := behavior.destination().DeferredContext()
+		output = deferredOutput(sync.OnceValues(func() (io.Writer, error) { return openOutput(ctx) }))
+	} else {
+		output, err = openOutput(originalContext)
+		if err != nil {
+			return fail(err)
+		}
 	}
 	setConfiguredOutput(cmd, output, preparesOutput)
 
 	return cleanup, preparedOutput, output, nil
+}
+
+type deferredOutput func() (io.Writer, error)
+
+func (open deferredOutput) Write(data []byte) (int, error) {
+	output, err := open()
+	if err != nil {
+		return 0, err
+	}
+	n, err := output.Write(data)
+	if err != nil {
+		return n, fmt.Errorf("write command output: %w", err)
+	}
+	return n, nil
+}
+
+// StreamOutput writes messages incrementally and commits a successful empty stream.
+func StreamOutput(cmd *cobra.Command, stream func(io.Writer) error) error {
+	output := cmd.OutOrStdout()
+	if err := stream(output); err != nil {
+		return err
+	}
+	if open, ok := output.(deferredOutput); ok {
+		_, err := open()
+		return err
+	}
+	return nil
 }
 
 type ioSetup struct {
@@ -118,6 +157,7 @@ type ioSetup struct {
 	encoder               encoding.OutputEncoder
 	outputOptions         OutputOptions
 	inputFiles            []os.FileInfo
+	deferred              bool
 }
 
 type preparedInputKey struct{}
@@ -164,7 +204,7 @@ func (setup *ioSetup) protectStdin(cmd *cobra.Command, behavior *Behavior) error
 }
 
 func readIOSetup(cmd *cobra.Command, behavior *Behavior) (ioSetup, error) {
-	var setup ioSetup
+	setup := ioSetup{deferred: behavior.destination().DeferredContext != nil}
 	var err error
 	if behavior == nil || !behavior.InputPrepared {
 		setup.inputPath, err = commandInputPath(cmd)
@@ -184,6 +224,11 @@ func readIOSetup(cmd *cobra.Command, behavior *Behavior) (ioSetup, error) {
 	if err := validateCommandOutputMode(setup.outputPath, setup.outputOptions); err != nil {
 		return ioSetup{}, err
 	}
+	if setup.deferred && setup.outputPath != "" {
+		if err := validateDeferredDestination(setup.outputPath, setup.outputOptions); err != nil {
+			return ioSetup{}, err
+		}
+	}
 	setup.decoder, setup.encoder, err = commandCodecs(cmd, behavior)
 	if err != nil {
 		return ioSetup{}, err
@@ -197,23 +242,36 @@ func readIOSetup(cmd *cobra.Command, behavior *Behavior) (ioSetup, error) {
 	return setup, nil
 }
 
-func openEncodedOutput(cmd *cobra.Command, behavior *Behavior, setup *ioSetup, original io.Writer) (io.Writer, []io.Closer, error) {
+func validateDeferredDestination(path string, options OutputOptions) error {
+	_, err := inspectOutput(path, options)
+	if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	// An absent destination can be created only when its parent exists.
+	if _, err := os.Stat(filepath.Dir(path)); err != nil {
+		return fmt.Errorf("inspect output directory: %w", err)
+	}
+	return nil
+}
+
+func openEncodedOutput(ctx context.Context, cmd *cobra.Command, behavior *Behavior, setup *ioSetup, original io.Writer) (io.Writer, []io.Closer, error) {
 	output := original
 	var closers []io.Closer
 	var opened *OutputFile
 	var err error
 	if setup.outputPath != "" {
-		opened, err = OpenOutput(cmd.Context(), setup.outputPath, setup.outputOptions)
+		var writer io.WriteCloser
+		opened, writer, err = openCommandDestination(ctx, setup)
 		if err != nil {
 			return nil, nil, err
 		}
-		closers = append(closers, opened)
+		closers = append(closers, writer)
 		for _, input := range setup.inputFiles {
 			if err := rejectSameOpenedOutput(input, opened.Info, setup.outputPath); err != nil {
 				return nil, closers, err
 			}
 		}
-		output = opened.File
+		output = writer
 	}
 	if destination := behavior.destination(); destination.Prepare != nil {
 		companion, err := destination.prepareCompanion(cmd, opened, original)

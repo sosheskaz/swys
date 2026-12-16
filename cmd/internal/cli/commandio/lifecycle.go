@@ -1,6 +1,7 @@
 package commandio
 
 import (
+	"context"
 	"io"
 	"os"
 
@@ -17,6 +18,8 @@ type DestinationBehavior struct {
 	// Prepare may open a companion output before either destination is changed.
 	// The file identity is nil for a non-file stdout writer.
 	Prepare func(*cobra.Command, os.FileInfo) (io.Closer, error)
+	// DeferredContext scopes opening and writing a streaming destination to its operation.
+	DeferredContext func() context.Context
 }
 
 // Behavior describes the command-specific work around the shared I/O lifecycle.

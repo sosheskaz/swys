@@ -2,6 +2,7 @@
 package crpc
 
 import (
+	"context"
 	"crypto/tls"
 	"embed"
 	"errors"
@@ -95,7 +96,7 @@ func newCommand(lifecycle *commandio.Lifecycle) (*cobra.Command, *options) {
 			if pending == nil {
 				return commandio.ErrPreparedOutputUnavailable
 			}
-			return errors.Join(pending.run(cmd.OutOrStdout()), pending.close())
+			return errors.Join(commandio.StreamOutput(cmd, pending.run), pending.close())
 		},
 	}
 	lifecycle.Register(command, commandio.Behavior{
@@ -106,6 +107,9 @@ func newCommand(lifecycle *commandio.Lifecycle) (*cobra.Command, *options) {
 			return auth.UsesStdin(cmd.Flags()) || tlsconfig.UsesStdin(cmd) ||
 				err == nil && !target.discovery && requestSourceUsesStdin(cmd, settings, pipedStdin(cmd))
 		},
+		Destination: &commandio.DestinationBehavior{
+			DeferredContext: func() context.Context { return pending.ctx },
+		},
 		BeforeIO: func(cmd *cobra.Command, args []string) (func(error) error, error) {
 			pending = nil
 			result, err := prepare(cmd, args, settings)
@@ -115,10 +119,12 @@ func newCommand(lifecycle *commandio.Lifecycle) (*cobra.Command, *options) {
 			pending = result
 			return func(err error) error {
 				if err != nil {
+					result.cancel()
 					pending = nil
 					return errors.Join(err, result.close())
 				}
 				commandio.AppendCleanup(cmd, func() {
+					result.cancel()
 					_ = result.close() //nolint:errcheck // RunE or the configure error path already reports closure failures
 					pending = nil
 				})
