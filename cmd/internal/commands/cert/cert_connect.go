@@ -216,8 +216,7 @@ func prepareConnectedCertificates(cmd *cobra.Command, _ io.Reader) ([]byte, erro
 	if err != nil {
 		return nil, err
 	}
-	// Retrieval and trust reporting are separate, including for private roots.
-	config.InsecureSkipVerify = true
+	config.InsecureSkipVerify = true // #nosec G402 -- cert connect retrieves the peer chain before reporting verification.
 	config.ServerName = sni
 	options := &x509.VerifyOptions{DNSName: verificationName}
 	if err := addConnectVerificationRoots(cmd, options); err != nil {
