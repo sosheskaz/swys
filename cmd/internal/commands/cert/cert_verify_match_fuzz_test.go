@@ -21,6 +21,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/sosheskaz/swys/cmd/internal/cli/artifact"
+	"github.com/sosheskaz/swys/internal/asym"
 )
 
 const certFuzzMaxMutableArtifact = 64 << 10
@@ -124,6 +125,11 @@ func FuzzCertMatchCanonicalPublicKeys(f *testing.F) {
 			f.Add(keyData)
 		}
 	}
+	sshPublic, err := ssh.NewPublicKey(matching.leafKey.Public())
+	require.NoError(f, err)
+	publicLine := bytes.TrimSpace(ssh.MarshalAuthorizedKey(sshPublic))
+	f.Add(bytes.Join([][]byte{[]byte("# header"), publicLine, []byte("# footer")}, []byte("\r\n")))
+	f.Add(append([]byte("not a key\n"), publicLine...))
 	for _, keyData := range certFuzzInconsistentOpenSSHEd25519Keys(f, matching.leafKey) {
 		f.Add(keyData)
 	}
@@ -142,7 +148,10 @@ func FuzzCertMatchCanonicalPublicKeys(f *testing.F) {
 			"cert", "match", "--cert", certPath, "--key", "-", "--format", "json",
 		)
 		if oracleErr != nil {
-			require.Error(t, err, "stdlib-invalid key returned success; oracle error: %v", oracleErr)
+			require.Error(t, err, "invalid key returned success; oracle error: %v", oracleErr)
+			if errors.Is(oracleErr, asym.ErrMalformedKey) {
+				require.ErrorIs(t, err, asym.ErrMalformedKey)
+			}
 			require.Empty(t, stdout, "malformed key produced report %q", stdout)
 			assertNoPrivateKeyMaterial(t, stderr+err.Error(), keyData)
 			return
@@ -598,7 +607,11 @@ func certFuzzParseDEROrSSHKey(data, trimmed []byte) (any, error) {
 			return parsed, nil
 		}
 	}
-	publicKey, _, _, rest, err := ssh.ParseAuthorizedKey(trimmed)
+	record, err := certFuzzAuthorizedKeyRecord(trimmed)
+	if err != nil {
+		return nil, err
+	}
+	publicKey, _, _, rest, err := ssh.ParseAuthorizedKey(record)
 	if err != nil || len(bytes.TrimSpace(rest)) != 0 {
 		return nil, fmt.Errorf("%w: unrecognized key artifact", errCertFuzzOracle)
 	}
@@ -607,6 +620,27 @@ func certFuzzParseDEROrSSHKey(data, trimmed []byte) (any, error) {
 		return nil, fmt.Errorf("%w: SSH key has no crypto public key", errCertFuzzOracle)
 	}
 	return cryptoKey.CryptoPublicKey(), nil
+}
+
+// ParseAuthorizedKey scans a file and skips invalid lines. Check SwYS's
+// single-key framing before using it to decode the record.
+func certFuzzAuthorizedKeyRecord(data []byte) ([]byte, error) {
+	var record []byte
+	for line := range bytes.SplitSeq(data, []byte{'\n'}) {
+		line = bytes.TrimSuffix(line, []byte{'\r'})
+		if bytes.IndexByte(line, '\r') >= 0 {
+			return nil, fmt.Errorf("%w: bare carriage return in SSH public key input", asym.ErrMalformedKey)
+		}
+		line = bytes.TrimSpace(line)
+		if len(line) == 0 || line[0] == '#' {
+			continue
+		}
+		if record != nil {
+			return nil, fmt.Errorf("%w: multiple SSH public key input lines", errCertFuzzOracle)
+		}
+		record = line
+	}
+	return record, nil
 }
 
 func certFuzzSingleDERKey(data []byte) bool {
