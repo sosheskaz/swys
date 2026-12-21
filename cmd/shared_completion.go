@@ -31,18 +31,24 @@ func registerSharedCompletions(root *cobra.Command, lifecycle *commandio.Lifecyc
 			}
 		}
 	}
-	// Cobra initializes help and merges inherited flags for the selected
-	// command during execution. Doing that for every leaf is only necessary
-	// when installing the process-wide completion callbacks.
+	registerSharedBehavior(root, lifecycle)
+}
+
+func registerSharedBehavior(command *cobra.Command, lifecycle *commandio.Lifecycle) {
+	// Reference help needs guide I/O capabilities on every command tree.
+	if help.IsGuideCommand(command) {
+		lifecycle.Register(command, commandio.Behavior{SkipIO: true})
+	}
+	// Only completion callbacks need Cobra to merge inherited flags eagerly.
 	if lifecycle.FlagCompletions {
-		registerCommandCompletions(root, lifecycle)
+		registerCommandCompletions(command, lifecycle)
+	}
+	for _, child := range command.Commands() {
+		registerSharedBehavior(child, lifecycle)
 	}
 }
 
 func registerCommandCompletions(command *cobra.Command, lifecycle *commandio.Lifecycle) {
-	if help.IsGuideCommand(command) {
-		lifecycle.Register(command, commandio.Behavior{SkipIO: true})
-	}
 	command.InitDefaultHelpFlag()
 	command.InitDefaultVersionFlag()
 	command.Flags().VisitAll(func(flag *pflag.Flag) {
@@ -71,9 +77,6 @@ func registerCommandCompletions(command *cobra.Command, lifecycle *commandio.Lif
 			})
 		}
 	})
-	for _, child := range command.Commands() {
-		registerCommandCompletions(child, lifecycle)
-	}
 }
 
 func mustRegisterSharedFlagCompletion(command *cobra.Command, name string, completion cobra.CompletionFunc) {
