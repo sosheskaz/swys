@@ -43,6 +43,7 @@ func TestHelpAliasesSelectCanonicalGuides(t *testing.T) {
 		{name: "aes-encrypt", args: []string{"aes", "enc"}, wantHeading: "Encrypt a message with AES"},
 		{name: "aes-decrypt", args: []string{"aes", "d"}, wantHeading: "Decrypt an AES message"},
 		{name: "dns", args: []string{"dig"}, wantHeading: "Resolve DNS names and records"},
+		{name: "http", args: []string{"rest"}, wantHeading: "Make an HTTP request"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -35,6 +36,9 @@ func prepareHTTPRequest(cmd *cobra.Command, args []string, options *httpOptions)
 	}
 	if err := validateHTTPOptions(cmd, options); err != nil {
 		return nil, err
+	}
+	if err := validateHTTPRoute(options.httpVersion, address); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInvalidFlags, err)
 	}
 	resolver, err := parseHTTPResolves(options.resolves)
 	if err != nil {
@@ -121,6 +125,9 @@ func defaultHTTPUserAgent() string {
 }
 
 func validateHTTPOptions(cmd *cobra.Command, options *httpOptions) error {
+	if !slices.Contains(httpVersions, options.httpVersion) {
+		return fmt.Errorf("%w: --http must be one of %s", ErrInvalidFlags, strings.Join(httpVersions, ", "))
+	}
 	if options.timeout < 0 || options.requestTimeout < 0 || options.maxRedirects < 0 {
 		return fmt.Errorf("%w: timeouts and --max-redirects cannot be negative", ErrInvalidFlags)
 	}
@@ -131,6 +138,21 @@ func validateHTTPOptions(cmd *cobra.Command, options *httpOptions) error {
 		return err
 	}
 	return validateHTTPTLSOptions(cmd, options)
+}
+
+// A forward proxy would receive an HTTP/1.1 request even with h2c selected.
+func validateHTTPRoute(httpVersion string, address *url.URL) error {
+	if httpVersion != httpVersion2 || address.Scheme != httpCommandName {
+		return nil
+	}
+	proxy, err := http.ProxyFromEnvironment(&http.Request{URL: address})
+	if err != nil {
+		return fmt.Errorf("select HTTP proxy: %w", err)
+	}
+	if proxy != nil && proxy.Scheme != "socks5" && proxy.Scheme != "socks5h" {
+		return errHTTP2Proxy
+	}
+	return nil
 }
 
 func validateHTTPOutputOptions(options *httpOptions, formatChanged bool) error {
