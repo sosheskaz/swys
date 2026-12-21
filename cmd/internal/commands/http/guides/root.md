@@ -21,6 +21,8 @@ swys http example.com --select response
 ## Choose an HTTP version
 
 The **http** command and its **rest** alias share the **http.http** setting.
+It inherits **network.http**. **SWYS_NETWORK_HTTP** overrides both file settings.
+Use **--no-config** to ignore file and environment defaults.
 The built-in **auto** sends HTTP/1.1 over cleartext and negotiates HTTP/2 or
 HTTP/1.1 over HTTPS. Choosing **1.1**, **2** or **3** requires that version
 for every request, including redirects. Use **--select response** to see

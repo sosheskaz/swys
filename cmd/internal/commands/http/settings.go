@@ -8,14 +8,16 @@ import (
 
 	"github.com/sosheskaz/swys/cmd/internal/cli/auth"
 	"github.com/sosheskaz/swys/cmd/internal/cli/commandio"
+	"github.com/sosheskaz/swys/cmd/internal/cli/httpflags"
 	"github.com/sosheskaz/swys/cmd/internal/cli/settings"
+	"github.com/sosheskaz/swys/internal/httpclient"
 )
 
 func registerHTTPSettings(manager *settings.Manager, cmd *cobra.Command, options *httpOptions) {
 	manager.Register(cmd,
-		settings.Rule{Name: "http", Choices: httpVersions},
+		httpflags.Rule(),
 		settings.Rule{Name: http3DNSHintFlag, Applicable: func(*cobra.Command) bool {
-			return options.httpVersion == httpVersionFullAuto
+			return options.httpVersion == httpclient.FullAuto
 		}},
 		settings.Rule{
 			Name: "stdin", Choices: []string{httpStdinAuto, httpStdinNever, httpStdinAlways},

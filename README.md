@@ -285,7 +285,8 @@ follow = false
 wait = "15s"
 ```
 
-The `http.http` setting selects the HTTP version for both `swys http` and
+Set `network.http` or `SWYS_NETWORK_HTTP` to select a shared HTTP version.
+Use `http.http` to override the shared file setting for `swys http` and
 `swys rest`. Use a quoted string in TOML
 (`"auto"`, `"fullauto"`, `"1.1"`, `"2"` or `"3"`).
 `SWYS_HTTP_HTTP` overrides the file, and `--http` overrides both. The built-in

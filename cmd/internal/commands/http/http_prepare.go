@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -17,6 +16,7 @@ import (
 	"github.com/sosheskaz/swys/cmd/internal/cli/certinput"
 	"github.com/sosheskaz/swys/cmd/internal/cli/commandio"
 	"github.com/sosheskaz/swys/cmd/internal/cli/encoding"
+	"github.com/sosheskaz/swys/cmd/internal/cli/httpflags"
 	"github.com/sosheskaz/swys/cmd/internal/cli/tlsconfig"
 	"github.com/sosheskaz/swys/internal/httpclient"
 	"github.com/sosheskaz/swys/internal/version"
@@ -126,11 +126,11 @@ func defaultHTTPUserAgent() string {
 }
 
 func validateHTTPOptions(cmd *cobra.Command, options *httpOptions, method string) error {
-	if options.httpVersion == httpVersion3 && httpclient.ReservedHTTP3Method(method) {
+	if options.httpVersion == httpclient.HTTP3 && httpclient.ReservedHTTP3Method(method) {
 		return fmt.Errorf("%w: %s is reserved by the HTTP/3 transport", ErrInvalidFlags, method)
 	}
-	if !slices.Contains(httpVersions, options.httpVersion) {
-		return fmt.Errorf("%w: --http must be one of %s", ErrInvalidFlags, strings.Join(httpVersions, ", "))
+	if err := httpflags.Validate(options.httpVersion); err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalidFlags, err)
 	}
 	if options.timeout < 0 || options.requestTimeout < 0 || options.maxRedirects < 0 {
 		return fmt.Errorf("%w: timeouts and --max-redirects cannot be negative", ErrInvalidFlags)
