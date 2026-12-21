@@ -44,6 +44,31 @@ input-encoding = "hex"
 	}
 }
 
+func TestExampleHTTPConfiguredVersion(t *testing.T) {
+	t.Parallel()
+
+	path := filepath.Join(t.TempDir(), "config.toml")
+	_, _, err := executeRootStreams(t, "--config", path, "config", "set", "http.http", "3")
+	require.NoError(t, err)
+
+	protocol := func(w http.ResponseWriter, r *http.Request) {
+		writeHTTPTestString(t, w, r.Proto)
+	}
+	address, identity := startHTTP3Server(t, protocol)
+	body, _, err := executeRootStreams(t, "--config", path, "rest", address,
+		"--ca", identity.caCert, "--servername", "localhost", "--timeout", "5s")
+	require.NoError(t, err)
+	require.Equal(t, "HTTP/3.0", body)
+
+	server := httptest.NewServer(http.HandlerFunc(protocol))
+	t.Cleanup(server.Close)
+	_, _, err = executeRootStreams(t, "--config", path, "http", server.URL)
+	require.ErrorIs(t, err, errInvalidHTTPFlags)
+	body, _, err = executeRootStreams(t, "--config", path, "http", server.URL, "--http", "auto")
+	require.NoError(t, err)
+	require.Equal(t, "HTTP/1.1", body)
+}
+
 func TestHTTPConfiguredOutputFollowsSelection(t *testing.T) {
 	t.Parallel()
 

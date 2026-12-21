@@ -20,7 +20,15 @@ swys http example.com --select response
 
 ## Choose an HTTP version
 
-The **rest** alias accepts the same options as **http**. The default **--http auto** sends HTTP/1.1 over cleartext and negotiates HTTP/2 or HTTP/1.1 over HTTPS. An explicit version applies to every request, including redirects. Use **--select response** to see the version returned by the server.
+The **http** command and its **rest** alias share the **http.http** setting.
+The built-in **auto** sends HTTP/1.1 over cleartext and negotiates HTTP/2 or
+HTTP/1.1 over HTTPS. Choosing **1.1**, **2** or **3** requires that version
+for every request, including redirects. Use **--select response** to see
+the version returned by the server.
+
+Use **swys config set http.http 2** to save a default. **SWYS_HTTP_HTTP**
+overrides the file, and **--http** overrides both. Pass **--http auto** to
+use automatic negotiation for one request.
 
 Over HTTPS, **--http 2** requires the server to negotiate h2 via ALPN.
 

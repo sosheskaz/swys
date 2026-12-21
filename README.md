@@ -256,12 +256,18 @@ timeout = "30s"
 connect-timeout = "5s"
 
 [http]
+http = "auto"
 timeout = "2m"
 follow = false
 
 [net.connect]
 wait = "15s"
 ```
+
+The `http.http` setting selects the HTTP version for both `swys http` and
+`swys rest`. Use a quoted string in TOML (`"auto"`, `"1.1"`, `"2"` or `"3"`).
+`SWYS_HTTP_HTTP` overrides the file, and `--http` overrides both. The built-in
+`auto` never tries QUIC.
 
 Use `global.format` or `SWYS_GLOBAL_FORMAT` to choose `text`, `plain` or
 `json` for structured reports and RPC discovery. For example,

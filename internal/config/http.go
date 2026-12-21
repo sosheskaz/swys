@@ -2,6 +2,7 @@ package config
 
 // HTTP holds defaults for HTTP requests.
 type HTTP struct {
+	Version        *string `toml:"http"`
 	Method         *string `toml:"method"`
 	Stdin          *string `toml:"stdin"`
 	Select         *string `toml:"select"`
