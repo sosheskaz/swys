@@ -8,7 +8,9 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
@@ -30,9 +32,25 @@ func openLock(target string) (*os.File, error) {
 	if err != nil {
 		return nil, fmt.Errorf("encode lock path: %w", err)
 	}
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		return nil, fmt.Errorf("read current Windows user: %w", err)
+	}
+	// Windows can default newly created objects to a group owner. Bind new
+	// sidecars to this user and keep them from inheriting public access.
+	sid := user.User.Sid.String()
+	descriptor, err := windows.SecurityDescriptorFromString("O:" + sid + "D:P(A;;GA;;;" + sid + ")")
+	if err != nil {
+		return nil, fmt.Errorf("create configuration lock security descriptor: %w", err)
+	}
+	attributes := windows.SecurityAttributes{
+		Length:             uint32(unsafe.Sizeof(windows.SecurityAttributes{})),
+		SecurityDescriptor: descriptor,
+	}
 	// Keep the directory entry stable and never create a dangling link's target.
-	handle, err := windows.CreateFile(ptr, windows.GENERIC_READ|windows.GENERIC_WRITE,
-		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, nil, windows.OPEN_ALWAYS, windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+	handle, err := windows.CreateFile(ptr, windows.GENERIC_READ|windows.GENERIC_WRITE|windows.READ_CONTROL,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, &attributes, windows.OPEN_ALWAYS, windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+	runtime.KeepAlive(descriptor)
 	if err != nil {
 		return nil, fmt.Errorf("open lock file: %w", err)
 	}
@@ -40,7 +58,26 @@ func openLock(target string) (*os.File, error) {
 	if err := checkLock(file); err != nil {
 		return nil, errors.Join(err, file.Close())
 	}
+	// Query the opened handle before waiting on a potentially foreign lock.
+	openedDescriptor, err := windows.GetSecurityInfo(handle, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION)
+	if err != nil {
+		return nil, errors.Join(fmt.Errorf("read configuration lock owner: %w", err), file.Close())
+	}
+	if err := validateLockOwner(openedDescriptor, user.User.Sid); err != nil {
+		return nil, errors.Join(err, file.Close())
+	}
 	return file, nil
+}
+
+func validateLockOwner(descriptor *windows.SECURITY_DESCRIPTOR, user *windows.SID) error {
+	owner, _, err := descriptor.Owner()
+	if err != nil {
+		return fmt.Errorf("decode configuration lock owner: %w", err)
+	}
+	if owner == nil || !owner.Equals(user) {
+		return fmt.Errorf("configuration lock is not owned by the current user: %w", fs.ErrInvalid)
+	}
+	return nil
 }
 
 func tryLock(lock *os.File) (bool, error) {
