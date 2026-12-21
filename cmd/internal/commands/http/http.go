@@ -27,6 +27,7 @@ const (
 	httpVersionAuto      = "auto"
 	httpVersion11        = "1.1"
 	httpVersion2         = "2"
+	httpVersion3         = "3"
 	httpFormatText       = "text"
 	httpFormatRaw        = "raw"
 	httpFormatJSON       = "json"
@@ -43,7 +44,7 @@ const (
 	httpDataFlagName     = "data"
 )
 
-var httpVersions = []string{httpVersionAuto, httpVersion11, httpVersion2}
+var httpVersions = []string{httpVersionAuto, httpVersion11, httpVersion2, httpVersion3}
 
 type httpOptions struct {
 	httpVersion      string
@@ -90,6 +91,7 @@ spelling is preserved. Body options include --data, --json, --input, form/file
 fields, and --stdin always.
 URLs without a scheme default to HTTPS. Use http:// for plain HTTP.
 Use --http to require a specific HTTP version on every request, including redirects.
+HTTP/3 requires --http 3 and a direct HTTPS connection over QUIC (UDP).
 Use --resolve HOST:PORT:ADDRESS[,ADDRESS] to override direct connection
 addresses without changing the URL host or TLS identity.
 Explicit methods other than GET and HEAD automatically read non-terminal stdin
@@ -180,7 +182,7 @@ func registerHTTPFlags(cmd *cobra.Command, options *httpOptions) {
 	flags.BoolVar(&options.fail, "fail", true, "return an error for HTTP 4xx/5xx, preserving the response body")
 	flags.IntVar(&options.maxRedirects, "max-redirects", 10, "maximum number of redirects to follow")
 	flags.DurationVarP(&options.timeout, commandio.ConnectTimeoutFlagName, "c", commandio.DefaultNetworkTimeout,
-		"connection setup and TLS handshake timeout (0 disables)")
+		"connection setup and TLS handshake timeout (0 disables the SwYS deadline, QUIC limits still apply)")
 	flags.DurationVarP(&options.requestTimeout, "timeout", "t", 0, "whole request timeout, including upload and response (0 disables)")
 	flags.StringVar(&options.cert, tlsconfig.CertFlagName, "", "client certificate chain PEM path")
 	flags.StringVarP(&options.key, tlsconfig.KeyFlagName, "k", "", "client private key path")
