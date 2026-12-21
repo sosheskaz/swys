@@ -24,6 +24,7 @@ import (
 	"github.com/sosheskaz/swys/cmd/internal/cli/commandio"
 	"github.com/sosheskaz/swys/cmd/internal/cli/flagcompletion"
 	"github.com/sosheskaz/swys/cmd/internal/cli/help"
+	"github.com/sosheskaz/swys/cmd/internal/cli/httpflags"
 	"github.com/sosheskaz/swys/cmd/internal/cli/presentation"
 	"github.com/sosheskaz/swys/cmd/internal/cli/tlsconfig"
 	"github.com/sosheskaz/swys/internal/dnsquery"
@@ -50,6 +51,7 @@ const (
 
 type dnsOptions struct {
 	resolver   string
+	httpMode   string
 	selectMode string
 	format     string
 	ca         string
@@ -68,6 +70,7 @@ type dnsQuery struct {
 	endpoint   *dnsquery.Endpoint
 	tlsConfig  *tls.Config
 	resolver   string
+	httpMode   string
 	server     string
 	lookup     string
 	name       string
@@ -126,7 +129,8 @@ nameservers over UDP and retries truncated responses over TCP.
 Direct endpoints use @host, @udp://host, @tcp://host, @tls://host, or
 @https://host/path. Endpoints may appear anywhere among name and type arguments.
 Multiple endpoints are queried in parallel under one timeout. Results are
-reported in argument order. DNS over TLS and HTTPS verify certificates by default.`,
+reported in argument order. DNS over TLS and HTTPS verify certificates by default.
+Use --http to select the HTTP version for HTTPS resolvers only.`,
 		Args: cobra.MinimumNArgs(1),
 		ValidArgsFunction: func(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
 			return completeDNSArguments(cmd, args, toComplete, options)
@@ -184,6 +188,7 @@ reported in argument order. DNS over TLS and HTTPS verify certificates by defaul
 	commandio.AddShape(command, "structured-output")
 	commandio.AddShape(command, "network")
 	flags := command.Flags()
+	httpflags.Register(command, &options.httpMode)
 	flags.StringVar(&options.resolver, "resolver", dnsResolverSystem, "resolver mode (system, dns)")
 	flags.IntVarP(&options.port, "port", "p", 53, "direct DNS server port")
 	flags.BoolVarP(&options.reverse, "reverse", "x", false, "perform a PTR lookup for an IP address")
@@ -267,6 +272,9 @@ func prepareDNSCompletion(completionCmd *cobra.Command, args []string, command *
 	}
 	if probe.Flags().Changed("resolver") && resolver == dnsResolverSystem {
 		command.Flags().Lookup("port").Hidden = true
+		command.Flags().Lookup("http").Hidden = true
+	} else if !dnsHTTPCompletionAllowed(probe) {
+		command.Flags().Lookup("http").Hidden = true
 	}
 	for _, name := range []string{
 		tlsconfig.CAFlagName, tlsconfig.SystemCAFlagName, tlsconfig.ServerNameFlagName,
@@ -276,6 +284,10 @@ func prepareDNSCompletion(completionCmd *cobra.Command, args []string, command *
 			command.Flags().Lookup(name).Hidden = true
 		}
 	}
+}
+
+func dnsHTTPCompletionAllowed(cmd *cobra.Command) bool {
+	return cmd.Flags().NArg() == 0 || usesDNSOverHTTPS(cmd)
 }
 
 func dnsTLSCompletionAllowed(command *cobra.Command, args []string) bool {
@@ -382,7 +394,7 @@ func dnsCompletionResolver(command *cobra.Command, args []string, options *dnsOp
 
 func dnsDirectSelectorSupplied(command *cobra.Command, args []string) bool {
 	servers, _ := splitDNSArguments(args)
-	return len(servers) > 0 || command.Flags().Changed("port") || dnsTLSOptionsSelected(command)
+	return len(servers) > 0 || command.Flags().Changed("port") || command.Flags().Changed("http") || dnsTLSOptionsSelected(command)
 }
 
 func directDNSRecordTypes() []string {
@@ -425,6 +437,9 @@ func parseDNSQueries(cmd *cobra.Command, args []string, options *dnsOptions) ([]
 		}
 		queries = append(queries, query)
 	}
+	if err := applyDNSHTTPOptions(cmd, queries, options); err != nil {
+		return nil, err
+	}
 	// Load shared credentials only after every endpoint and option is validated.
 	var config *tls.Config
 	for i := range queries {
@@ -441,6 +456,26 @@ func parseDNSQueries(cmd *cobra.Command, args []string, options *dnsOptions) ([]
 		queries[i].tlsConfig = config
 	}
 	return queries, nil
+}
+
+func applyDNSHTTPOptions(cmd *cobra.Command, queries []dnsQuery, options *dnsOptions) error {
+	hasHTTPS := false
+	for i := range queries {
+		if queries[i].transport == dnsTransportHTTPS {
+			hasHTTPS = true
+			queries[i].httpMode = options.httpMode
+		}
+	}
+	if !hasHTTPS {
+		if cmd.Flags().Changed("http") {
+			return fmt.Errorf("%w: --http requires at least one @https:// resolver", ErrInvalidDNSOptions)
+		}
+		return nil
+	}
+	if err := httpflags.Validate(options.httpMode); err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalidDNSOptions, err)
+	}
+	return nil
 }
 
 func parseDNSQuery(cmd *cobra.Command, args []string, server string, options *dnsOptions) (dnsQuery, error) {
@@ -681,6 +716,7 @@ func resolveDNSQuery(ctx context.Context, query *dnsQuery, deps dnsquery.Depende
 		Name:      query.name,
 		Type:      query.recordType,
 		TLSConfig: query.tlsConfig,
+		HTTPMode:  query.httpMode,
 	}
 	if query.resolver == dnsResolverDirect && query.endpoint == nil {
 		port := uint16(query.port) //nolint:gosec // validateDNSLimitOptions bounds the value.
@@ -769,8 +805,12 @@ func renderDNSResultWithOptions(selected dnsSelectedOutput, format string, optio
 			textdisplay.Field{Label: "Status", Value: "unavailable; DNS packet metadata and TTLs unavailable"},
 		)
 	} else {
+		server := *result.Server + " · " + string(*result.Transport)
+		if result.HTTPVersion != "" {
+			server += " · " + result.HTTPVersion
+		}
 		fields = append(fields,
-			textdisplay.Field{Label: "Server", Value: *result.Server + " · " + string(*result.Transport)},
+			textdisplay.Field{Label: "Server", Value: server},
 			textdisplay.Field{Label: "Status", Value: *result.Status},
 			textdisplay.Field{Label: "ID", Value: strconv.Itoa(int(*result.ID))},
 		)

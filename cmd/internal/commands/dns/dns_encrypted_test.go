@@ -670,10 +670,11 @@ func TestDNSOverHTTPSNegotiatesHTTP2(t *testing.T) {
 	t.Parallel()
 
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		if request.ProtoMajor != 2 {
-			http.Error(writer, "HTTP/2 required", http.StatusHTTPVersionNotSupported)
-			return
+		want := "HTTP/2.0"
+		if request.URL.Path == "/http1" {
+			want = "HTTP/1.1"
 		}
+		assert.Equal(t, want, request.Proto)
 		message, err := readDoHTestRequest(request)
 		if err != nil {
 			http.Error(writer, err.Error(), http.StatusBadRequest)
@@ -682,6 +683,7 @@ func TestDNSOverHTTPSNegotiatesHTTP2(t *testing.T) {
 		writeDoHTestResponse(t, writer, standardDNSReply(message))
 	}))
 	server.EnableHTTP2 = true
+	server.TLS = &tls.Config{MinVersion: tls.VersionTLS12, NextProtos: []string{"h2", "http/1.1"}}
 	server.StartTLS()
 	t.Cleanup(server.Close)
 	roots := filepath.Join(t.TempDir(), "roots.pem")
@@ -689,6 +691,15 @@ func TestDNSOverHTTPSNegotiatesHTTP2(t *testing.T) {
 	stdout, _, err := executeRootStreams(t, "dns", "@"+server.URL, "example.test", "--ca", roots, "--select", "values")
 	require.NoError(t, err)
 	assert.Equal(t, "192.0.2.44\n", stdout)
+
+	config := filepath.Join(t.TempDir(), "config.toml")
+	require.NoError(t, os.WriteFile(config, []byte("[network]\nhttp = '2'\n[dns]\nhttp = '1.1'\n"), 0o600))
+	stdout, _, err = executeRootStreams(t, "--config", config, "dig", "@"+server.URL+"/http1", "example.test", "--ca", roots)
+	require.NoError(t, err)
+	assert.Contains(t, stdout, "HTTP/1.1")
+	stdout, _, err = executeRootStreams(t, "--config", config, "dns", "@"+server.URL, "example.test", "--ca", roots, "--http", "2")
+	require.NoError(t, err)
+	assert.Contains(t, stdout, "HTTP/2.0")
 }
 
 func TestDNSOverHTTPSHonorsEnvironmentProxy(t *testing.T) {
@@ -745,7 +756,7 @@ func TestDNSOverHTTPSHonorsEnvironmentProxy(t *testing.T) {
 			)
 			output, err := command.CombinedOutput()
 			require.NoError(t, err, "proxied DoH child: %s", output)
-			assert.Equal(t, int32(1), proxyHits.Load(), "successful CONNECT count")
+			assert.Equal(t, int32(2), proxyHits.Load(), "one CONNECT each for auto and fullauto")
 		})
 	}
 }
@@ -802,14 +813,18 @@ func TestEncryptedDNSDoHProxyChild(t *testing.T) {
 		require.True(t, roots.AppendCertsFromPEM(rootsPEM))
 		x509.SetFallbackRoots(roots)
 	}
-	stdout, _, err := executeRootStreams(
-		t,
+	args := []string{
 		"dns", os.Getenv("SWYS_DOH_PROXY_ENDPOINT"), "example.test", "--select", "values",
 		"--ca", os.Getenv("SWYS_DOH_PROXY_CA"),
 		"--cert", os.Getenv("SWYS_DOH_PROXY_CERT"), "--key", os.Getenv("SWYS_DOH_PROXY_KEY"),
-	)
-	require.NoError(t, err)
-	assert.Equal(t, "192.0.2.44\n", stdout)
+	}
+	for _, mode := range []string{"auto", "fullauto"} {
+		stdout, _, err := executeRootStreams(t, append(args, "--http", mode)...)
+		require.NoError(t, err)
+		assert.Equal(t, "192.0.2.44\n", stdout)
+	}
+	_, _, err := executeRootStreams(t, append(args, "--http", "3")...)
+	require.ErrorContains(t, err, "HTTP/3 cannot use a proxy")
 }
 
 func TestEncryptedDNSPreservesOutputFormatsAndStatus(t *testing.T) {

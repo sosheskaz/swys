@@ -24,6 +24,7 @@ import (
 	"codeberg.org/miekg/dns/dnsutil"
 	"golang.org/x/net/dns/dnsmessage"
 
+	"github.com/sosheskaz/swys/internal/httpclient"
 	"github.com/sosheskaz/swys/internal/netconn"
 )
 
@@ -81,6 +82,7 @@ type Request struct { //nolint:govet // Field order follows request semantics an
 	Name           string
 	Type           uint16
 	TLSConfig      *tls.Config
+	HTTPMode       string // Only for DNS over HTTPS. Empty uses automatic TCP negotiation.
 }
 
 // SystemResolver is the subset of net.Resolver used for system lookups.
@@ -115,6 +117,7 @@ type Result struct {
 	Resolver           Resolver   `json:"resolver"`
 	Server             *string    `json:"server"`
 	Transport          *Transport `json:"transport"`
+	HTTPVersion        string     `json:"http_version,omitempty"`
 	QueryName          string     `json:"query_name"`
 	QueryType          string     `json:"query_type"`
 	Status             *string    `json:"status"`
@@ -289,12 +292,20 @@ func Resolve(ctx context.Context, request Request, deps Dependencies) (Result, e
 	if err != nil {
 		return Result{}, err
 	}
-	return makeResult(&request, reply.server, reply.transport, reply.message), nil
+	return makeResult(&request, &reply), nil
 }
 
 func validateRequest(r *Request) error {
 	if r.Lookup == "" || r.Name == "" || r.Type == 0 {
 		return ErrInvalidRequest
+	}
+	if r.HTTPMode != "" {
+		if r.Endpoint == nil || r.Endpoint.Transport != TransportHTTPS {
+			return ErrInvalidRequest
+		}
+		if err := httpclient.ValidateMode(r.HTTPMode); err != nil {
+			return fmt.Errorf("%w: %w", ErrInvalidRequest, err)
+		}
 	}
 	if r.Resolver == ResolverSystem {
 		return validateSystemRequest(r)
@@ -390,9 +401,10 @@ func resolveSystem(ctx context.Context, r *Request, res SystemResolver) (Result,
 }
 
 type directReply struct {
-	message   *externalDNS.Msg
-	server    string
-	transport Transport
+	message     *externalDNS.Msg
+	server      string
+	transport   Transport
+	httpVersion string
 }
 
 func queryDirect(ctx context.Context, r *Request, deps Dependencies) (directReply, error) {
@@ -412,17 +424,17 @@ func queryDirect(ctx context.Context, r *Request, deps Dependencies) (directRepl
 		}
 		e := candidate.endpoint
 		attempt, cancel := attemptContext(ctx, len(candidates)-i)
-		response, used, err := exchange(attempt, request.Copy(), e, r, deps)
+		reply, err := exchange(attempt, request.Copy(), e, r, deps)
 		cancel()
 		if err != nil {
 			errs = append(errs, err)
 			continue
 		}
-		if err = validateResponse(request, response); err != nil {
+		if err = validateResponse(request, reply.message); err != nil {
 			errs = append(errs, err)
 			continue
 		}
-		return directReply{message: response, server: e.address, transport: used}, nil
+		return reply, nil
 	}
 	return directReply{}, fmt.Errorf("DNS query failed: %w", errors.Join(errs...))
 }
@@ -466,30 +478,30 @@ func attemptContext(parent context.Context, remaining int) (context.Context, con
 	return context.WithTimeout(parent, time.Until(deadline)/time.Duration(remaining))
 }
 
-func exchange(ctx context.Context, q *externalDNS.Msg, e Endpoint, r *Request, deps Dependencies) (*externalDNS.Msg, Transport, error) {
+func exchange(ctx context.Context, q *externalDNS.Msg, e Endpoint, r *Request, deps Dependencies) (directReply, error) {
+	reply := directReply{server: e.address, transport: e.Transport}
+	var err error
 	switch e.Transport {
 	case TransportTLS:
-		m, err := exchangeTLS(ctx, q, e, r.TLSConfig)
-		return m, e.Transport, err
+		reply.message, err = exchangeTLS(ctx, q, e, r.TLSConfig)
 	case TransportHTTPS:
-		m, err := exchangeHTTPS(ctx, q, e, r.TLSConfig)
-		return m, e.Transport, err
+		reply.message, reply.httpVersion, err = exchangeHTTPS(ctx, q, e, r)
 	case TransportUDP, TransportTCP:
 		if deps.PlaintextExchange == nil {
-			return nil, e.Transport, ErrResolverUnavailable
+			return directReply{}, ErrResolverUnavailable
 		}
-		m, err := deps.PlaintextExchange(ctx, q, e.Transport, e.address)
-		if err == nil && e.Transport == TransportUDP && m != nil && m.Truncated {
-			if validationErr := validateResponse(q, m); validationErr != nil {
-				return nil, e.Transport, validationErr
+		reply.message, err = deps.PlaintextExchange(ctx, q, e.Transport, e.address)
+		if err == nil && e.Transport == TransportUDP && reply.message != nil && reply.message.Truncated {
+			if validationErr := validateResponse(q, reply.message); validationErr != nil {
+				return directReply{}, validationErr
 			}
-			m, err = deps.PlaintextExchange(ctx, q, TransportTCP, e.address)
-			return m, TransportTCP, err
+			reply.transport = TransportTCP
+			reply.message, err = deps.PlaintextExchange(ctx, q, TransportTCP, e.address)
 		}
-		return m, e.Transport, err
 	default:
-		return nil, e.Transport, ErrInvalidRequest
+		return directReply{}, ErrInvalidRequest
 	}
+	return reply, err
 }
 
 func validateResponse(q, r *externalDNS.Msg) error {
@@ -522,13 +534,14 @@ func matchesQuestionName(query, reply string, wire []byte) bool {
 	return err == nil && question.Name.String() == reply
 }
 
-func makeResult(q *Request, server string, t Transport, r *externalDNS.Msg) Result {
+func makeResult(q *Request, reply *directReply) Result {
+	r := reply.message
 	status := externalDNS.RcodeToString[r.Rcode]
 	if status == "" {
 		status = strconv.Itoa(int(r.Rcode))
 	}
 	result := Result{
-		Resolver: ResolverDirect, Server: &server, Transport: &t,
+		Resolver: ResolverDirect, Server: &reply.server, Transport: &reply.transport, HTTPVersion: reply.httpVersion,
 		QueryName: dnsutil.Fqdn(q.Name), QueryType: externalDNS.TypeToString[q.Type],
 		Status: &status, ID: &r.ID, Authoritative: &r.Authoritative,
 		Truncated: &r.Truncated, RecursionAvailable: &r.RecursionAvailable,
@@ -636,47 +649,50 @@ func contextError(ctx context.Context, err error) error {
 	return err
 }
 
-func exchangeHTTPS(ctx context.Context, q *externalDNS.Msg, e Endpoint, c *tls.Config) (_ *externalDNS.Msg, retErr error) {
+func exchangeHTTPS(ctx context.Context, q *externalDNS.Msg, e Endpoint, request *Request) (_ *externalDNS.Msg, _ string, retErr error) {
 	if err := q.Pack(); err != nil {
-		return nil, fmt.Errorf("pack DNS-over-HTTPS query: %w", err)
+		return nil, "", fmt.Errorf("pack DNS-over-HTTPS query: %w", err)
 	}
 	u := *e.dohURL
 	u.Host = e.address
-	config, err := tlsConfig(e, c)
+	config, err := tlsConfig(e, request.TLSConfig)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	tr := netconn.WithEnvironmentProxy(&http.Transport{TLSClientConfig: config, ForceAttemptHTTP2: true})
-	defer tr.CloseIdleConnections()
+	tr, err := httpclient.New(ctx, httpclient.Options{Mode: request.HTTPMode, TLSConfig: config})
+	if err != nil {
+		return nil, "", fmt.Errorf("configure DNS-over-HTTPS transport: %w", err)
+	}
+	defer func() { retErr = errors.Join(retErr, tr.Close()) }()
 	client := &http.Client{Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.String(), bytes.NewReader(q.Data))
 	if err != nil {
-		return nil, fmt.Errorf("create DNS-over-HTTPS request: %w", err)
+		return nil, "", fmt.Errorf("create DNS-over-HTTPS request: %w", err)
 	}
 	req.Header.Set("Content-Type", dnsMessageMediaType)
 	req.Header.Set("Accept", dnsMessageMediaType)
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("send DNS-over-HTTPS request: %w", err)
+		return nil, "", fmt.Errorf("send DNS-over-HTTPS request: %w", err)
 	}
 	defer func() { retErr = errors.Join(retErr, resp.Body.Close()) }()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("%w: HTTP %d", errDoHStatus, resp.StatusCode)
+		return nil, "", fmt.Errorf("%w: HTTP %d", errDoHStatus, resp.StatusCode)
 	}
 	mt, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type"))
 	if err != nil || mt != dnsMessageMediaType {
-		return nil, errDoHContentType
+		return nil, "", errDoHContentType
 	}
 	wire, err := io.ReadAll(io.LimitReader(resp.Body, externalDNS.MaxMsgSize+1))
 	if err != nil {
-		return nil, fmt.Errorf("read DNS-over-HTTPS response: %w", err)
+		return nil, "", fmt.Errorf("read DNS-over-HTTPS response: %w", err)
 	}
 	if len(wire) > externalDNS.MaxMsgSize {
-		return nil, errDoHResponseTooLarge
+		return nil, "", errDoHResponseTooLarge
 	}
 	m := &externalDNS.Msg{Data: wire}
 	if err := m.Unpack(); err != nil {
-		return nil, fmt.Errorf("unpack DNS-over-HTTPS response: %w", err)
+		return nil, "", fmt.Errorf("unpack DNS-over-HTTPS response: %w", err)
 	}
 	if age := dohResponseAge(resp.Header.Values("Age")); age > 0 {
 		for _, answer := range m.Answer {
@@ -684,7 +700,7 @@ func exchangeHTTPS(ctx context.Context, q *externalDNS.Msg, e Endpoint, c *tls.C
 			header.TTL -= min(header.TTL, age)
 		}
 	}
-	return m, nil
+	return m, resp.Proto, nil
 }
 
 // RFC 9111 §§1.2.2 and 5.1 use the first list member, ignore invalid ages,

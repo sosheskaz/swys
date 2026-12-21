@@ -66,6 +66,7 @@ func TestResolveValidatesTypedRequestsIndependently(t *testing.T) {
 
 	port := uint16(53)
 	udpEndpoint := mustEndpoint(t, "udp://192.0.2.1")
+	httpsEndpoint := mustEndpoint(t, "https://192.0.2.1")
 	tlsConfig := &tls.Config{MinVersion: tls.VersionTLS12}
 	tests := []struct {
 		request dnsquery.Request
@@ -85,6 +86,14 @@ func TestResolveValidatesTypedRequestsIndependently(t *testing.T) {
 		{name: "system TLS", request: dnsquery.Request{
 			Resolver: dnsquery.ResolverSystem, Lookup: "example.test", Name: "example.test",
 			Type: externalDNS.TypeA, TLSConfig: tlsConfig,
+		}},
+		{name: "unknown HTTP mode", request: dnsquery.Request{
+			Resolver: dnsquery.ResolverDirect, Endpoint: &httpsEndpoint, Lookup: "example.test",
+			Name: "example.test", Type: externalDNS.TypeA, TLSConfig: tlsConfig, HTTPMode: "invalid",
+		}},
+		{name: "plaintext HTTP mode", request: dnsquery.Request{
+			Resolver: dnsquery.ResolverDirect, Endpoint: &udpEndpoint,
+			Lookup: "example.test", Name: "example.test", Type: externalDNS.TypeA, HTTPMode: "3",
 		}},
 		{name: "plaintext TLS", request: dnsquery.Request{
 			Resolver: dnsquery.ResolverDirect, Endpoint: &udpEndpoint,
