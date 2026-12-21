@@ -262,6 +262,30 @@ func TestFullAutoSkipsLocalNames(t *testing.T) {
 	})
 }
 
+func TestFullAutoDNSAnswerIgnoresLiteralOverride(t *testing.T) {
+	t.Parallel()
+	server := httptest.NewTLSServer(http.NotFoundHandler())
+	t.Cleanup(server.Close)
+	target := netip.MustParseAddrPort(server.Listener.Addr().String())
+	// Only a URL with this literal IP should match the override.
+	overrides, err := netconn.ParseResolves([]string{target.String() + ":127.0.0.2"})
+	require.NoError(t, err)
+	transport := fullAutoTransport{
+		options:  &httpOptions{httpVersion: httpVersionFullAuto},
+		prepared: &httpPreparedRequest{resolver: overrides},
+	}
+	client, ok := server.Client().Transport.(*http.Transport)
+	require.True(t, ok)
+	config := client.TLSClientConfig.Clone()
+	config.ServerName = target.Addr().String()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	authority := net.JoinHostPort("origin.test", strconv.Itoa(int(target.Port())))
+	route, err := transport.tcpRoute(ctx, authority, config, []netip.AddrPort{target})
+	require.NoError(t, err)
+	require.NoError(t, route.close())
+}
+
 func TestFullAutoFallsBackDuringStalledTLS(t *testing.T) {
 	t.Parallel()
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -281,12 +305,10 @@ func TestFullAutoFallsBackDuringStalledTLS(t *testing.T) {
 	config := configured.TLSClientConfig.Clone()
 	config.ServerName = localhost.Addr().String()
 	transport := fullAutoTransport{options: &httpOptions{httpVersion: httpVersionFullAuto}, prepared: &httpPreparedRequest{}}
-	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
-	defer cancel()
-	ips := []netip.AddrPort{other, localhost}
-	route, err := transport.tcpRoute(ctx, net.JoinHostPort("test.invalid", strconv.Itoa(int(localhost.Port()))), config, ips)
-	require.NoError(t, err)
-	require.NoError(t, route.close())
+	authority := net.JoinHostPort("test.invalid", strconv.Itoa(int(localhost.Port())))
+	traceFullAutoFamilyRace(t, authority, func(ctx context.Context) (*negotiatedRoute, error) {
+		return transport.tcpRoute(ctx, authority, config, []netip.AddrPort{other, localhost})
+	})
 }
 
 func TestFullAutoAddressFamilyTiming(t *testing.T) {
@@ -355,15 +377,27 @@ func TestFullAutoQUICFamilyTrace(t *testing.T) {
 	require.True(t, ok)
 	config := transport.TLSClientConfig.Clone()
 	config.ServerName = "127.0.0.1"
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+udp.LocalAddr().String(), http.NoBody)
-	require.NoError(t, err)
 	targets := []netip.AddrPort{netip.MustParseAddrPort(stalled.LocalAddr().String()), netip.MustParseAddrPort(udp.LocalAddr().String())}
 	full := fullAutoTransport{options: &httpOptions{httpVersion: httpVersionFullAuto}, prepared: &httpPreparedRequest{}}
+	address := udp.LocalAddr().String()
+	view := traceFullAutoFamilyRace(t, address, func(ctx context.Context) (*negotiatedRoute, error) {
+		return full.quicRoute(ctx, address, config, targets)
+	})
+	require.NotNil(t, view.TLS)
+	assert.True(t, view.TLS.Verified)
+	assert.Equal(t, "h3", view.TLS.ALPN)
+	assert.NotEmpty(t, view.TLS.Handshake)
+}
+
+func traceFullAutoFamilyRace(t *testing.T, address string, dial routeDial) httpTraceView {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+address, http.NoBody)
+	require.NoError(t, err)
 	trace := newHTTPTrace()
 	response, err := trace.roundTrip(req, httpRoundTripperFunc(func(r *http.Request) (*http.Response, error) {
-		route, err := full.quicRoute(r.Context(), r.URL.Host, config, targets)
+		route, err := dial(r.Context())
 		if err != nil {
 			return nil, err
 		}
@@ -372,12 +406,19 @@ func TestFullAutoQUICFamilyTrace(t *testing.T) {
 	}))
 	require.NoError(t, err)
 	require.NoError(t, response.Body.Close())
-	view := trace.views()[0]
+	views := trace.views()
+	require.Len(t, views, 1)
+	view := views[0]
 	require.Len(t, view.Attempts, 2)
 	assert.False(t, view.Attempts[0].Selected)
 	assert.True(t, view.Attempts[1].Selected)
-	require.NotNil(t, view.TLS)
-	assert.True(t, view.TLS.Verified)
-	assert.Equal(t, "h3", view.TLS.ALPN)
-	assert.NotEmpty(t, view.TLS.Handshake)
+
+	// Serial fallback could also succeed within the deadline. The second
+	// handshake must start while the first is still waiting for a reply.
+	trace.mu.Lock()
+	defer trace.mu.Unlock()
+	attempts := trace.hops[0].connectAttempts
+	require.NotZero(t, attempts[0].tlsStart)
+	assert.WithinRange(t, attempts[1].tlsStart, attempts[0].tlsStart, attempts[0].tlsDone)
+	return view
 }

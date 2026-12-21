@@ -287,6 +287,10 @@ func (trace *httpTrace) views() []httpTraceView {
 				Handshake:    elapsed(hop.tlsStart, firstNonZero(hop.tlsDone, hop.firstByte, hop.end)),
 				Certificates: certificates,
 			}
+		} else if selected != nil && !selected.tlsDone.IsZero() {
+			// A failed handshake still has a measured duration, even when
+			// no session established a TLS version or peer identity.
+			view.TLS = &httpTraceTLSView{Handshake: elapsed(selected.tlsStart, selected.tlsDone)}
 		}
 		views = append(views, view)
 	}
