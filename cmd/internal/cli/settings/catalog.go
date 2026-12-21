@@ -221,12 +221,21 @@ func (m *Manager) editPath(cmd *cobra.Command) (string, error) {
 	return m.Path(cmd)
 }
 
+func configWriter(cmd *cobra.Command) config.Writer {
+	return config.Writer{OnWait: func() error {
+		if _, err := fmt.Fprintln(cmd.ErrOrStderr(), "swys: waiting for the configuration writer lock (Ctrl-C to cancel)"); err != nil {
+			return fmt.Errorf("report configuration lock wait: %w", err)
+		}
+		return nil
+	}}
+}
+
 func (m *Manager) update(cmd *cobra.Command, b binding, value any) error {
 	path, err := m.editPath(cmd)
 	if err != nil {
 		return err
 	}
-	return config.Update(cmd.Context(), path, value != nil, func(data []byte) ([]byte, error) {
+	return configWriter(cmd).Update(cmd.Context(), path, value != nil, func(data []byte) ([]byte, error) {
 		if _, decodeErr := config.Decode(data); decodeErr != nil {
 			return nil, decodeErr
 		}

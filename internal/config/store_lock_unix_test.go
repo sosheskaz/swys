@@ -32,7 +32,7 @@ func TestWriterLockUsesWritableSidecarAcrossAliases(t *testing.T) {
 	require.NoFileExists(t, path)
 
 	// NFS emulates an exclusive flock via a write lock on a regular file.
-	lock, err := lockTarget(t.Context(), target)
+	lock, err := Writer{}.lockTarget(t.Context(), target)
 	require.NoError(t, err)
 	defer func() { assert.NoError(t, lock.Close()) }()
 	info, err := lock.Stat()
@@ -143,7 +143,7 @@ func TestWriterLockReplacedDuringEdit(t *testing.T) {
 func TestWriterLockScopesUnrelatedConfigurations(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	first, err := lockTarget(t.Context(), filepath.Join(dir, "first.toml"))
+	first, err := Writer{}.lockTarget(t.Context(), filepath.Join(dir, "first.toml"))
 	require.NoError(t, err)
 	require.NoError(t, first.Close())
 	// An inaccessible lock for another user's configuration in a shared

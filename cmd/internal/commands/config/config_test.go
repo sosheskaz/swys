@@ -1,19 +1,43 @@
 package config_test
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
 	"strconv"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/sosheskaz/swys/cmd"
 	"github.com/sosheskaz/swys/cmd/internal/testcmd"
+	"github.com/sosheskaz/swys/internal/config"
 )
+
+func TestWaitingWriterReportsContentionOnce(t *testing.T) {
+	t.Parallel()
+	file := filepath.Join(t.TempDir(), "config.toml")
+	require.NoError(t, os.WriteFile(file, []byte("http.timeout = '1s'\n"), 0o600))
+	err := config.Update(t.Context(), file, false, func(original []byte) ([]byte, error) {
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+			defer cancel()
+			root := cmd.NewCommandWithoutConfig()
+			root.SetContext(ctx)
+			stdout, stderr, err := testcmd.RunStreams(t, root, nil, "--config", file, "config", "set", "http.timeout", "5s")
+			require.ErrorIs(t, err, context.DeadlineExceeded)
+			require.Empty(t, stdout)
+			require.Equal(t, "swys: waiting for the configuration writer lock (Ctrl-C to cancel)\n", string(stderr))
+		})
+		return original, nil
+	})
+	require.NoError(t, err)
+}
 
 func TestListAndGetReportTheSameResolvedSetting(t *testing.T) {
 	t.Parallel()

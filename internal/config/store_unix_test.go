@@ -71,6 +71,37 @@ func TestConfigRejectsFIFOBeforeReading(t *testing.T) {
 	require.ErrorIs(t, err, errSpecialFile)
 }
 
+func TestMissingConfigParentResolvesLinksBeforeDotDot(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	child := filepath.Join(dir, "actual", "child")
+	require.NoError(t, os.MkdirAll(child, 0o700))
+	require.NoError(t, os.Symlink(child, filepath.Join(dir, "link")))
+	// Keep the literal .. so the OS, not filepath.Join, resolves the link.
+	path := dir + "/link/../missing/config.toml"
+	err := Update(t.Context(), path, true, func([]byte) ([]byte, error) { return []byte("a = 1"), nil })
+	require.NoError(t, err)
+	require.NoDirExists(t, filepath.Join(dir, "missing"))
+	data, err := Read(path)
+	require.NoError(t, err)
+	require.Equal(t, "a = 1", string(data))
+}
+
+func TestMissingConfigDirectoryCannotBecomeAFile(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	for _, suffix := range []string{"/missing/", "/missing/.", "/missing/../config.toml"} {
+		err := Update(t.Context(), dir+suffix, true, func([]byte) ([]byte, error) {
+			t.Error("unexpected edit for directory path", suffix)
+			return []byte("a = 1"), nil
+		})
+		require.Error(t, err, suffix)
+	}
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	require.Empty(t, entries)
+}
+
 func TestUpdateRefusesToSplitHardLinks(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()

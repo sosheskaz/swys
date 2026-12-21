@@ -253,9 +253,10 @@ changed, SwYS reports where to recover your edits.
 Reads never take the writer lock. `set` and `unset` always lock, and `edit`
 holds the lock throughout the editor session by default. An empty lock file
 stays beside the target between writes. Use `swys config edit --lock=false`
-to opt out for one session, or set `config.edit.lock` or
-`SWYS_CONFIG_EDIT_LOCK` to change the default. SwYS still checks for
-conflicting changes before saving.
+to let other writers proceed while the editor is open, or set
+`config.edit.lock` or `SWYS_CONFIG_EDIT_LOCK` to change the default.
+SwYS always locks the final conflict check and save. A waiting writer
+prints one notice to stderr. Press Ctrl-C to cancel the wait.
 
 You can also edit the TOML directly. Use the canonical command path as the
 table name and the long flag name as the key.

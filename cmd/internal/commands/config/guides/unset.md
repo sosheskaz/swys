@@ -9,7 +9,8 @@ swys --config ./demo.toml config unset http.timeout
 swys --config ./demo.toml config get http.timeout --explain
 ```
 
-The command is silent on success. It removes the description immediately above
+The command prints one message to stderr if it has to wait for a writer.
+Press Ctrl-C to cancel the wait. SwYS removes the description immediately above
 the key only if it still matches the current generated comment. Edited comments
 remain. Environment overrides are unaffected.
 

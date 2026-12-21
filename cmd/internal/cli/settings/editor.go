@@ -23,7 +23,7 @@ func (m *Manager) Edit(cmd *cobra.Command, editor func(string) error) error {
 	if err != nil {
 		return err
 	}
-	err = config.EditDraft(cmd.Context(), path, lock, editor, func(data []byte) error {
+	err = configWriter(cmd).EditDraft(cmd.Context(), path, lock, editor, func(data []byte) error {
 		file, err := config.Decode(data)
 		if err != nil {
 			return err

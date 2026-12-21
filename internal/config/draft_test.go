@@ -67,6 +67,54 @@ func TestEditDraftKeepsOriginalReadableAndLocksWriters(t *testing.T) {
 	assert.NoDirExists(t, filepath.Dir(draft))
 }
 
+func TestUnlockedDraftWaitsForWriterBeforeSaving(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "config.toml")
+	require.NoError(t, os.WriteFile(path, []byte("a = 1"), 0o600))
+	err := Update(t.Context(), path, false, func(old []byte) ([]byte, error) {
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 25*time.Millisecond)
+			defer cancel()
+			var draft string
+			err := EditDraft(ctx, path, false, func(name string) error {
+				draft = name
+				t.Cleanup(func() { assert.NoError(t, os.RemoveAll(filepath.Dir(name))) })
+				require.NoError(t, os.WriteFile(name, []byte("a = 2"), 0o600))
+				return nil
+			}, func([]byte) error { return nil })
+			require.NotEmpty(t, draft, "the editor should run before acquiring the lock")
+			require.ErrorIs(t, err, context.DeadlineExceeded)
+			require.ErrorContains(t, err, draft)
+			saved, readErr := Read(draft)
+			require.NoError(t, readErr)
+			require.Equal(t, "a = 2", string(saved))
+		})
+		return old, nil
+	})
+	require.NoError(t, err)
+	saved, err := Read(path)
+	require.NoError(t, err)
+	require.Equal(t, "a = 1", string(saved))
+}
+
+func TestUnlockedDraftCreatesDirectoriesOnlyOnSave(t *testing.T) {
+	t.Parallel()
+	parent := filepath.Join(t.TempDir(), "missing")
+	path := filepath.Join(parent, "nested", "config.toml")
+	err := EditDraft(t.Context(), path, false, func(string) error { return nil }, func([]byte) error { return nil })
+	require.NoError(t, err)
+	require.NoDirExists(t, parent)
+	err = EditDraft(t.Context(), path, false, func(name string) error {
+		require.NoDirExists(t, parent)
+		require.NoError(t, os.WriteFile(name, []byte("a = 1"), 0o600))
+		return nil
+	}, func([]byte) error { return nil })
+	require.NoError(t, err)
+	saved, err := Read(path)
+	require.NoError(t, err)
+	require.Equal(t, "a = 1", string(saved))
+}
+
 func TestEditDraftUnlockedPreservesConcurrentSave(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
