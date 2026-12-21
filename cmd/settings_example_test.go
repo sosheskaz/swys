@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -149,4 +150,22 @@ func TestExampleConfigurableFlagHelp(t *testing.T) {
 	require.Contains(t, run("hash", "sha256"), "SWYS_HASH_SHA256_ENCODING (inherits SWYS_GLOBAL_ENCODING)")
 	require.Regexp(t, `--lock[^\n]*\(default true\)\n +Config: config\.edit\.lock\n +Env: +SWYS_CONFIG_EDIT_LOCK`, run("config", "edit"))
 	require.NotContains(t, run("config", "list"), "SWYS_CONFIG_LIST_FORMAT")
+}
+
+func TestExampleHTTP3HintScope(t *testing.T) {
+	t.Parallel()
+	file := filepath.Join(t.TempDir(), "config.toml")
+	run := func(args ...string) string {
+		t.Helper()
+		out, _, err := testcmd.RunStreams(t, cmd.NewCommandWithoutConfig(), nil, append([]string{"--config", file, "config"}, args...)...)
+		require.NoError(t, err)
+		return strings.TrimSpace(string(out))
+	}
+	run("set", "network.http3-dns-hint", "true")
+	require.Equal(t, "true", run("get", "crpc.http3-dns-hint"))
+	require.Equal(t, "false", run("get", "dns.http3-dns-hint"))
+	run("set", "dns.http3-dns-hint", "true")
+	run("set", "crpc.http3-dns-hint", "false")
+	require.Equal(t, "true", run("get", "dns.http3-dns-hint"))
+	require.Equal(t, "false", run("get", "crpc.http3-dns-hint"))
 }

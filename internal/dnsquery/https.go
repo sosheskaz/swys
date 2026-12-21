@@ -9,7 +9,20 @@ import (
 	"codeberg.org/miekg/dns/dnsutil"
 	"codeberg.org/miekg/dns/svcb"
 	"codeberg.org/miekg/dns/svcb/svcbutil"
+
+	"github.com/sosheskaz/swys/internal/httpclient"
 )
+
+// HTTP3Hint returns an optional lookup for the HTTPS transport's origin.
+// The caller's payload, including any DNS question in it, is never consulted.
+func HTTP3Hint(enabled bool, deps Dependencies) httpclient.HintLookup {
+	if !enabled {
+		return nil
+	}
+	return func(ctx context.Context, host string, port uint16) (bool, error) {
+		return AdvertisesHTTP3(ctx, host, port, deps)
+	}
+}
 
 // AdvertisesHTTP3 reports whether a DNS HTTPS record advertises h3 at the
 // original host and port. This is a timing hint only. It never follows aliases,

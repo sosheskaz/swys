@@ -120,7 +120,8 @@ func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	return t.base.RoundTrip(req) //nolint:wrapcheck // Preserve transport errors.
 }
 
-// Close releases pools after callers finish using all responses.
+// Close releases pools. Call it after all RoundTrip calls have returned
+// and their response bodies have been closed.
 func (t *Transport) Close() error { return t.close() }
 
 // ValidateRoute rejects endpoints and proxies that cannot honor the selected version.

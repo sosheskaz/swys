@@ -2,6 +2,7 @@ package crpc_test
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/pem"
 	"net"
 	"net/http"
@@ -50,6 +51,7 @@ func TestCRPCRejectsIncompatibleHTTPBeforeContact(t *testing.T) {
 		{"reflected unary", []string{server.URL + echoMethod, "--reflect", "--http", "1.1"}},
 		{"explicit bidi", []string{server.URL + echoMethod, "--stream", "bidi", "--http", "1.1"}},
 		{"inferred bidi", []string{server.URL, elizaService + "/Converse", "--protoset", protoset, "--http", "1.1"}},
+		{"offline hint", []string{"--protoset", protoset, "--http3-dns-hint"}},
 		{"offline discovery", []string{"--protoset", protoset, "--http", "2"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -102,6 +104,10 @@ func TestCRPCCompletionUsesConfiguredHTTP(t *testing.T) {
 	complete := configuredHTTPCompletion(t, "network.http='3'\ncrpc.timeout='unrelated invalid value'")
 	methods := func(args ...string) string { return complete(append(args, elizaService+"/")...) }
 	assert.Contains(t, methods(url, "--ca", ca), elizaService+"/Say")
+	// The completion probe consumes only the mode, never the hint preference.
+	t.Setenv("SWYS_NETWORK_HTTP", "fullauto")
+	t.Setenv("SWYS_CRPC_HTTP3_DNS_HINT", "invalid")
+	assert.Contains(t, methods(url, "--ca", ca, "--http3-dns-hint"), elizaService+"/Say")
 	t.Setenv("SWYS_CRPC_HTTP", "1.1")
 	assert.NotContains(t, methods(url, "--ca", ca), elizaService+"/Say")
 	assert.Contains(t, methods(url, "--ca", ca, "--http", "3"), elizaService+"/Say")
@@ -188,4 +194,31 @@ func serveHTTP3(t *testing.T, handler http.Handler) (string, string) {
 		assert.ErrorIs(t, <-done, http.ErrServerClosed)
 	})
 	return "https://" + socket.LocalAddr().String(), ca
+}
+
+func TestCRPCFullAutoReflectionExcludesHTTP11(t *testing.T) {
+	t.Parallel()
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Error("sent reflection over HTTP/1.1")
+	}))
+	// No ALPN would permit HTTP/1.1 on a regular call. Reflection must
+	// reject this handshake even when the other candidate fails.
+	offered := make(chan []string, 1)
+	server.TLS = &tls.Config{MinVersion: tls.VersionTLS12, NextProtos: []string{}, GetConfigForClient: func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
+		select {
+		case offered <- hello.SupportedProtos:
+		default:
+		}
+		return nil, nil //nolint:nilnil // Use the server’s original TLS configuration.
+	}}
+	server.StartTLS()
+	t.Cleanup(server.Close)
+	_, _, err := run(t, nil, "crpc", server.URL, "--http", "fullauto", "--insecure-no-verify", "--connect-timeout", "1s")
+	require.Error(t, err)
+	select {
+	case protocols := <-offered:
+		require.Equal(t, []string{"h2"}, protocols)
+	default:
+		t.Fatal("missing TCP handshake")
+	}
 }

@@ -82,6 +82,7 @@ type Request struct { //nolint:govet // Field order follows request semantics an
 	Name           string
 	Type           uint16
 	TLSConfig      *tls.Config
+	HTTP3DNSHint   bool
 	HTTPMode       string // Only for DNS over HTTPS. Empty uses automatic TCP negotiation.
 }
 
@@ -486,7 +487,7 @@ func exchange(ctx context.Context, q *externalDNS.Msg, e Endpoint, r *Request, d
 	case TransportTLS:
 		reply.message, err = exchangeTLS(ctx, q, e, r.TLSConfig)
 	case TransportHTTPS:
-		reply.message, reply.httpVersion, err = exchangeHTTPS(ctx, q, e, r)
+		reply.message, reply.httpVersion, err = exchangeHTTPS(ctx, q, e, r, deps)
 	case TransportUDP, TransportTCP:
 		if deps.PlaintextExchange == nil {
 			return directReply{}, ErrResolverUnavailable
@@ -696,7 +697,7 @@ func contextError(ctx context.Context, err error) error {
 	return err
 }
 
-func exchangeHTTPS(ctx context.Context, q *externalDNS.Msg, e Endpoint, request *Request) (_ *externalDNS.Msg, _ string, retErr error) {
+func exchangeHTTPS(ctx context.Context, q *externalDNS.Msg, e Endpoint, request *Request, deps Dependencies) (_ *externalDNS.Msg, _ string, retErr error) {
 	query, err := packWire(q, "DNS-over-HTTPS query")
 	if err != nil {
 		return nil, "", err
@@ -707,7 +708,7 @@ func exchangeHTTPS(ctx context.Context, q *externalDNS.Msg, e Endpoint, request 
 	if err != nil {
 		return nil, "", err
 	}
-	tr, err := httpclient.New(ctx, httpclient.Options{Mode: request.HTTPMode, TLSConfig: config})
+	tr, err := httpclient.New(ctx, httpclient.Options{Mode: request.HTTPMode, TLSConfig: config, Hint: HTTP3Hint(request.HTTP3DNSHint, deps)})
 	if err != nil {
 		return nil, "", fmt.Errorf("configure DNS-over-HTTPS transport: %w", err)
 	}
