@@ -20,7 +20,9 @@ changed. An unchanged draft leaves the file alone.
 
 If the editor fails, validation fails or another program changes the original
 file, SwYS keeps your changed draft and reports its path. Open that copy to
-recover your changes. Review the current file before trying again.
+recover your changes. If the editor stopped partway through saving, check
+the reported draft directory for backup or temporary files. Review the
+current file before trying again.
 
 ## Coordinate writers
 

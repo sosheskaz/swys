@@ -181,3 +181,25 @@ func TestEditDraftRejectsUnsafeSaves(t *testing.T) {
 		})
 	}
 }
+
+func TestEditDraftRecoversInterruptedRename(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "config.toml")
+	require.NoError(t, os.WriteFile(path, []byte("a = 1"), 0o600))
+	var draft string
+	err := EditDraft(t.Context(), path, true, func(name string) error {
+		draft = name
+		t.Cleanup(func() { assert.NoError(t, os.RemoveAll(filepath.Dir(name))) })
+		require.NoError(t, os.WriteFile(name+".new", []byte("a = 2"), 0o600))
+		require.NoError(t, os.Rename(name, name+".old"))
+		return fs.ErrPermission
+	}, func([]byte) error { t.Error("unexpected validation"); return nil })
+	require.ErrorIs(t, err, fs.ErrPermission)
+	data, readErr := Read(draft + ".new")
+	require.NoError(t, readErr)
+	require.Equal(t, "a = 2", string(data))
+	require.ErrorContains(t, err, "retained at "+filepath.Dir(draft))
+	data, readErr = Read(path)
+	require.NoError(t, readErr)
+	require.Equal(t, "a = 1", string(data))
+}

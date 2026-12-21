@@ -90,10 +90,22 @@ func (d *editDraft) finish(err error) error {
 	if d.name == "" {
 		return err
 	}
-	if err != nil && d.changed && !errors.Is(err, ErrCommitted) {
-		return errors.Join(err, RetainedDraftError(d.name))
+	dir := filepath.Dir(d.name)
+	if err != nil && !errors.Is(err, ErrCommitted) {
+		if d.changed {
+			return errors.Join(err, RetainedDraftError(d.name))
+		}
+		// A failed rename-save can leave the only copy of an edit in a
+		// sibling file. Remove the unchanged seed and only an empty directory.
+		if removeErr := os.Remove(d.name); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+			return errors.Join(err, removeErr, RetainedDraftError(dir))
+		}
+		if removeErr := os.Remove(dir); removeErr != nil {
+			return errors.Join(err, removeErr, RetainedDraftError(dir))
+		}
+		return err
 	}
-	if cleanupErr := os.RemoveAll(filepath.Dir(d.name)); cleanupErr != nil {
+	if cleanupErr := os.RemoveAll(dir); cleanupErr != nil {
 		if err == nil && d.changed {
 			err = ErrCommitted
 		}

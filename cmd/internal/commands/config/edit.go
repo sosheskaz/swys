@@ -11,7 +11,6 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/sosheskaz/swys/cmd/internal/cli/argv"
 	"github.com/sosheskaz/swys/cmd/internal/cli/commandio"
 	"github.com/sosheskaz/swys/cmd/internal/cli/settings"
 )
@@ -55,7 +54,7 @@ func newEdit(lifecycle *commandio.Lifecycle) *cobra.Command {
 func editorArgs() ([]string, error) {
 	for _, name := range []string{"VISUAL", "EDITOR"} {
 		if value := strings.TrimSpace(os.Getenv(name)); value != "" {
-			args, err := argv.Parse(value)
+			args, err := parseEditor(value)
 			if err != nil {
 				return nil, fmt.Errorf("invalid %s: %w", name, err)
 			}

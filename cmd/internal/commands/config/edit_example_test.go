@@ -128,7 +128,11 @@ func editorCommand(t *testing.T) string {
 	for _, name := range []string{"TMPDIR", "TEMP", "TMP"} {
 		t.Setenv(name, dir)
 	}
-	return strconv.Quote(executable) + ` -test.run=^TestConfigEditorProcess$ -- swys-config-editor --literal "$SWYS_CONFIG_EDIT_LOCK value"`
+	quoted := strconv.Quote(executable)
+	if runtime.GOOS == "windows" {
+		quoted = `"` + executable + `"`
+	}
+	return quoted + ` -test.run=^TestConfigEditorProcess$ -- swys-config-editor --literal "$SWYS_CONFIG_EDIT_LOCK value"`
 }
 
 func TestConfigEditorProcess(t *testing.T) { //nolint:paralleltest // the subprocess exits after writing its draft
