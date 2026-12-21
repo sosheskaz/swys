@@ -8,13 +8,11 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
-	"strings"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/spf13/cobra"
 
+	"github.com/sosheskaz/swys/cmd/internal/cli/argv"
 	"github.com/sosheskaz/swys/cmd/internal/cli/interrupt"
 )
 
@@ -126,114 +124,10 @@ func warnAndWriteGuide(command *cobra.Command, rendered []byte, pager string, st
 	return nil
 }
 
-type pagerQuoteMode uint8
-
-const (
-	pagerUnquoted pagerQuoteMode = iota
-	pagerSingleQuoted
-	pagerDoubleQuoted
-)
-
-type pagerParser struct {
-	arguments             []string
-	current               strings.Builder
-	mode                  pagerQuoteMode
-	escaped               bool
-	escapedInDoubleQuotes bool
-	started               bool
-}
-
 func parsePager(configuration string) ([]string, error) {
-	parser := pagerParser{}
-	for configuration != "" {
-		// Copy each character's source bytes rather than its decoded rune so
-		// argv keeps PAGER bytes that are not valid UTF-8.
-		character, size := utf8.DecodeRuneInString(configuration)
-		text := configuration[:size]
-		configuration = configuration[size:]
-		if parser.escaped {
-			parser.consumeEscaped(character, text)
-			continue
-		}
-		switch parser.mode {
-		case pagerUnquoted:
-			parser.consumeUnquoted(character, text)
-		case pagerSingleQuoted:
-			parser.consumeSingleQuoted(character, text)
-		case pagerDoubleQuoted:
-			parser.consumeDoubleQuoted(character, text)
-		}
+	arguments, err := argv.Parse(configuration)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %s", ErrInvalidPager, err.Error())
 	}
-	if parser.escaped {
-		return nil, fmt.Errorf("%w: trailing escape", ErrInvalidPager)
-	}
-	if parser.mode != pagerUnquoted {
-		return nil, fmt.Errorf("%w: unterminated quote", ErrInvalidPager)
-	}
-	if parser.started {
-		parser.flush()
-	}
-	if len(parser.arguments) == 0 || parser.arguments[0] == "" {
-		return nil, fmt.Errorf("%w: expected an executable", ErrInvalidPager)
-	}
-	return parser.arguments, nil
-}
-
-func (parser *pagerParser) consumeEscaped(character rune, text string) {
-	if parser.escapedInDoubleQuotes && character != '"' && character != '\\' {
-		parser.current.WriteByte('\\')
-	}
-	parser.current.WriteString(text)
-	parser.escaped = false
-	parser.escapedInDoubleQuotes = false
-	parser.started = true
-}
-
-func (parser *pagerParser) consumeUnquoted(character rune, text string) {
-	switch {
-	case character == '\\':
-		parser.escaped = true
-		parser.started = true
-	case character == '\'':
-		parser.mode = pagerSingleQuoted
-		parser.started = true
-	case character == '"':
-		parser.mode = pagerDoubleQuoted
-		parser.started = true
-	case unicode.IsSpace(character):
-		if parser.started {
-			parser.flush()
-		}
-	default:
-		parser.current.WriteString(text)
-		parser.started = true
-	}
-}
-
-func (parser *pagerParser) consumeSingleQuoted(character rune, text string) {
-	if character == '\'' {
-		parser.mode = pagerUnquoted
-		return
-	}
-	parser.current.WriteString(text)
-	parser.started = true
-}
-
-func (parser *pagerParser) consumeDoubleQuoted(character rune, text string) {
-	switch character {
-	case '"':
-		parser.mode = pagerUnquoted
-	case '\\':
-		parser.escaped = true
-		parser.escapedInDoubleQuotes = true
-	default:
-		parser.current.WriteString(text)
-		parser.started = true
-	}
-}
-
-func (parser *pagerParser) flush() {
-	parser.arguments = append(parser.arguments, parser.current.String())
-	parser.current.Reset()
-	parser.started = false
+	return arguments, nil
 }

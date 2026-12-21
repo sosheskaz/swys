@@ -211,14 +211,18 @@ func (m *Manager) Unset(cmd *cobra.Command, key string) error {
 	return m.update(cmd, b, nil)
 }
 
-func (m *Manager) update(cmd *cobra.Command, b binding, value any) error {
+func (m *Manager) editPath(cmd *cobra.Command) (string, error) {
 	if bypass(cmd) {
-		return fmt.Errorf("%w: cannot edit with --no-config", errInvalid)
+		return "", fmt.Errorf("%w: cannot edit with --no-config", errInvalid)
 	}
 	if !m.ambient && !cmd.Flag(configFlag).Changed {
-		return fmt.Errorf("%w: specify --config to edit a file", errInvalid)
+		return "", fmt.Errorf("%w: specify --config to edit a file", errInvalid)
 	}
-	path, err := m.Path(cmd)
+	return m.Path(cmd)
+}
+
+func (m *Manager) update(cmd *cobra.Command, b binding, value any) error {
+	path, err := m.editPath(cmd)
 	if err != nil {
 		return err
 	}

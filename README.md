@@ -241,8 +241,21 @@ as its source.
 Updates preserve surrounding comments and formatting. Inserting a key into a
 one-line inline table expands it using TOML 1.1. `unset` removes the setting
 and its unchanged generated description. Edits follow an existing symlink
-to its target and leave the link intact. Only `set` and `unset` take a lock.
-They leave an empty lock file beside the target to coordinate future edits.
+to its target and leave the link intact.
+
+Run `swys config edit` to edit several settings or repair a broken file.
+SwYS opens a private draft using `VISUAL`, then `EDITOR`, falling back to
+`vi` on Unix or `notepad.exe` on Windows. Use a command that waits for you
+to close the document, such as `code --wait`. On exit, SwYS validates the
+draft before replacing the file. If validation fails or the original
+changed, SwYS reports where to recover your edits.
+
+Reads never take the writer lock. `set` and `unset` always lock, and `edit`
+holds the lock throughout the editor session by default. An empty lock file
+stays beside the target between writes. Use `swys config edit --lock=false`
+to opt out for one session, or set `config.edit.lock` or
+`SWYS_CONFIG_EDIT_LOCK` to change the default. SwYS still checks for
+conflicting changes before saving.
 
 You can also edit the TOML directly. Use the canonical command path as the
 table name and the long flag name as the key.
@@ -310,7 +323,7 @@ otherwise `~/.config/swys/config.toml`. Windows uses
 `%AppData%\swys\config.toml`. SwYS skips a missing default file and never
 searches the working directory. `--config PATH` takes priority over
 `SWYS_CONFIG`. An explicitly selected file must exist unless you create it
-with `config set`.
+with `config set` or `config edit`.
 
 Malformed TOML, unknown keys and incorrect types can block normal commands.
 Run `swys config validate` to check all settings, including values that an

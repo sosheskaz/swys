@@ -185,7 +185,8 @@ func commandTreeViolations(root *cobra.Command) []string {
 				isAESKeyVerb := command.Name() == "aes" && command.Parent() == root &&
 					(child.Name() == "key-convert" || child.Name() == "key-inspect")
 				configLeaf := command.Parent() == root && command.Name() == "config"
-				configVerb := configLeaf && slices.Contains([]string{"get", "list", "path", "set", "unset", "validate"}, child.Name())
+				configAction := configLeaf && slices.Contains([]string{"edit", "set", "unset", "validate"}, child.Name())
+				configVerb := configAction || configLeaf && slices.Contains([]string{"get", "list", "path"}, child.Name())
 				if !configVerb && !verbs[child.Name()] && !isTransport && !isRootUtility && !isHashAlgorithm && !isAESKeyVerb {
 					violations = append(violations, fmt.Sprintf("leaf command %q is not an allowed verb", child.CommandPath()))
 				}
@@ -194,7 +195,7 @@ func commandTreeViolations(root *cobra.Command) []string {
 				document := command == root && child.Name() == "skill" && commandio.HasShape(child, "skill-document")
 				if configLeaf {
 					document = child.Name() == "path" && commandio.HasShape(child, "config-path") ||
-						slices.Contains([]string{"set", "unset", "validate"}, child.Name()) && commandio.HasShape(child, "config-action")
+						configAction && commandio.HasShape(child, "config-action")
 				}
 				switch {
 				case !binary && !structured && !document:

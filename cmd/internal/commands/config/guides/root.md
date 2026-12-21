@@ -21,6 +21,10 @@ The first write creates the file if needed. Each new setting gets a comment
 describing its purpose. To make a temporary change without writing a file, try
 **SWYS_HTTP_TIMEOUT** in your environment.
 
+To change several settings together or repair a broken file, run
+**swys config edit**. Save the private draft and exit the editor to
+validate your changes and apply them together.
+
 ## Understand precedence
 
 An explicit CLI flag wins. Next come the command and shared environment

@@ -5,17 +5,25 @@ package config
 // non-nil leaves include explicit false, zero and empty string settings. Durations
 // remain strings until a command needs them or the user requests full validation.
 type Config struct {
-	Global  Global  `toml:"global"`
-	Network Network `toml:"network"`
-	RPC     RPC     `toml:"rpc"`
-	AES     AES     `toml:"aes"`
-	Cert    Cert    `toml:"cert"`
-	CRPC    CRPC    `toml:"crpc"`
-	DNS     DNS     `toml:"dns"`
-	GRPC    GRPC    `toml:"grpc"`
-	Hash    Hash    `toml:"hash"`
-	HTTP    HTTP    `toml:"http"`
-	Net     Net     `toml:"net"`
+	Config  Management `toml:"config"`
+	Global  Global     `toml:"global"`
+	Network Network    `toml:"network"`
+	RPC     RPC        `toml:"rpc"`
+	AES     AES        `toml:"aes"`
+	Cert    Cert       `toml:"cert"`
+	CRPC    CRPC       `toml:"crpc"`
+	DNS     DNS        `toml:"dns"`
+	GRPC    GRPC       `toml:"grpc"`
+	Hash    Hash       `toml:"hash"`
+	HTTP    HTTP       `toml:"http"`
+	Net     Net        `toml:"net"`
+}
+
+// Management contains defaults for the config subcommands.
+type Management struct {
+	Edit struct {
+		Lock *bool `toml:"lock"`
+	} `toml:"edit"`
 }
 
 // Global holds defaults shared across command families.

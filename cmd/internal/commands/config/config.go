@@ -66,14 +66,15 @@ func NewCommand(lifecycle *commandio.Lifecycle) *cobra.Command {
 			return manager.Validate(cmd)
 		},
 	}
-	for _, action := range []*cobra.Command{set, unset, validate} {
+	edit := newEdit(lifecycle)
+	for _, action := range []*cobra.Command{set, unset, validate, edit} {
 		commandio.AddShape(action, "config-action")
 	}
-	group.AddCommand(path, newList(lifecycle), newGet(lifecycle), set, unset, validate)
-	// Only set and unset may write a file. In particular --output must never
-	// truncate the configuration during inspection or recovery.
+	group.AddCommand(path, newList(lifecycle), newGet(lifecycle), set, unset, validate, edit)
+	// Never let --output truncate the configuration during inspection or
+	// recovery. The editor also needs the original terminal descriptors.
 	for _, leaf := range group.Commands() {
-		lifecycle.Register(leaf, commandio.Behavior{})
+		lifecycle.Register(leaf, commandio.Behavior{SkipIO: leaf == edit})
 	}
 	if err := help.RegisterGuides(group, guides); err != nil {
 		panic(err)

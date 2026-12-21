@@ -36,9 +36,6 @@ func lockPath(target string) string {
 // regular file. Keep this inode across replacements and process exits:
 // unlinking the sidecar would strand waiters on the previous inode.
 func openLock(target string) (*os.File, error) {
-	if reservedLock(filepath.Base(target)) {
-		return nil, fmt.Errorf("reserved lock path %s: %w", target, fs.ErrInvalid)
-	}
 	name := lockPath(target)
 	info, err := os.Lstat(name)
 	if err == nil && !privateLock(info) {

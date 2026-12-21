@@ -25,9 +25,6 @@ func reservedLock(name string) bool {
 // A stable sidecar keeps later writers on the same lock after replacement.
 // Never unlink it, since a waiter may already have opened it.
 func openLock(target string) (*os.File, error) {
-	if reservedLock(filepath.Base(target)) {
-		return nil, fmt.Errorf("reserved lock path %s: %w", target, fs.ErrInvalid)
-	}
 	name := filepath.Join(filepath.Dir(target), lockFileName)
 	ptr, err := windows.UTF16PtrFromString(name)
 	if err != nil {

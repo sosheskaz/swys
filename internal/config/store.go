@@ -96,6 +96,10 @@ func readFile(path string) (snapshot, error) {
 // the resolved target only after a final check for external edits. A dangling
 // symlink is never replaced or used to create a file at an unexpected path.
 func Update(ctx context.Context, path string, create bool, edit func([]byte) ([]byte, error)) error {
+	return update(ctx, path, create, true, edit)
+}
+
+func update(ctx context.Context, path string, create, useLock bool, edit func([]byte) ([]byte, error)) error {
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("begin configuration edit: %w", err)
 	}
@@ -114,12 +118,20 @@ func Update(ctx context.Context, path string, create bool, edit func([]byte) ([]
 	if err != nil {
 		return err
 	}
-	lock, err := lockTarget(ctx, target)
-	if err != nil {
-		return fmt.Errorf("lock configuration %s: %w", target, err)
+	if reservedLock(filepath.Base(target)) {
+		return fmt.Errorf("reserved lock path %s: %w", target, fs.ErrInvalid)
 	}
-	committed, updateErr := updateLocked(ctx, lock, path, target, create, edit)
-	err = errors.Join(updateErr, lock.Close())
+	var lock *os.File
+	if useLock {
+		lock, err = lockTarget(ctx, target)
+		if err != nil {
+			return fmt.Errorf("lock configuration %s: %w", target, err)
+		}
+	}
+	committed, err := updateTarget(ctx, lock, path, target, create, edit)
+	if lock != nil {
+		err = errors.Join(err, lock.Close())
+	}
 	if err != nil && committed {
 		return errors.Join(ErrCommitted, err)
 	}
@@ -177,7 +189,7 @@ func lockTarget(ctx context.Context, target string) (*os.File, error) {
 	}
 }
 
-func updateLocked(ctx context.Context, lock *os.File, path, target string, create bool, edit func([]byte) ([]byte, error)) (bool, error) {
+func updateTarget(ctx context.Context, lock *os.File, path, target string, create bool, edit func([]byte) ([]byte, error)) (bool, error) {
 	resolved, err := resolveTarget(path, create)
 	if err != nil || resolved != target {
 		return false, errors.Join(ErrConflict, err)
@@ -215,8 +227,10 @@ func writeStage(ctx context.Context, lock, tmp *os.File, path, target string, ol
 	if err := old.check(path, target, linkInfo); err != nil {
 		return false, fmt.Errorf("%s: %w", path, err)
 	}
-	if err := checkLock(lock); err != nil {
-		return false, err
+	if lock != nil {
+		if err := checkLock(lock); err != nil {
+			return false, err
+		}
 	}
 	if err := ctx.Err(); err != nil {
 		return false, fmt.Errorf("before configuration commit: %w", err)

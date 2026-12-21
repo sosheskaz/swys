@@ -15,8 +15,9 @@ A new setting gets a descriptive comment. Adding a key to an inline table can
 expand it to multiple lines using TOML 1.1. Updating an existing value preserves
 its comments. An existing symlink continues to point at the updated file.
 
-Only **config set** and **config unset** acquire a lock. Reads never wait
-for this lock. SwYS leaves an empty file beside the resolved configuration
+**config set** and **config unset** always acquire a lock. **config edit**
+does so by default. Reads never acquire the lock.
+SwYS leaves an empty file beside the resolved configuration
 so writers keep using the same lock across edits. Its name starts with
 **.swys-config-** on Unix and is **.swys-config.lock** on Windows. On shared
 filesystems, coordination across machines requires remote locking support.
