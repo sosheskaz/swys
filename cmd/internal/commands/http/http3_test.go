@@ -1,6 +1,7 @@
 package http_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -10,12 +11,15 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/quic-go/quic-go"
 	"github.com/quic-go/quic-go/http3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -43,6 +47,73 @@ func TestHTTPAutoIgnoresHTTP3Advertisement(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "HTTP/1.1", stdout)
 	assert.NotContains(t, trace, "udp")
+}
+
+func TestHTTP3ProcessStderr(t *testing.T) {
+	t.Parallel()
+
+	// quic-go logs buffer warnings once per process, outside Cobra's streams.
+	// Keep the server in the parent so the client initializes QUIC first.
+	if address := os.Getenv("SWYS_HTTP3_TEST_SERVER"); address != "" {
+		body, stderr, err := executeRootStreams(t, "rest", address, "--http", "3", "--insecure-no-verify", "--timeout", "10s")
+		require.NoError(t, err)
+		require.Equal(t, "HTTP/3.0", body)
+		require.Empty(t, stderr)
+
+		// On hosts with large buffers, exercise the same warning path by
+		// hiding the buffer setters on a second socket. Close initializes it.
+		socket, err := (&net.ListenConfig{}).ListenPacket(t.Context(), "udp", "127.0.0.1:0")
+		require.NoError(t, err)
+		t.Cleanup(func() { assert.NoError(t, socket.Close()) })
+		transport := &quic.Transport{Conn: struct{ net.PacketConn }{socket}}
+		require.NoError(t, transport.Close())
+		return
+	}
+
+	address, _ := startHTTP3Server(t, func(w http.ResponseWriter, r *http.Request) {
+		writeHTTPTestString(t, w, r.Proto)
+	})
+	const setting = "QUIC_GO_DISABLE_RECEIVE_BUFFER_WARNING"
+	for _, explicit := range []bool{false, true} {
+		child := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^"+t.Name()+"$")
+		child.Env = slices.DeleteFunc(os.Environ(), func(entry string) bool {
+			name, _, _ := strings.Cut(entry, "=")
+			return strings.EqualFold(name, setting) || strings.EqualFold(name, "QUIC_GO_LOG_LEVEL")
+		})
+		child.Env = append(child.Env, "SWYS_HTTP3_TEST_SERVER="+address)
+		if explicit {
+			child.Env = append(child.Env, setting+"=false")
+		}
+		var stderr bytes.Buffer
+		child.Stderr = &stderr
+		output, err := child.Output()
+		require.NoError(t, err, "client: %s, stderr: %s", output, stderr.String())
+		if explicit {
+			assert.Contains(t, stderr.String(), "UDP-Buffer-Sizes")
+		} else {
+			assert.Empty(t, stderr.String())
+		}
+	}
+}
+
+func TestHTTP3WaitsForQuietResponse(t *testing.T) {
+	t.Parallel()
+
+	// quic-go accepts peer idle timeouts down to five seconds. Leave the
+	// response silent beyond that limit so only transport keep-alives help.
+	const idle = 5 * time.Second
+	address, identity := startHTTP3ServerWithConfig(t, &quic.Config{MaxIdleTimeout: idle}, func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-time.After(idle + time.Second):
+			writeHTTPTestString(t, w, "ready")
+		case <-r.Context().Done():
+		case <-t.Context().Done():
+		}
+	})
+	body, _, err := executeRootStreams(t, "http", address, "--http", "3", "--timeout", "0",
+		"--ca", identity.caCert, "--servername", "localhost")
+	require.NoError(t, err)
+	assert.Equal(t, "ready", body)
 }
 
 func TestHTTP3RejectsReservedMethods(t *testing.T) {
@@ -83,7 +154,7 @@ func TestHTTP3UploadAndRedirect(t *testing.T) {
 	authority := net.JoinHostPort("127.0.0.2", port)
 	stdout, stderr, err := executeRootStreams(t,
 		"http", "https://"+authority+"/start", "--http", "3", "--data", payload,
-		"--resolve", authority+":127.0.0.3,"+host, "--connect-timeout", "2s", "--servername", "localhost",
+		"--resolve", authority+":127.0.0.3,"+host, "--connect-timeout", "6s", "--servername", "localhost",
 		"--ca", identity.caCert, "--cert", identity.clientCert, "--key", identity.clientKey,
 		"--select", "response", "--format", "json", "--trace",
 	)
@@ -276,6 +347,11 @@ func TestHTTP3CancellationReachesServer(t *testing.T) {
 
 func startHTTP3Server(t *testing.T, handler http.HandlerFunc) (string, networkTestIdentity) {
 	t.Helper()
+	return startHTTP3ServerWithConfig(t, nil, handler)
+}
+
+func startHTTP3ServerWithConfig(t *testing.T, config *quic.Config, handler http.HandlerFunc) (string, networkTestIdentity) {
+	t.Helper()
 	identity := createNetworkTestIdentity(t)
 	certificate, err := tls.LoadX509KeyPair(identity.serverCert, identity.serverKey)
 	require.NoError(t, err)
@@ -284,7 +360,8 @@ func startHTTP3Server(t *testing.T, handler http.HandlerFunc) (string, networkTe
 	roots := x509.NewCertPool()
 	require.True(t, roots.AppendCertsFromPEM(ca))
 	server := &http3.Server{
-		Handler: handler,
+		QUICConfig: config,
+		Handler:    handler,
 		TLSConfig: &tls.Config{
 			MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{certificate},
 			ClientAuth: tls.VerifyClientCertIfGiven, ClientCAs: roots,

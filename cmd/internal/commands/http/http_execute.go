@@ -23,7 +23,7 @@ func (function httpRoundTripperFunc) RoundTrip(request *http.Request) (*http.Res
 }
 
 func executeHTTPRequest(cmd *cobra.Command, options *httpOptions, prepared *httpPreparedRequest) error {
-	if prepared == nil || prepared.request == nil {
+	if prepared == nil || prepared.request == nil || prepared.body == nil {
 		return fmt.Errorf("%w: request was not prepared", ErrInvalidFlags)
 	}
 
@@ -44,11 +44,7 @@ func executeHTTPRequest(cmd *cobra.Command, options *httpOptions, prepared *http
 		responseCloseErr = response.Body.Close()
 	}
 	stopCloseErr := stopBodyClose()
-	var requestCloseErr error
-	if prepared.body != nil {
-		requestCloseErr = prepared.body.Close()
-	}
-	return errors.Join(renderErr, responseCloseErr, stopCloseErr, requestCloseErr, closeRoutes())
+	return errors.Join(renderErr, responseCloseErr, stopCloseErr, prepared.body.Close(), closeRoutes())
 }
 
 func closeHTTPBodyOnCancellation(ctx context.Context, body io.Closer) func() error {

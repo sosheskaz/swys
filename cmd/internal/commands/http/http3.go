@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptrace"
 	"net/netip"
+	"os"
 	"strconv"
 	"time"
 
@@ -26,6 +27,14 @@ func reservedHTTP3Method(method string) bool {
 }
 
 func newHTTP3Routes(prepared *httpPreparedRequest, timeout time.Duration, disableCompression bool) (http.RoundTripper, func() error, error) {
+	// quic-go logs UDP buffer tuning warnings to process stderr, bypassing
+	// Cobra. Its only switch is process-wide, so preserve any explicit value.
+	const warningSetting = "QUIC_GO_DISABLE_RECEIVE_BUFFER_WARNING"
+	if _, set := os.LookupEnv(warningSetting); !set {
+		if err := os.Setenv(warningSetting, "true"); err != nil {
+			return nil, nil, fmt.Errorf("configure QUIC buffer warnings: %w", err)
+		}
+	}
 	socket, err := (&net.ListenConfig{}).ListenPacket(prepared.request.Context(), "udp", ":0")
 	if err != nil {
 		return nil, nil, fmt.Errorf("open HTTP/3 socket: %w", err)
@@ -34,14 +43,17 @@ func newHTTP3Routes(prepared *httpPreparedRequest, timeout time.Duration, disabl
 	client := &http3.Transport{
 		TLSClientConfig:    prepared.tlsConfig,
 		DisableCompression: disableCompression,
-		// Let the setup context expire first so callers consistently receive
-		// DeadlineExceeded. quic-go doubles this duration for its hard limit.
-		QUICConfig: &quic.Config{HandshakeIdleTimeout: 2 * min(timeout, math.MaxInt64/4)},
 		Dial: func(ctx context.Context, address string, tlsConfig *tls.Config, config *quic.Config) (*quic.Conn, error) {
 			if timeout > 0 {
 				var cancel context.CancelFunc
 				ctx, cancel = context.WithTimeout(ctx, timeout)
 				defer cancel()
+
+				// Preserve HTTP/3 defaults (including keep-alives) and avoid
+				// mutating the config shared by concurrent dials. Let the setup
+				// context expire first so callers receive DeadlineExceeded.
+				config = config.Clone()
+				config.HandshakeIdleTimeout = 2 * min(timeout, math.MaxInt64/4)
 			}
 			return dialHTTP3(ctx, transport, prepared.resolver, address, tlsConfig, config)
 		},
