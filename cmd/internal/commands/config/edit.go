@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/sosheskaz/swys/cmd/internal/cli/commandio"
+	"github.com/sosheskaz/swys/cmd/internal/cli/interrupt"
 	"github.com/sosheskaz/swys/cmd/internal/cli/settings"
 )
 
@@ -35,7 +36,10 @@ func newEdit(lifecycle *commandio.Lifecycle) *cobra.Command {
 				process.Stdout = cmd.OutOrStdout()
 				process.Stderr = cmd.ErrOrStderr()
 				if runtime.GOOS != "windows" {
-					// Give terminal editors a chance to restore the terminal.
+					// Unix terminal editors receive the same group SIGINT as
+					// SwYS. Let them handle it and restore the terminal on exit.
+					release := interrupt.ForegroundChild(cmd.Context())
+					defer release()
 					process.Cancel = func() error { return process.Process.Signal(syscall.SIGTERM) }
 				}
 				process.WaitDelay = 2 * time.Second
