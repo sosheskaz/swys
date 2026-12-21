@@ -169,7 +169,7 @@ func commandTreeViolations(root *cobra.Command) []string {
 				isRunnableRootHash := command == root && child.Name() == "hash"
 				// These branches are runnable so Cobra validates unknown children;
 				// their argument contracts return help before I/O for the bare noun.
-				isHelpOnlyParent := command == root && (child.Name() == "aes" || child.Name() == "cert" || child.Name() == "net")
+				isHelpOnlyParent := command == root && (child.Name() == "aes" || child.Name() == "cert" || child.Name() == "net" || child.Name() == "config")
 				if (child.Run != nil || child.RunE != nil) && !isRunnableRootHash && !isHelpOnlyParent {
 					violations = append(violations, fmt.Sprintf("group command %q must not be runnable", child.CommandPath()))
 				}
@@ -184,12 +184,19 @@ func commandTreeViolations(root *cobra.Command) []string {
 				isHashAlgorithm := command.Name() == "hash" && command.Parent() == root && hashAlgorithmLeaves[child.Name()]
 				isAESKeyVerb := command.Name() == "aes" && command.Parent() == root &&
 					(child.Name() == "key-convert" || child.Name() == "key-inspect")
-				if !verbs[child.Name()] && !isTransport && !isRootUtility && !isHashAlgorithm && !isAESKeyVerb {
+				configLeaf := command.Parent() == root && command.Name() == "config"
+				configAction := configLeaf && slices.Contains([]string{"edit", "set", "unset", "validate"}, child.Name())
+				configVerb := configAction || configLeaf && slices.Contains([]string{"get", "list", "path"}, child.Name())
+				if !configVerb && !verbs[child.Name()] && !isTransport && !isRootUtility && !isHashAlgorithm && !isAESKeyVerb {
 					violations = append(violations, fmt.Sprintf("leaf command %q is not an allowed verb", child.CommandPath()))
 				}
 				binary := commandio.HasShape(child, "binary-output")
 				structured := commandio.HasShape(child, "structured-output")
 				document := command == root && child.Name() == "skill" && commandio.HasShape(child, "skill-document")
+				if configLeaf {
+					document = child.Name() == "path" && commandio.HasShape(child, "config-path") ||
+						configAction && commandio.HasShape(child, "config-action")
+				}
 				switch {
 				case !binary && !structured && !document:
 					violations = append(violations, fmt.Sprintf("leaf command %q has no output shape", child.CommandPath()))

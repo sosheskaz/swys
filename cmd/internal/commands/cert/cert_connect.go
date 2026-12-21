@@ -14,6 +14,7 @@ import (
 
 	"github.com/sosheskaz/swys/cmd/internal/cli/certinput"
 	"github.com/sosheskaz/swys/cmd/internal/cli/commandio"
+	"github.com/sosheskaz/swys/cmd/internal/cli/settings"
 	"github.com/sosheskaz/swys/cmd/internal/cli/tlsconfig"
 	"github.com/sosheskaz/swys/internal/asym"
 	"github.com/sosheskaz/swys/internal/netconn"
@@ -24,20 +25,22 @@ const (
 	certResolveFlagName      = "resolve"
 	certTLSMinFlagName       = "tls-min"
 	certTLSMaxFlagName       = "tls-max"
+	certTLS12                = "1.2"
+	certTLS13                = "1.3"
 )
 
 var (
 	certTLSVersions = map[string]uint16{
-		"1.0": tls.VersionTLS10,
-		"1.1": tls.VersionTLS11,
-		"1.2": tls.VersionTLS12,
-		"1.3": tls.VersionTLS13,
+		"1.0":     tls.VersionTLS10,
+		"1.1":     tls.VersionTLS11,
+		certTLS12: tls.VersionTLS12,
+		certTLS13: tls.VersionTLS13,
 	}
 	certTLSVersionDescriptions = map[string]string{
-		"1.0": "TLS 1.0 (legacy)",
-		"1.1": "TLS 1.1 (legacy)",
-		"1.2": "TLS 1.2",
-		"1.3": "TLS 1.3",
+		"1.0":     "TLS 1.0 (legacy)",
+		"1.1":     "TLS 1.1 (legacy)",
+		certTLS12: "TLS 1.2",
+		certTLS13: "TLS 1.3",
 	}
 )
 
@@ -51,7 +54,7 @@ func newConnectCmd(lifecycle *commandio.Lifecycle) *cobra.Command {
 	}, certFormatNames))
 	commandio.AddOutputEncodingFlag(cmd)
 	addCertificateSelection(cmd, asym.SelectLeaf)
-	addCertificateCAFlags(cmd)
+	addCertificateCAFlags(lifecycle, cmd)
 	cmd.Flags().String(tlsconfig.ServerNameFlagName, "", "TLS SNI and verification name (default endpoint host)")
 	cmd.Flags().Bool(certNoServerNameFlagName, false, "send no SNI; verification uses the endpoint host")
 	cmd.MarkFlagsMutuallyExclusive(tlsconfig.ServerNameFlagName, certNoServerNameFlagName)
@@ -75,9 +78,26 @@ func newConnectCmd(lifecycle *commandio.Lifecycle) *cobra.Command {
 		}
 		mustRegisterCertificateCompletion(cmd, name, completeCertificateArtifact(name))
 	}
-	addCertificateArtifactEncodingFlags(cmd, tlsconfig.CertFlagName, tlsconfig.KeyFlagName)
+	addCertificateArtifactEncodingFlags(lifecycle, cmd, tlsconfig.CertFlagName, tlsconfig.KeyFlagName)
 	cmd.Flags().StringArray(certResolveFlagName, nil, "override HOST:PORT with ADDRESS[,ADDRESS]; repeatable")
 	mustRegisterCertificateCompletion(cmd, certResolveFlagName, cobra.NoFileCompletions)
+	registerInspectionSettings(lifecycle, cmd)
+	versions := slices.Sorted(maps.Keys(certTLSVersions))
+	lifecycle.Settings.Register(cmd,
+		settings.Rule{Name: commandio.ConnectTimeoutFlagName, Fallback: "network.connect-timeout"},
+		settings.Rule{Name: tlsconfig.ALPNFlagName, Validate: func(value string) error {
+			if _, err := tlsconfig.ParseALPN(value, errInvalidCertificateFlags); err != nil {
+				return fmt.Errorf("parse ALPN: %w", err)
+			}
+			return nil
+		}},
+		settings.Rule{Name: certTLSMinFlagName, Choices: versions, Builtin: certTLS12},
+		settings.Rule{Name: certTLSMaxFlagName, Choices: versions, Builtin: certTLS13},
+	)
+	lifecycle.Settings.Check(cmd, func(get func(string) string) error {
+		return checkTLSVersionRange(certTLSVersions[get(certTLSMinFlagName)], certTLSVersions[get(certTLSMaxFlagName)])
+	})
+	lifecycle.Settings.Explicit(cmd, tlsconfig.ServerNameFlagName, certNoServerNameFlagName, tlsconfig.CertFlagName, tlsconfig.KeyFlagName, certResolveFlagName)
 	cmd.ValidArgsFunction = cobra.NoFileCompletions
 	return cmd
 }
@@ -152,15 +172,21 @@ func connectHandshakeConfig(cmd *cobra.Command) (*tls.Config, error) {
 		}
 		*version.target = parsed
 	}
+	if err := checkTLSVersionRange(config.MinVersion, config.MaxVersion); err != nil {
+		return nil, err
+	}
+	return config, nil
+}
+
+func checkTLSVersionRange(minimum, maximum uint16) error {
 	// crypto/tls keeps its TLS 1.2 floor while MinVersion is unset.
-	minimum := config.MinVersion
 	if minimum == 0 {
 		minimum = tls.VersionTLS12
 	}
-	if config.MaxVersion != 0 && minimum > config.MaxVersion {
-		return nil, fmt.Errorf("%w: --%s (default 1.2) cannot exceed --%s", errInvalidCertificateFlags, certTLSMinFlagName, certTLSMaxFlagName)
+	if maximum != 0 && minimum > maximum {
+		return fmt.Errorf("%w: --%s (default 1.2) cannot exceed --%s", errInvalidCertificateFlags, certTLSMinFlagName, certTLSMaxFlagName)
 	}
-	return config, nil
+	return nil
 }
 
 func validateConnectClientIdentity(cmd *cobra.Command) error {

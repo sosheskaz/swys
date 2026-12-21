@@ -144,7 +144,7 @@ func TestArtifactCommandsAcceptExactLimits(t *testing.T) {
 
 func executeRootStreamsWithInput(t *testing.T, input io.Reader, args ...string) (string, string, error) {
 	t.Helper()
-	stdout, stderr, err := testcmd.RunStreams(t, NewCommand(), input, args...)
+	stdout, stderr, err := testcmd.RunStreams(t, NewCommandWithoutConfig(), input, args...)
 	return string(stdout), string(stderr), err
 }
 
@@ -158,7 +158,7 @@ type networkTestIdentity struct {
 
 func createNetworkTestIdentity(t *testing.T) networkTestIdentity {
 	t.Helper()
-	identity := testcmd.CreateNetworkIdentity(t, NewCommand)
+	identity := testcmd.CreateNetworkIdentity(t, NewCommandWithoutConfig)
 	return networkTestIdentity{
 		caCert:     identity.CACert,
 		serverCert: identity.ServerCert,

@@ -12,12 +12,12 @@ import (
 )
 
 func parseDNSEndpoint(query *dnsQuery) error {
-	var port *uint16
+	value := uint16(query.port) //nolint:gosec // validateDNSLimitOptions bounds the value before I/O.
+	var explicit *uint16
 	if query.portSet {
-		value := uint16(query.port) //nolint:gosec // validateDNSLimitOptions bounds the value.
-		port = &value
+		explicit = &value
 	}
-	endpoint, err := dnsquery.ParseEndpoint(query.server, port)
+	endpoint, err := dnsquery.ParseEndpointWithDefaultPort(query.server, explicit, value)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrInvalidDNSOptions, err)
 	}

@@ -419,7 +419,7 @@ func executeHashCommand(tb testing.TB, input io.Reader, args ...string) ([]byte,
 
 func runHashCommand(tb testing.TB, input io.Reader, output io.Writer, args ...string) error {
 	tb.Helper()
-	root := rootcmd.NewCommand()
+	root := rootcmd.NewCommandWithoutConfig()
 	return testcmd.Run(tb, root, input, output, io.Discard, args...)
 }
 

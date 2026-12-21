@@ -24,8 +24,14 @@ more assertions, fixtures, or coverage do not automatically mean better tests.
    `mise run lint:platforms` to run `go vet` for the amd64 and arm64 targets
    of Linux, macOS, Windows, and FreeBSD.
 
-   Only same-repository PRs from `release-please--branches--main` into `main`
-   run the native matrix. CI runs `go vet` and shuffled tests on Linux, macOS,
+   Native Windows CI runs automatically when a PR changes a Go file named
+   `*_windows.go` or `*_windows_test.go`, including architecture-specific
+   variants such as `*_windows_arm64_test.go`. For shared code, add the
+   **ci: windows** label to run both Windows architectures immediately and
+   on subsequent pushes. Remove it to stop requesting runs on future pushes.
+
+   Same-repository PRs from `release-please--branches--main` into `main`
+   run the full native matrix once. CI runs `go vet` and shuffled tests on Linux, macOS,
    and Windows runners for amd64 and arm64 and in a FreeBSD amd64 QEMU VM.
    It enables `-race` once per OS (`linux/amd64`, `darwin/arm64`,
    `windows/amd64`, and `freebsd/amd64`).
@@ -194,6 +200,28 @@ A package must carry benchmarks when any of these hold:
   smoke test: benchmarks are code and rot like code; they must at least
   compile and run.
 
+### CLI startup
+
+```fish
+mise run bench -- --package ./cmd --bench '^BenchmarkStartup$' --count 10
+```
+
+`CommandTree` builds a fresh Cobra tree. `Execute` includes construction and
+execution of a 4 KiB SHA-256 command. Both report Go allocations in process.
+`Process` builds one temporary, stripped, CGO-disabled binary outside the timed
+loops, runs one untimed version command to absorb first-launch OS checks,
+and launches it afresh for each version or hash operation. Compare
+`ns/op` (wall time including process creation, I/O and exit) and
+`child-cpu-ns/op` (child user plus system CPU time). Process allocation
+figures cover only the Go benchmark harness. The filesystem cache may be warm.
+
+The hash cases use isolated user directories with no file, configuration
+disabled, an environment override, a typical file and a larger multi-family
+file. All check the raw digest, including cases where the only way to select
+raw output is through the configuration under test. Compare repeated samples
+on a quiet host using `benchstat`. Investigate meaningful regressions with the
+in-process profiles below. CI uses a single iteration as a smoke test.
+
 ### Tasks and profiles
 
 `bench`, `bench:cpu`, and `bench:mem` accept `--package` (default `./...`),
@@ -230,7 +258,7 @@ never fixture data; generate ephemeral private fixtures during test setup.
 
 | Policy                                | Enforced by                                                                                                         |
 | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| Unit tests and platform checks        | Ubuntu runs shuffled tests and vets eight targets. Release Please PRs add native tests with `-race` once per OS.    |
+| Unit tests and platform checks        | Ubuntu vets eight targets. Windows file changes or `ci: windows` add native Windows tests. Release PRs run all OSes. |
 | Coverage changes investigated         | CI summary and artifact; sticky comment for same-repository PRs; explain meaningful losses                          |
 | Benchmarks don't rot                  | CI benchmark smoke run (`-benchtime=1x`)                                                                            |
 | Runnable fuzz targets mutate          | CI discovery-driven smoke campaign (`-fuzztime=100x` per target); weekly and on-demand `explore` in `fuzz.yml`      |

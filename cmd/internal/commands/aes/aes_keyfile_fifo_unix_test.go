@@ -153,7 +153,7 @@ func TestAESKeyfileValidationOrderProcess(_ *testing.T) { //nolint:paralleltest 
 		fmt.Fprintln(os.Stderr, "missing AES keyfile-order child command")
 		os.Exit(2)
 	}
-	root := rootcmd.NewCommand()
+	root := rootcmd.NewCommandWithoutConfig()
 	root.SetOut(os.Stdout)
 	root.SetErr(os.Stderr)
 	root.SetArgs(os.Args[separator+1:])

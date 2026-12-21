@@ -19,7 +19,7 @@ func newRootCmd(args ...string) *cobra.Command {
 	if flagcompletion.IsRequest(args) {
 		return cmd.NewCommandWithCompletions()
 	}
-	return cmd.NewCommand()
+	return cmd.NewCommandWithoutConfig()
 }
 
 type countingReader struct {

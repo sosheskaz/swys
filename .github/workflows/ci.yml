@@ -329,113 +329,18 @@ jobs:
           key: ${{ steps.go-cache.outputs.cache-primary-key }}
 
   native:
-    name: Go native (${{ matrix.platform }})
+    name: Release tests
     if: &release-pr >-
       ${{ github.event_name == 'pull_request' &&
           github.event.pull_request.head.repo.full_name == github.repository &&
           github.base_ref == 'main' &&
           github.head_ref == 'release-please--branches--main' }}
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
     permissions:
       contents: read
-    defaults:
-      run:
-        shell: bash
-    strategy:
-      fail-fast: false
-      # Race runs once per OS: platform code is selected by GOOS, and race
-      # findings do not depend on GOARCH. Go's race detector does not support
-      # windows/arm64.
-      matrix:
-        include:
-          - platform: windows/amd64
-            runner: windows-2025
-            race: true
-          - platform: windows/arm64
-            runner: windows-11-arm
-            race: false
-          - platform: darwin/arm64
-            runner: macos-26
-            race: true
-          - platform: darwin/amd64
-            runner: macos-26-intel
-            race: false
-          - platform: linux/amd64
-            runner: ubuntu-24.04
-            race: true
-          - platform: linux/arm64
-            runner: ubuntu-24.04-arm
-            race: false
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Register problem matcher
-        run: echo "::add-matcher::.github/problem-matchers/go.json"
-
-      # The repository cache is at its 10 GB limit; saving five more toolchain
-      # and build caches would evict the Linux caches the other jobs rely on.
-      - name: Set up mise
-        uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
-        with:
-          version: 2026.12.8
-          install_args: 'go'
-          cache: false
-
-      # An emulated x64 toolchain on an arm64 runner would pass while testing
-      # the wrong platform.
-      - name: Verify native toolchain
-        env:
-          EXPECTED_PLATFORM: ${{ matrix.platform }}
-        run: |
-          actual="$(go env GOHOSTOS)/$(go env GOHOSTARCH)"
-          if [[ "$actual" != "$EXPECTED_PLATFORM" ]]; then
-            echo "::error::Go toolchain is ${actual}, expected ${EXPECTED_PLATFORM}"
-            exit 1
-          fi
-          go version
-
-      # The Windows race runtime links against mingw-w64 v8+ libsynchronization;
-      # gcc echoes the bare name back when the library is missing.
-      - name: Verify race toolchain
-        if: matrix.race && runner.os == 'Windows'
-        run: |
-          gcc --version | head -n 1
-          library="$(gcc --print-file-name libsynchronization.a)"
-          if [[ ! -f "$library" ]]; then
-            echo "::error::-race needs the mingw-w64 v8+ runtime; gcc found '${library}'"
-            exit 1
-          fi
-
-      - name: Download modules
-        run: go mod download
-
-      - name: Vet
-        run: go vet ./...
-
-      - name: Test
-        id: native_tests
-        env:
-          TEST_TASK: ${{ matrix.race && 'test:race' || 'test:unit' }}
-        run: mise run "$TEST_TASK" -- -shuffle=on
-
-      - name: Exercise Windows UDP replies from an assigned loopback address
-        if: >-
-          !cancelled() && runner.os == 'Windows' &&
-          (steps.native_tests.outcome == 'success' || steps.native_tests.outcome == 'failure')
-        env:
-          CGO_ENABLED: ${{ matrix.race && '1' || '0' }}
-          GOFLAGS: ${{ matrix.race && '-race' || '' }}
-          SWYS_TEST_WINDOWS_UDP_ASSIGNED_LOOPBACK: "1"
-        run: |
-          test_name=TestNetListenUDPWildcardRepliesFromRequestDestination
-          events=$(mktemp)
-          trap 'rm -f "$events"' EXIT
-          go test -count=1 -json -run "^${test_name}$" ./cmd/internal/commands/net | tee "$events"
-          jq -es --arg test "$test_name" 'any(.[]; .Test == $test and .Action == "pass")' "$events"
+    # Keep ./ until actionlint supports $/ (rhysd/actionlint#711).
+    uses: ./.github/workflows/native-go.yml # zizmor: ignore[self-repository]
+    with:
+      full-matrix: true
 
   freebsd:
     name: Go native (freebsd/amd64)

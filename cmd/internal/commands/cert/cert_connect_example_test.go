@@ -17,7 +17,7 @@ import (
 
 func TestExampleConnectChoosesServerName(t *testing.T) {
 	t.Parallel()
-	identity := testcmd.CreateNetworkIdentity(t, rootcmd.NewCommand)
+	identity := testcmd.CreateNetworkIdentity(t, rootcmd.NewCommandWithoutConfig)
 	// The server presents the localhost identity only to clients that ask for it.
 	endpoint := newVirtualHostTLSServer(t, &identity)
 
@@ -34,7 +34,7 @@ func TestExampleConnectChoosesServerName(t *testing.T) {
 
 func TestExampleConnectVerifiesWithPrivateCA(t *testing.T) {
 	t.Parallel()
-	identity := testcmd.CreateNetworkIdentity(t, rootcmd.NewCommand)
+	identity := testcmd.CreateNetworkIdentity(t, rootcmd.NewCommandWithoutConfig)
 	endpoint := newIdentityTLSServer(t, &identity)
 
 	output, diagnostics, err := executeRootStreams(t, "cert", "connect", endpoint, "--ca", identity.CACert, "-f", "json")
@@ -50,7 +50,7 @@ func TestExampleConnectVerifiesWithPrivateCA(t *testing.T) {
 
 func TestExampleConnectReportsUntrustedPrivateCAWithoutFailing(t *testing.T) {
 	t.Parallel()
-	identity := testcmd.CreateNetworkIdentity(t, rootcmd.NewCommand)
+	identity := testcmd.CreateNetworkIdentity(t, rootcmd.NewCommandWithoutConfig)
 	endpoint := newIdentityTLSServer(t, &identity)
 
 	output, diagnostics, err := executeRootStreams(t, "cert", "connect", endpoint, "-f", "pem")
@@ -64,7 +64,7 @@ func TestExampleConnectReportsUntrustedPrivateCAWithoutFailing(t *testing.T) {
 
 func TestExampleConnectOffersALPN(t *testing.T) {
 	t.Parallel()
-	identity := testcmd.CreateNetworkIdentity(t, rootcmd.NewCommand)
+	identity := testcmd.CreateNetworkIdentity(t, rootcmd.NewCommandWithoutConfig)
 	// Like an ACME TLS-ALPN-01 responder, the server presents a challenge
 	// certificate only to clients that offer acme-tls/1.
 	endpoint, challenge := newACMEChallengeTLSServer(t, &identity)
@@ -80,7 +80,7 @@ func TestExampleConnectOffersALPN(t *testing.T) {
 
 func TestExampleConnectPresentsClientCertificate(t *testing.T) {
 	t.Parallel()
-	identity := testcmd.CreateNetworkIdentity(t, rootcmd.NewCommand)
+	identity := testcmd.CreateNetworkIdentity(t, rootcmd.NewCommandWithoutConfig)
 	endpoint := newClientAuthTLSServer(t, &identity, tls.VersionTLS12)
 
 	_, _, err := executeRootStreams(t, "cert", "connect", endpoint)
@@ -96,7 +96,7 @@ func TestExampleConnectPresentsClientCertificate(t *testing.T) {
 
 func TestExampleConnectResolvesEndpointAddress(t *testing.T) {
 	t.Parallel()
-	identity := testcmd.CreateNetworkIdentityFor(t, rootcmd.NewCommand, "service.test")
+	identity := testcmd.CreateNetworkIdentityFor(t, rootcmd.NewCommandWithoutConfig, "service.test")
 	_, port, err := net.SplitHostPort(newIdentityTLSServer(t, &identity))
 	require.NoError(t, err)
 	// service.test does not resolve; the override supplies its address while

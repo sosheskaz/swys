@@ -22,7 +22,7 @@ func parseAESChunkSize(value string) (uint32, error) {
 	}
 	multiplier, ok := multipliers[suffix]
 	if !ok {
-		return 0, fmt.Errorf("%w unit %q", errInvalidAESChunkSize, suffix)
+		return 0, fmt.Errorf("%w %q: unknown unit %q", errInvalidAESChunkSize, value, suffix)
 	}
 	rational, ok := new(big.Rat).SetString(amount)
 	if !ok {
@@ -30,8 +30,8 @@ func parseAESChunkSize(value string) (uint32, error) {
 	}
 	rational.Mul(rational, big.NewRat(multiplier, 1))
 	if !rational.IsInt() || rational.Num().Cmp(big.NewInt(crypter.MinAESChunkSize)) < 0 || rational.Num().Cmp(big.NewInt(crypter.MaxAESChunkSize)) > 0 {
-		return 0, fmt.Errorf("%w %q: must be an integral byte count from %d through %d",
-			errInvalidAESChunkSize, value, crypter.MinAESChunkSize, crypter.MaxAESChunkSize)
+		return 0, fmt.Errorf("%w %q: must be an integral byte count from %dB through %dMiB",
+			errInvalidAESChunkSize, value, crypter.MinAESChunkSize, crypter.MaxAESChunkSize>>20)
 	}
 	parsed, err := strconv.ParseUint(rational.Num().String(), 10, 32)
 	if err != nil {

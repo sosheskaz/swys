@@ -4,9 +4,15 @@ package main
 
 import (
 	"bufio"
+	"context"
+	"errors"
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -22,7 +28,10 @@ const runAsSwYSEnvironment = "SWYS_TEST_RUN_AS_SWYS"
 // command, so real signals exercise the real main.
 func TestMain(m *testing.M) {
 	if arguments, ok := os.LookupEnv(runAsSwYSEnvironment); ok {
-		os.Args = append([]string{"swys"}, strings.Fields(arguments)...)
+		if err := os.Unsetenv(runAsSwYSEnvironment); err != nil {
+			panic(err)
+		}
+		os.Args = append([]string{"swys", "--no-config"}, strings.Fields(arguments)...)
 		main()
 		return
 	}
@@ -68,4 +77,106 @@ func TestSignalsEndTheProcessWithTheShellStatus(t *testing.T) {
 			assert.Equal(t, test.message, strings.TrimSpace(string(remaining)), "stderr after signal")
 		})
 	}
+}
+
+const editSignalDraft = "http.timeout = '7s'\n"
+
+func TestConfigEditLetsEditorHandleCtrlC(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name      string
+		terminate bool
+	}{
+		{name: "save after Ctrl-C"},
+		{name: "SIGTERM after Ctrl-C", terminate: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			file := filepath.Join(dir, "config.toml")
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			process := exec.CommandContext(ctx, os.Args[0])
+			process.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+			process.Cancel = func() error {
+				err := syscall.Kill(-process.Process.Pid, syscall.SIGKILL)
+				if errors.Is(err, syscall.ESRCH) {
+					return os.ErrProcessDone
+				}
+				return err //nolint:wrapcheck // preserve the signal failure
+			}
+			process.Env = append(os.Environ(), runAsSwYSEnvironment+"=--no-config=false config edit --lock=true",
+				"SWYS_CONFIG="+file, "TMPDIR="+dir,
+				"VISUAL="+strconv.Quote(os.Args[0])+" -test.run=^TestConfigEditSignalEditor$ -- swys-edit-signal")
+			in, err := process.StdinPipe()
+			require.NoError(t, err)
+			stderr, err := process.StderrPipe()
+			require.NoError(t, err)
+			require.NoError(t, process.Start())
+			waited := false
+			defer func() {
+				if !waited {
+					cancel()
+					_ = process.Wait() //nolint:errcheck // reap the helper on assertion failures
+				}
+			}()
+
+			reader := bufio.NewReader(stderr)
+			line, err := reader.ReadString('\n')
+			require.NoError(t, err, "editor startup: %s", line)
+			require.Equal(t, "editor ready\n", line)
+			require.NoError(t, syscall.Kill(-process.Process.Pid, syscall.SIGINT))
+			line, err = reader.ReadString('\n')
+			require.NoError(t, err, "editor did not handle Ctrl-C: %s", line)
+			require.Equal(t, "editor handled Ctrl-C\n", line)
+			// The two processes receive SIGINT independently. Let SwYS
+			// process it while the editor is still waiting for input.
+			time.Sleep(100 * time.Millisecond)
+
+			if tc.terminate {
+				require.NoError(t, process.Process.Signal(syscall.SIGTERM))
+			} else {
+				_, err = io.WriteString(in, "save\n")
+				require.NoError(t, err)
+				require.NoError(t, in.Close())
+			}
+			remaining, err := io.ReadAll(reader)
+			require.NoError(t, err)
+			waitErr := process.Wait()
+			waited = true
+			if tc.terminate {
+				var exitErr *exec.ExitError
+				require.ErrorAs(t, waitErr, &exitErr)
+				assert.Equal(t, 143, exitErr.ExitCode(), "%s", remaining)
+				assert.Equal(t, "swys: terminated", strings.TrimSpace(string(remaining)))
+				assert.NoFileExists(t, file)
+				return
+			}
+			require.NoError(t, waitErr, "%s", remaining)
+			contents, err := os.ReadFile(file)
+			require.NoError(t, err)
+			assert.Equal(t, editSignalDraft, string(contents))
+		})
+	}
+}
+
+func TestConfigEditSignalEditor(t *testing.T) { //nolint:paralleltest // subprocess branch exits directly
+	marker := slices.Index(os.Args, "swys-edit-signal")
+	if marker < 0 {
+		return
+	}
+	draft := os.Args[marker+1]
+	received := make(chan os.Signal, 1)
+	signal.Notify(received, os.Interrupt)
+	_, err := os.Stderr.WriteString("editor ready\n")
+	require.NoError(t, err)
+	<-received
+	_, err = os.Stderr.WriteString("editor handled Ctrl-C\n")
+	require.NoError(t, err)
+	line, err := bufio.NewReader(os.Stdin).ReadString('\n')
+	require.NoError(t, err)
+	require.Equal(t, "save\n", line)
+	require.NoError(t, os.WriteFile(draft, []byte(editSignalDraft), 0o600))
+	signal.Stop(received)
+	os.Exit(0)
 }

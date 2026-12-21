@@ -21,7 +21,7 @@ func newRootCmd(args ...string) *cobra.Command {
 	if flagcompletion.IsRequest(args) {
 		return cmd.NewCommandWithCompletions()
 	}
-	return cmd.NewCommand()
+	return cmd.NewCommandWithoutConfig()
 }
 
 var errInvalidHTTPFlags = httpcmd.ErrInvalidFlags
@@ -41,7 +41,7 @@ type networkTestIdentity struct {
 
 func createNetworkTestIdentity(t *testing.T) networkTestIdentity {
 	t.Helper()
-	identity := testcmd.CreateNetworkIdentity(t, cmd.NewCommand)
+	identity := testcmd.CreateNetworkIdentity(t, cmd.NewCommandWithoutConfig)
 	return networkTestIdentity{
 		caCert: identity.CACert, serverCert: identity.ServerCert, serverKey: identity.ServerKey,
 		clientCert: identity.ClientCert, clientKey: identity.ClientKey,

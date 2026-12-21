@@ -4,6 +4,10 @@ Hash a file or stdin to produce a digest for comparison. Choose the algorithm ex
 
 Choose a separate file for --output. SwYS also checks the input file when the shell opens it as stdin.
 
+**global.encoding** and **global.input-encoding** apply to all digest algorithms.
+For example, a global raw encoding writes binary digests. Set
+**hash.sha256.encoding** to hex to keep hexadecimal SHA-256 output.
+
 **--style** does not change digest bytes or framing. Raw digests have no newline; other encodings retain their final unencoded newline.
 
 ## Choose an algorithm

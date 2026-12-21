@@ -15,6 +15,7 @@ import (
 
 	"github.com/sosheskaz/swys/cmd/internal/cli/artifact"
 	"github.com/sosheskaz/swys/cmd/internal/cli/flagcompletion"
+	"github.com/sosheskaz/swys/cmd/internal/cli/settings"
 	"github.com/sosheskaz/swys/cmd/internal/cli/tlsconfig"
 )
 
@@ -40,6 +41,12 @@ var sourceFlagNames = []string{
 
 // FileFlagNames lists the path-valued sources for same-file and completion checks.
 var FileFlagNames = []string{BearerFileFlagName, BasicFileFlagName}
+
+// ExplicitFlags keeps credentials and cleartext authorization out of defaults.
+func ExplicitFlags(manager *settings.Manager, cmd *cobra.Command) {
+	manager.Explicit(cmd, sourceFlagNames...)
+	manager.Explicit(cmd, CleartextFlagName)
+}
 
 // AddFlags registers credential flags on the family's flag set.
 // Exclusivity is enforced by Validate; the Cobra group only shapes completion.

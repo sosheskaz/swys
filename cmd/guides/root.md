@@ -14,6 +14,23 @@ Human reports default to **--format text**. **--format plain** uses the same rea
 - **cert** manages certificates and asymmetric keys for test identities.
 - **aes** generates keys and encrypts or decrypts messages.
 - **hash** computes a digest of a file or stdin for comparison.
+- **config** shows where defaults come from and edits your TOML file.
+
+## Check your defaults
+
+Run **swys http --help** and find **--connect-timeout**. Under the built-in
+default, **Config** names the TOML key and **Env** names the environment
+variable. Check the effective value and learn how to change it.
+
+```sh
+swys config path
+swys config get http.connect-timeout --explain
+swys help config
+```
+
+Explicit flags take priority over environment variables, then the file, then built-in defaults. Within each source, command settings take priority over shared settings. For example, SWYS_HTTP_TIMEOUT overrides SWYS_NETWORK_TIMEOUT. Use **swys config list** to find the supported keys and variable names.
+
+Use **--config PATH** to select a file for one invocation or SWYS_CONFIG to select one for a session. The flag takes priority. Use **--no-config** to skip the file and setting variables when reproducing an example with built-in defaults.
 
 ## Try an offline workflow
 
@@ -47,7 +64,7 @@ Key-file options use --key (-k). AES also accepts literal base64 keys with --key
 
 Setup timeouts use --connect-timeout (-c), whole-operation timeouts use --timeout (-t) where supported, and response draining uses --wait (-w). Certificate selection uses --select (-s); HTTP JSON request bodies use --json (-j).
 
-Commands that process bytes commonly read stdin and write stdout. Use the input and output flags to select files where those flags apply. An exact - selects the configured stdin or stdout; use ./- to name a file literally called -. Omitted flags keep each command's documented defaults, which can differ for commands that prepare request bodies.
+Commands that process bytes commonly read stdin and write stdout. Use the input and output flags to select files where those flags apply. An exact - selects the configured stdin or stdout. Use ./- to name a file literally called -.
 
 When a command reads a regular file through --input or stdin, --output must select a different file. This includes stdin opened by the shell. HTTP also checks each --file field=path attachment and --json @path body before writing the response.
 
@@ -56,5 +73,6 @@ When a command reads a regular file through --input or stdin, --output must sele
 ```sh
 swys help net
 swys help cert inspect
+swys help config
 swys --help
 ```

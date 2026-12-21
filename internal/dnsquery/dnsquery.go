@@ -76,6 +76,7 @@ type Request struct { //nolint:govet // Field order follows request semantics an
 	Resolver       Resolver
 	Endpoint       *Endpoint
 	ConfiguredPort *uint16
+	DefaultPort    uint16 // Fallback for configured UDP servers that omit a port. Zero means 53.
 	Lookup         string
 	Name           string
 	Type           uint16
@@ -129,8 +130,25 @@ func DefaultDependencies() Dependencies {
 	return Dependencies{System: net.DefaultResolver, ConfiguredServers: configuredDNSServers, PlaintextExchange: exchangePlaintext}
 }
 
+// UsesPlaintextDefaultPort reports whether an endpoint needs its UDP or TCP
+// fallback port. Encrypted DNS has its own transport-specific defaults.
+func UsesPlaintextDefaultPort(raw string) bool {
+	transport, host, _, err := parseEndpointURL(raw)
+	if err != nil || (transport != TransportUDP && transport != TransportTCP) {
+		return false
+	}
+	_, _, err = net.SplitHostPort(host)
+	return err != nil
+}
+
 // ParseEndpoint validates and normalizes a direct resolver endpoint.
 func ParseEndpoint(raw string, explicitPort *uint16) (Endpoint, error) {
+	return ParseEndpointWithDefaultPort(raw, explicitPort, 0)
+}
+
+// ParseEndpointWithDefaultPort sets the fallback for UDP and TCP endpoints.
+// Unlike an explicit port, a default never conflicts with an inline port.
+func ParseEndpointWithDefaultPort(raw string, explicitPort *uint16, defaultPort uint16) (Endpoint, error) {
 	if raw == "" || explicitPort != nil && *explicitPort == 0 {
 		return Endpoint{}, fmt.Errorf("%w: empty endpoint or zero port", ErrInvalidEndpoint)
 	}
@@ -138,7 +156,9 @@ func ParseEndpoint(raw string, explicitPort *uint16) (Endpoint, error) {
 	if err != nil {
 		return Endpoint{}, err
 	}
-	defaultPort := uint16(53)
+	if defaultPort == 0 {
+		defaultPort = 53
+	}
 	if transport == TransportTLS {
 		defaultPort = 853
 	}
@@ -282,14 +302,14 @@ func validateRequest(r *Request) error {
 }
 
 func validateSystemRequest(r *Request) error {
-	if r.Endpoint != nil || r.ConfiguredPort != nil || r.TLSConfig != nil {
+	if r.Endpoint != nil || r.ConfiguredPort != nil || r.DefaultPort != 0 || r.TLSConfig != nil {
 		return ErrInvalidRequest
 	}
 	return nil
 }
 
 func validateDirectRequest(r *Request) error {
-	if r.Endpoint != nil && r.ConfiguredPort != nil {
+	if r.Endpoint != nil && (r.ConfiguredPort != nil || r.DefaultPort != 0) {
 		return ErrInvalidRequest
 	}
 	if r.ConfiguredPort != nil && *r.ConfiguredPort == 0 {
@@ -418,7 +438,7 @@ func requestEndpoints(r *Request, deps Dependencies) ([]endpointCandidate, error
 	}
 	candidates := make([]endpointCandidate, 0, len(servers))
 	for _, server := range servers {
-		endpoint, parseErr := ParseEndpoint(server, r.ConfiguredPort)
+		endpoint, parseErr := ParseEndpointWithDefaultPort(server, r.ConfiguredPort, r.DefaultPort)
 		if parseErr == nil && endpoint.Transport != TransportUDP {
 			parseErr = fmt.Errorf("%w: configured DNS servers require UDP", ErrInvalidEndpoint)
 		}

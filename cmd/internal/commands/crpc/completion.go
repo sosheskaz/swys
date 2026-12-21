@@ -136,7 +136,7 @@ func formatCompletion(settings *options, words *[]string) cobra.CompletionFunc {
 		switch {
 		case err == nil && line.target.discovery:
 			if line.settings.template == "" {
-				formats = []string{"text", "plain", formatJSON}
+				formats = []string{formatText, formatPlain, formatJSON}
 			}
 		case err == nil:
 			formats, err = invocationValues(line, &line.settings.format, formats)

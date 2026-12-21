@@ -38,10 +38,10 @@ func TestExampleAESAutodetectsKeysetFiles(t *testing.T) {
 			t.Parallel()
 			keyfile := filepath.Join(t.TempDir(), "keyfile")
 			require.NoError(t, os.WriteFile(keyfile, tc.data, 0o600))
-			wire, _, err := testcmd.RunStreams(t, rootcmd.NewCommand(), bytes.NewReader(plaintext),
+			wire, _, err := testcmd.RunStreams(t, rootcmd.NewCommandWithoutConfig(), bytes.NewReader(plaintext),
 				"aes", "encrypt", "-k", keyfile)
 			require.NoError(t, err)
-			opened, _, err := testcmd.RunStreams(t, rootcmd.NewCommand(), bytes.NewReader(wire),
+			opened, _, err := testcmd.RunStreams(t, rootcmd.NewCommandWithoutConfig(), bytes.NewReader(wire),
 				"aes", "decrypt", "-k", keyfile)
 			require.NoError(t, err)
 			require.Equal(t, plaintext, opened)
@@ -54,12 +54,12 @@ func TestExampleAESOpenPGPDefaultWire(t *testing.T) {
 	key := bytes.Repeat([]byte{0x42}, 32)
 	plaintext := []byte{0, 'O', 'p', 'e', 'n', 'P', 'G', 'P', '\n', 0xff}
 	keyArg := " \n" + base64.StdEncoding.EncodeToString(key) + "\t "
-	wire, _, err := testcmd.RunStreams(t, rootcmd.NewCommand(), bytes.NewReader(plaintext),
+	wire, _, err := testcmd.RunStreams(t, rootcmd.NewCommandWithoutConfig(), bytes.NewReader(plaintext),
 		"aes", "encrypt", "--key-base64", keyArg)
 	require.NoError(t, err)
 	require.NotEmpty(t, wire)
 	require.False(t, bytes.HasPrefix(wire, []byte("NPCENC\r\n")), "default output must use an OpenPGP packet stream")
-	opened, _, err := testcmd.RunStreams(t, rootcmd.NewCommand(), bytes.NewReader(wire),
+	opened, _, err := testcmd.RunStreams(t, rootcmd.NewCommandWithoutConfig(), bytes.NewReader(wire),
 		"aes", "decrypt", "--wire-format", "openpgp", "--key-base64", keyArg)
 	require.NoError(t, err)
 	require.Equal(t, plaintext, opened)
@@ -74,7 +74,7 @@ func TestExampleAESTinkWireInteroperatesWithNativeTink(t *testing.T) {
 	primitive, err := subtle.NewAESGCMHKDF(key, "SHA256", 32, 64, 0)
 	require.NoError(t, err)
 
-	wire, _, err := testcmd.RunStreams(t, rootcmd.NewCommand(), bytes.NewReader(plaintext),
+	wire, _, err := testcmd.RunStreams(t, rootcmd.NewCommandWithoutConfig(), bytes.NewReader(plaintext),
 		"aes", "encrypt", "--wire-format", "tink", "--key-base64", keyArg,
 		"--chunk-size", "64", "--aad", aad)
 	require.NoError(t, err)
@@ -91,7 +91,7 @@ func TestExampleAESTinkWireInteroperatesWithNativeTink(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, len(plaintext), n)
 	require.NoError(t, writer.Close())
-	opened, _, err = testcmd.RunStreams(t, rootcmd.NewCommand(), bytes.NewReader(nativeWire.Bytes()),
+	opened, _, err = testcmd.RunStreams(t, rootcmd.NewCommandWithoutConfig(), bytes.NewReader(nativeWire.Bytes()),
 		"aes", "decrypt", "--wire-format", "tink", "--key-base64", keyArg,
 		"--chunk-size", "64", "--aad", aad)
 	require.NoError(t, err)
@@ -112,7 +112,7 @@ func TestExampleAESOpenPGPDecryptsSequoiaFixture(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 			wire := readSequoiaFixture(t, test.name)
-			opened, _, err := testcmd.RunStreams(t, rootcmd.NewCommand(), bytes.NewReader(wire),
+			opened, _, err := testcmd.RunStreams(t, rootcmd.NewCommandWithoutConfig(), bytes.NewReader(wire),
 				"aes", "decrypt", "--wire-format", "openpgp", "--key-base64", keyArg)
 			require.NoError(t, err)
 			require.Equal(t, test.plaintext, opened)
@@ -145,7 +145,7 @@ func TestAESOpenPGPDecryptsRFC9580PaddedMessage(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			opened, _, err := testcmd.RunStreams(t, rootcmd.NewCommand(), bytes.NewReader(tc.input),
+			opened, _, err := testcmd.RunStreams(t, rootcmd.NewCommandWithoutConfig(), bytes.NewReader(tc.input),
 				"aes", "decrypt", "--key-base64", base64.StdEncoding.EncodeToString(key))
 			const plaintext = "Hello, world!"
 			if tc.valid {
@@ -183,7 +183,7 @@ func TestAESOpenPGPRejectsUnauthenticatedAndExtraPackets(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
-			opened, _, err := testcmd.RunStreams(t, rootcmd.NewCommand(), bytes.NewReader(test.wire),
+			opened, _, err := testcmd.RunStreams(t, rootcmd.NewCommandWithoutConfig(), bytes.NewReader(test.wire),
 				"aes", "decrypt", "--wire-format", "openpgp", "--key-base64", keyArg)
 			require.Error(t, err)
 			require.NotContains(t, err.Error(), "unknown flag", "decryption must examine the selected wire format")
@@ -200,11 +200,11 @@ func TestAESPasswordOpensSequoiaArgon2Fixture(t *testing.T) {
 	t.Setenv("SWYS_TEST_FIXTURE_PASSWORD", "npc synthetic fixture password")
 	t.Setenv("SWYS_TEST_WRONG_PASSWORD", "npc synthetic wrong password")
 	wire := readSequoiaFixture(t, "sequoia-password-argon2.pgp")
-	opened, _, err := testcmd.RunStreams(t, rootcmd.NewCommand(), bytes.NewReader(wire),
+	opened, _, err := testcmd.RunStreams(t, rootcmd.NewCommandWithoutConfig(), bytes.NewReader(wire),
 		"aes", "decrypt", "--password-env", "SWYS_TEST_FIXTURE_PASSWORD")
 	require.NoError(t, err)
 	require.Equal(t, []byte{0, 'O', 'p', 'e', 'n', 'P', 'G', 'P', '\n', 0xff}, opened)
-	_, _, err = testcmd.RunStreams(t, rootcmd.NewCommand(), bytes.NewReader(wire),
+	_, _, err = testcmd.RunStreams(t, rootcmd.NewCommandWithoutConfig(), bytes.NewReader(wire),
 		"aes", "decrypt", "--password-env", "SWYS_TEST_WRONG_PASSWORD")
 	require.ErrorContains(t, err, "password does not match")
 }

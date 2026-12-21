@@ -99,11 +99,11 @@ func TestExecuteBuildsFreshTreeEachTime(t *testing.T) { //nolint:paralleltest //
 	t.Cleanup(func() { os.Args = originalArgs })
 	first := filepath.Join(t.TempDir(), "encoded.key")
 	second := filepath.Join(t.TempDir(), "raw.key")
-	os.Args = []string{"swys", "aes", "keygen", "--bits", "128", "--encoding", "hex", "--output", first}
+	os.Args = []string{"swys", "--no-config", "aes", "keygen", "--bits", "128", "--encoding", "hex", "--output", first}
 	if err := Execute(); err != nil {
 		t.Fatal(err)
 	}
-	os.Args = []string{"swys", "aes", "keygen", "--bits", "128", "--output", second}
+	os.Args = []string{"swys", "--no-config", "aes", "keygen", "--bits", "128", "--output", second}
 	if err := Execute(); err != nil {
 		t.Fatal(err)
 	}

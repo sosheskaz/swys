@@ -184,6 +184,10 @@ func TestSharedIOCapabilitiesRestoreHelpAndCompletion(t *testing.T) {
 		var output bytes.Buffer
 		root.SetOut(&output)
 		require.NoError(t, command.Help())
+		stdout, stderr, err := executeRootStreams(t, append(test.args, "--help")...)
+		require.NoError(t, err)
+		assert.Empty(t, stderr)
+		assert.Equal(t, output.String(), stdout, "ordinary and completion-enabled reference help for %q", test.args)
 		for _, flag := range test.want {
 			assert.Contains(t, output.String(), flag, "reference %q", test.args)
 		}

@@ -87,8 +87,8 @@ func TestCertVerifyRejectsExplicitEmptyHostnameBeforeIO(t *testing.T) {
 
 func TestCertificateConnectCASources(t *testing.T) {
 	t.Parallel()
-	identity := testcmd.CreateNetworkIdentity(t, rootcmd.NewCommand)
-	unrelated := testcmd.CreateNetworkIdentity(t, rootcmd.NewCommand)
+	identity := testcmd.CreateNetworkIdentity(t, rootcmd.NewCommandWithoutConfig)
+	unrelated := testcmd.CreateNetworkIdentity(t, rootcmd.NewCommandWithoutConfig)
 	endpoint := newIdentityTLSServer(t, &identity)
 	caPEM, err := os.ReadFile(identity.CACert)
 	require.NoError(t, err)

@@ -6,6 +6,8 @@ Use --output to save the lookup result and --mode to select file permissions. DN
 
 The --timeout (-t) option sets one deadline for the whole lookup and defaults to ten seconds. Zero disables the lookup timeout.
 
+Use **swys config set dns.timeout 3s** to override the shared **network.timeout** default for DNS. A configured **dns.port** applies to direct UDP and TCP servers without an explicit port. It leaves system lookups and the standard encrypted DNS ports unchanged. Choose **dns.resolver** to change the default resolver mode.
+
 Human reports default to **text**, with restrained styling on supported terminals. **--format plain** keeps the same layout without generated ANSI controls. **--style auto|rich|plain** overrides human text styling; the plain format takes precedence. Values remain intact and use terminal wrapping. File and encoded output default to plain presentation.
 
 

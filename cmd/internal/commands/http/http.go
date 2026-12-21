@@ -29,6 +29,7 @@ const (
 	httpVersion2         = "2"
 	httpVersion3         = "3"
 	httpFormatText       = "text"
+	httpFormatPlain      = "plain"
 	httpFormatRaw        = "raw"
 	httpFormatJSON       = "json"
 	httpSelectBody       = "body"
@@ -91,7 +92,7 @@ spelling is preserved. Body options include --data, --json, --input, form/file
 fields, and --stdin always.
 URLs without a scheme default to HTTPS. Use http:// for plain HTTP.
 Use --http to require a specific HTTP version on every request, including redirects.
-HTTP/3 requires --http 3 and a direct HTTPS connection over QUIC (UDP).
+HTTP/3 is opt-in and requires a direct HTTPS connection over QUIC (UDP).
 Use --resolve HOST:PORT:ADDRESS[,ADDRESS] to override direct connection
 addresses without changing the URL host or TLS identity.
 Explicit methods other than GET and HEAD automatically read non-terminal stdin
@@ -141,6 +142,7 @@ Accept-Encoding value disables automatic negotiation and decompression.`,
 	})
 	addHTTPCommandShape(command)
 	registerHTTPFlags(command, options)
+	registerHTTPSettings(lifecycle.Settings, command, options)
 	lifecycle.RegisterCompletion(prepareHTTPCompletion)
 	if err := help.RegisterGuides(command, httpGuideFiles); err != nil {
 		panic(err)

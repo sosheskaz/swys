@@ -41,7 +41,7 @@ func TestFinalDiagnosticKeepsCobraSuggestionLayout(t *testing.T) {
 
 func TestFinalDiagnosticKeepsKeyParserErrorsOnSeparateLines(t *testing.T) {
 	t.Parallel()
-	root := NewCommand()
+	root := NewCommandWithoutConfig()
 	var stdout, diagnostic bytes.Buffer
 	root.SetContext(t.Context())
 	root.SetIn(bytes.NewReader([]byte{0x30, 0x00})) // Valid DER sequence, invalid in every supported key format.
@@ -67,7 +67,7 @@ func TestAESMalformedLiteralKeyProtectsDiagnosticsAndIO(t *testing.T) {
 		directory := t.TempDir()
 		outputPath := filepath.Join(directory, "output")
 		require.NoError(t, os.WriteFile(outputPath, []byte("preserve"), 0o600))
-		root := NewCommand()
+		root := NewCommandWithoutConfig()
 		stdout, stderr, err := executeRootCommandStreams(t, root, "aes", "encrypt",
 			credentialFlag, synthetic, "--input", filepath.Join(directory, "missing"), "--output", outputPath,
 		)
@@ -167,7 +167,7 @@ func TestOutputOnlyCommandsRejectExplicitInputBeforeIO(t *testing.T) {
 			outputPath := filepath.Join(t.TempDir(), "output")
 			require.NoError(t, os.WriteFile(outputPath, []byte("preserve"), 0o600))
 			input := &modeInputReader{}
-			root := NewCommand()
+			root := NewCommandWithoutConfig()
 			root.SetIn(input)
 			invocation := append(append([]string{}, args...), "--input", "-", "--output", outputPath)
 			stdout, _, err := executeRootCommandStreams(t, root, invocation...)
@@ -184,7 +184,7 @@ func TestOutputOnlyCommandsRejectExplicitInputBeforeIO(t *testing.T) {
 func TestOutputOnlyCommandDoesNotReadOmittedInput(t *testing.T) {
 	t.Parallel()
 	input := &modeInputReader{}
-	root := NewCommand()
+	root := NewCommandWithoutConfig()
 	root.SetIn(input)
 	stdout, stderr, err := executeRootCommandStreams(t, root, "aes", "keygen")
 	require.NoError(t, err)
@@ -216,7 +216,7 @@ func TestMainStreamDashAndLiteralPaths(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Chdir(t.TempDir())
 			require.NoError(t, os.WriteFile("-", []byte(test.file), 0o600))
-			root := NewCommand()
+			root := NewCommandWithoutConfig()
 			root.SetIn(strings.NewReader(test.stdin))
 			args := append([]string{"hash", "sha256"}, test.args...)
 			stdout, stderr, err := executeRootCommandStreams(t, root, args...)
@@ -451,7 +451,7 @@ func TestOutputModeWithoutOutputFlagIsRejected(t *testing.T) {
 		t.Run(destination, func(t *testing.T) {
 			t.Chdir(t.TempDir())
 			input := &modeInputReader{}
-			root := NewCommand()
+			root := NewCommandWithoutConfig()
 			root.SetIn(input)
 			args := []string{"hash", "sha256", "--mode", "0640"}
 			if destination == "dash" {
@@ -789,7 +789,9 @@ func executeRoot(t *testing.T, args ...string) (string, error) {
 
 func executeRootStreams(t *testing.T, args ...string) (string, string, error) {
 	t.Helper()
-	return executeRootCommandStreams(t, newCLICommand(args), args...)
+	root := newCLICommand(args)
+	require.NoError(t, root.PersistentFlags().Set("no-config", "true"))
+	return executeRootCommandStreams(t, root, args...)
 }
 
 func executeRootCommandStreams(t *testing.T, rootCmd *cobra.Command, args ...string) (string, string, error) {

@@ -7,6 +7,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/sosheskaz/swys/cmd/internal/cli/commandio"
+	"github.com/sosheskaz/swys/cmd/internal/cli/settings"
 	"github.com/sosheskaz/swys/cmd/internal/cli/tlsconfig"
 	"github.com/sosheskaz/swys/internal/netconn"
 )
@@ -171,7 +172,7 @@ func netProtocolAddressArgs(original cobra.PositionalArgs, listen bool) cobra.Po
 }
 
 func netConnectWait(cmd *cobra.Command) (time.Duration, error) {
-	if !cmd.Flags().Changed(netWaitFlagName) {
+	if !cmd.Flags().Changed(netWaitFlagName) && !settings.Configured(cmd, netWaitFlagName) {
 		protocol, err := networkProtocolFromCommand(cmd)
 		if err != nil {
 			return 0, err
@@ -227,8 +228,7 @@ func netUsesStdin(cmd *cobra.Command) bool {
 }
 
 func netTLSCompletionApplicable(cmd *cobra.Command, _ []string) bool {
-	protocol, err := networkProtocolFromCommand(cmd)
-	return err == nil && protocol == netProtocolTLS
+	return netTLSSetting(cmd)
 }
 
 func validateNetCommand(cmd *cobra.Command) error {

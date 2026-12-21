@@ -137,6 +137,36 @@ func TestParseEndpointPortAgreement(t *testing.T) {
 	}
 }
 
+func TestPlaintextDefaultPort(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct{ endpoint, want string }{
+		{"192.0.2.1", "192.0.2.1:5353"},
+		{"tcp://[2001:db8::1]", "[2001:db8::1]:5353"},
+		{"udp://resolver.example:53", "resolver.example:53"},
+		{"tls://resolver.example", "resolver.example:853"},
+		{"https://resolver.example/dns-query", "resolver.example:443"},
+	} {
+		endpoint, err := dnsquery.ParseEndpointWithDefaultPort(test.endpoint, nil, 5353)
+		require.NoError(t, err)
+		assert.Equal(t, test.want, endpoint.Address(), test.endpoint)
+	}
+}
+
+func TestResolveConfiguredDefaultPort(t *testing.T) {
+	t.Parallel()
+	request := configuredRequest()
+	request.DefaultPort = 5353
+	result, err := dnsquery.Resolve(t.Context(), request, dnsquery.Dependencies{
+		ConfiguredServers: func() ([]string, error) { return []string{"192.0.2.53"}, nil },
+		PlaintextExchange: func(_ context.Context, msg *externalDNS.Msg, _ dnsquery.Transport, _ string) (*externalDNS.Msg, error) {
+			return replyFor(msg), nil
+		},
+	})
+	require.NoError(t, err)
+	require.NotNil(t, result.Server)
+	assert.Equal(t, "192.0.2.53:5353", *result.Server)
+}
+
 func TestResolveConfiguredUDPExplicitPort53(t *testing.T) {
 	t.Parallel()
 

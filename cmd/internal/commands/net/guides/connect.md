@@ -4,6 +4,8 @@ Open one outbound endpoint and exchange bytes between stdin and the peer. TCP is
 
 **--style auto|rich|plain** controls verbose diagnostics on stderr. Auto uses restrained styles on supported terminals; plain emits no generated ANSI controls. TCP and UDP events stay compact, and TLS details are grouped. Payload bytes on stdout are unchanged.
 
+Use **swys config set net.connect.connect-timeout 3s** to override the shared **network.connect-timeout** for outbound connections. A configured **net.connect.wait** overrides both the TCP/TLS and UDP response waits. Zero means unlimited for all three.
+
 ## Choose a protocol
 
 - **tcp** exchanges an unencrypted byte stream.

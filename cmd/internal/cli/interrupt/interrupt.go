@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -32,8 +33,9 @@ type Error struct {
 type interruptSignalKey struct{}
 
 type firstInterrupt struct {
-	ready  chan struct{}
-	signal os.Signal
+	ready              chan struct{}
+	signal             os.Signal
+	foregroundChildren atomic.Int32
 }
 
 // Error is the text printed after "swys:" when a signal ends a run.
@@ -109,20 +111,26 @@ func interruptContext(
 	finished := make(chan struct{})
 	finish := sync.OnceFunc(func() { close(finished) })
 	go func() {
-		select {
-		case received := <-signals:
-			firstSignal.signal = received
-			close(firstSignal.ready)
-			// Release first so a second signal already gets the prior behavior.
-			release()
-			interrupt := &Error{signal: received}
-			interrupt.backstop = arm(interrupt)
-			defer interrupt.backstop.stop()
-			cancel(interrupt)
-			<-finished
-		case <-ctx.Done():
-			close(firstSignal.ready)
-			release()
+		for {
+			select {
+			case received := <-signals:
+				if received == os.Interrupt && firstSignal.foregroundChildren.Load() > 0 {
+					continue
+				}
+				firstSignal.signal = received
+				close(firstSignal.ready)
+				// Release first so a second signal already gets the prior behavior.
+				release()
+				interrupt := &Error{signal: received}
+				interrupt.backstop = arm(interrupt)
+				cancel(interrupt)
+				<-finished
+				interrupt.backstop.stop()
+			case <-ctx.Done():
+				close(firstSignal.ready)
+				release()
+			}
+			return
 		}
 	}()
 	return ctx, func() {
@@ -130,6 +138,19 @@ func interruptContext(
 		release()
 		finish()
 	}
+}
+
+// ForegroundChild lets a child in SwYS's process group handle terminal Ctrl-C.
+// WithInterrupt skips its own copy of SIGINT until release, leaving the
+// context live for the work following the child. Other cancellation still
+// ends the run. Call release after reaping the child.
+func ForegroundChild(ctx context.Context) func() {
+	first, ok := ctx.Value(interruptSignalKey{}).(*firstInterrupt)
+	if !ok {
+		return func() {}
+	}
+	first.foregroundChildren.Add(1)
+	return sync.OnceFunc(func() { first.foregroundChildren.Add(-1) })
 }
 
 // firstInterruptSignal waits for the root handler's signal decision, which is

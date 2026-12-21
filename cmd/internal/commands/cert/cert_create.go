@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"strconv"
 	"strings"
 	"time"
 
@@ -16,6 +17,7 @@ import (
 	"github.com/sosheskaz/swys/cmd/internal/cli/artifact"
 	"github.com/sosheskaz/swys/cmd/internal/cli/certinput"
 	"github.com/sosheskaz/swys/cmd/internal/cli/commandio"
+	"github.com/sosheskaz/swys/cmd/internal/cli/settings"
 	"github.com/sosheskaz/swys/internal/asym"
 )
 
@@ -50,7 +52,7 @@ CA only in an explicitly selected test store, never system-wide.`,
 		Args: cobra.NoArgs,
 		RunE: runCertCreate,
 	}, true)
-	addCertificateIdentityFlags(certCreateCmd)
+	addCertificateIdentityFlags(lifecycle, certCreateCmd)
 	certCreateCmd.Flags().Bool("ca", false, "create a self-signed test certificate authority")
 	certCreateCmd.Flags().Int("days", 0, "validity in days (default 30 for leaves, 365 for CAs)")
 	certCreateCmd.Flags().String(issuerCertFlagName, "", "issuer certificate path, or - for stdin")
@@ -67,8 +69,19 @@ CA only in an explicitly selected test store, never system-wide.`,
 	certCreateCmd.MarkFlagsMutuallyExclusive("server-only", "client-only")
 	registerCertificateIdentityCompletions(certCreateCmd)
 	registerCertificateCreateCompletions(certCreateCmd)
-	addCertificateArtifactEncodingFlags(certCreateCmd, "key", csrFlagName, issuerCertFlagName, issuerKeyFlagName)
+	addCertificateArtifactEncodingFlags(lifecycle, certCreateCmd, "key", csrFlagName, issuerCertFlagName, issuerKeyFlagName)
 
+	lifecycle.Settings.Explicit(certCreateCmd, "ca", issuerCertFlagName, issuerKeyFlagName, csrFlagName, "server-only", "client-only")
+	lifecycle.Settings.Register(certCreateCmd, settings.Rule{
+		Name: "days", Builtin: fmt.Sprintf("%d (leaf), %d (CA)", defaultLeafValidityDays, defaultCAValidityDays),
+		Validate: func(text string) error {
+			days, err := strconv.Atoi(text)
+			if err != nil {
+				return fmt.Errorf("parse --days: %w", err)
+			}
+			return validateValidityDays(days)
+		},
+	})
 	return certCreateCmd
 }
 
@@ -85,12 +98,12 @@ to the intended CA, or sign it locally with swys cert create --csr and an issuer
 		Args: cobra.NoArgs,
 		RunE: runCertCSR,
 	}, true)
-	addCertificateIdentityFlags(certCSRCmd)
+	addCertificateIdentityFlags(lifecycle, certCSRCmd)
 	if err := certCSRCmd.MarkFlagRequired("key"); err != nil {
 		panic(err)
 	}
 	registerCertificateIdentityCompletions(certCSRCmd)
-	addCertificateArtifactEncodingFlags(certCSRCmd, "key")
+	addCertificateArtifactEncodingFlags(lifecycle, certCSRCmd, "key")
 	return certCSRCmd
 }
 
@@ -462,17 +475,21 @@ func certificateValidityDays(cmd *cobra.Command, isCA bool) (int, error) {
 	if isCA {
 		days = defaultCAValidityDays
 	}
-	if cmd.Flags().Changed("days") {
+	if cmd.Flags().Changed("days") || settings.Configured(cmd, "days") {
 		value, err := cmd.Flags().GetInt("days")
 		if err != nil {
 			return 0, fmt.Errorf("read days flag: %w", err)
 		}
 		days = value
 	}
+	return days, validateValidityDays(days)
+}
+
+func validateValidityDays(days int) error {
 	if days <= 0 || days > maxCertificateDays {
-		return 0, fmt.Errorf("%w: --days must be between 1 and %d", errInvalidCertificateFlags, maxCertificateDays)
+		return fmt.Errorf("%w: --days must be between 1 and %d", errInvalidCertificateFlags, maxCertificateDays)
 	}
-	return days, nil
+	return nil
 }
 
 func certificateOperandUsesStdin(cmd *cobra.Command) bool {
@@ -518,11 +535,12 @@ func readCertificateKey(cmd *cobra.Command, input io.Reader, flagName, source st
 	return key, nil
 }
 
-func addCertificateIdentityFlags(command *cobra.Command) {
+func addCertificateIdentityFlags(lifecycle *commandio.Lifecycle, command *cobra.Command) {
 	command.Flags().String("subject", "", "subject common name as CN=<value>")
 	command.Flags().StringArray("dns", nil, "DNS subject alternative name (repeatable)")
 	command.Flags().StringArray("ip", nil, "IP subject alternative name (repeatable)")
 	command.Flags().StringP("key", "k", "", "existing private key path, or - for stdin")
+	lifecycle.Settings.Explicit(command, "subject", "dns", "ip", "key")
 	if err := command.MarkFlagFilename("key"); err != nil {
 		panic(err)
 	}

@@ -52,7 +52,7 @@ func TestPromptRestoresTerminalAfterInput(t *testing.T) {
 				script = `printf 'Supplier: %d\n' "$$" >/dev/tty; sh -c 'kill -STOP $$'; IFS= read -r p </dev/tty`
 			}
 			if source == "command_suspend_root" {
-				root := cmd.NewCommand()
+				root := cmd.NewCommandWithoutConfig()
 				root.SetArgs([]string{"aes", "encrypt", "payload", "--password-command", script, "--output", os.Getenv("SWYS_PROMPT_OUTPUT")})
 				root.SetOut(io.Discard)
 				root.SetErr(io.Discard)

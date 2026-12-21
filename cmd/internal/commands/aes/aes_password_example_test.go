@@ -82,6 +82,8 @@ func TestAESPasswordPreflightKeepsOutput(t *testing.T) {
 		{args: append([]string{"encrypt", "--kdf-memory", "64MB"}, env...), want: "power of two"},
 		{args: append([]string{"encrypt", "--kdf-memory", "8KiB", "--kdf-parallelism", "2"}, env...), want: "at least 8 KiB per lane"},
 		{args: append([]string{"encrypt", "--kdf-memory", "512MiB"}, env...), want: "Argon2 memory 524288 KiB exceeds limit 262144 KiB"},
+		{args: append([]string{"encrypt", "--kdf-passes", "0"}, env...), want: "passes 0"},
+		{args: append([]string{"encrypt", "--kdf-parallelism", "0"}, env...), want: "lanes 0"},
 		{args: append([]string{"encrypt", "--kdf-passes", "11"}, env...), want: "Argon2 passes 11 exceeds limit 10"},
 		{args: append([]string{"encrypt", "--kdf-parallelism", "17"}, env...), want: "Argon2 lanes 17 exceeds limit 16"},
 	} {
@@ -170,6 +172,7 @@ func passwordWrapper(t *testing.T, wire []byte) []byte {
 	require.GreaterOrEqual(t, len(wire), 2)
 	require.Equal(t, byte(0xc3), wire[0], "first packet must be a new-format SKESK")
 	require.Less(t, wire[1], byte(192))
+	require.GreaterOrEqual(t, len(wire), 2+int(wire[1]))
 	return wire[:2+int(wire[1])]
 }
 

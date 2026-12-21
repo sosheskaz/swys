@@ -16,6 +16,7 @@ import (
 	"github.com/sosheskaz/swys/cmd/internal/cli/artifact"
 	"github.com/sosheskaz/swys/cmd/internal/cli/commandio"
 	"github.com/sosheskaz/swys/cmd/internal/cli/flagcompletion"
+	"github.com/sosheskaz/swys/cmd/internal/cli/settings"
 	"github.com/sosheskaz/swys/internal/asym"
 )
 
@@ -50,9 +51,22 @@ func newCertKeygenCmd(lifecycle *commandio.Lifecycle) *cobra.Command {
 		Args:        cobra.NoArgs,
 		RunE:        runCertKeygen,
 	}, false)
-	cmd.Flags().StringP("algorithm", "a", "ed25519", "private-key algorithm ("+strings.Join(keyAlgorithmNames(), ", ")+")")
+	algorithms := keyAlgorithmNames()
+	cmd.Flags().StringP("algorithm", "a", "ed25519", "private-key algorithm ("+strings.Join(algorithms, ", ")+")")
 	cmd.Flags().StringP("public-out", "P", "", "write the corresponding public key to a file")
 	cmd.Flags().String("public-format", string(asym.KeyFormatPKIXPEM), "format for --public-out ("+strings.Join(generatedPublicFormatNames(), ", ")+")")
+	for _, name := range algorithms {
+		if alias := keyAlgorithms[name].longName; alias != "" {
+			algorithms = append(algorithms, alias)
+		}
+	}
+	lifecycle.Settings.Register(cmd,
+		settings.Rule{Name: "algorithm", Choices: algorithms},
+		settings.Rule{Name: "public-format", Choices: generatedPublicFormatNames(), Applicable: func(c *cobra.Command) bool {
+			return c.Flags().Changed("public-out")
+		}},
+	)
+	lifecycle.Settings.Explicit(cmd, "public-out")
 	if err := cmd.MarkFlagFilename("public-out"); err != nil {
 		panic(err)
 	}

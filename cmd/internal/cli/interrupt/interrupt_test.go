@@ -108,6 +108,44 @@ func TestInterruptContextFollowsParentCancellation(t *testing.T) {
 	})
 }
 
+func TestForegroundChildOnlyHandlesTerminalInterruptsDuringItsRun(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		want   string
+		cancel bool
+	}{
+		{name: "Ctrl-C after the editor exits", want: "interrupted"},
+		{name: "parent cancellation while the editor runs", cancel: true, want: context.Canceled.Error()},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				parent, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				signals := make(chan os.Signal, 1)
+				ctx, stop := interruptContext(parent, signals, func() {}, noBackstop)
+				defer stop()
+				release := ForegroundChild(ctx)
+				defer release()
+
+				signals <- os.Interrupt
+				synctest.Wait()
+				require.NoError(t, ctx.Err(), "Ctrl-C must leave the editor and save context usable")
+
+				if tc.cancel {
+					cancel()
+				} else {
+					release()
+					signals <- os.Interrupt
+				}
+				synctest.Wait()
+				require.EqualError(t, context.Cause(ctx), tc.want)
+			})
+		})
+	}
+}
+
 func TestExitCode(t *testing.T) {
 	t.Parallel()
 	interrupted := &Error{signal: os.Interrupt}

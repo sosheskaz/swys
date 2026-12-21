@@ -217,6 +217,7 @@ reported in argument order. DNS over TLS and HTTPS verify certificates by defaul
 	tlsconfig.AddArtifactEncodingFlags(command, dnsTLSCompletionAllowed)
 	tlsconfig.RegisterArtifactEncodingCompletion(lifecycle,
 		func() *cobra.Command { return NewCommand(commandio.NewLifecycle(), deps) }, dnsTLSCompletionAllowed)
+	registerDNSSettings(lifecycle.Settings, command)
 	registerDNSContextCompletions(command)
 	lifecycle.RegisterCompletion(func(completionCmd *cobra.Command, args []string) {
 		prepareDNSCompletion(completionCmd, args, command)
@@ -529,9 +530,16 @@ func validateDNSChoiceOptions(options *dnsOptions) error {
 	return nil
 }
 
-func validateDNSLimitOptions(options *dnsOptions) error {
-	if options.port < 1 || options.port > 65535 {
+func validateDNSPort(port int) error {
+	if port < 1 || port > 65535 {
 		return fmt.Errorf("%w: port must be from 1 to 65535", ErrInvalidDNSOptions)
+	}
+	return nil
+}
+
+func validateDNSLimitOptions(options *dnsOptions) error {
+	if err := validateDNSPort(options.port); err != nil {
+		return err
 	}
 	if options.timeout < 0 {
 		return fmt.Errorf("%w: timeout must not be negative", ErrInvalidDNSOptions)
@@ -674,9 +682,13 @@ func resolveDNSQuery(ctx context.Context, query *dnsQuery, deps dnsquery.Depende
 		Type:      query.recordType,
 		TLSConfig: query.tlsConfig,
 	}
-	if query.resolver == dnsResolverDirect && query.endpoint == nil && query.portSet {
+	if query.resolver == dnsResolverDirect && query.endpoint == nil {
 		port := uint16(query.port) //nolint:gosec // validateDNSLimitOptions bounds the value.
-		request.ConfiguredPort = &port
+		if query.portSet {
+			request.ConfiguredPort = &port
+		} else {
+			request.DefaultPort = port
+		}
 	}
 	result, err := dnsquery.Resolve(ctx, request, deps)
 	if err != nil {

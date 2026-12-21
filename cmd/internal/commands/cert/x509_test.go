@@ -320,7 +320,7 @@ func TestConnectCommandOffersHandshakeOptions(t *testing.T) {
 
 func TestConnectCommandHandshakeFailuresPreserveOutput(t *testing.T) {
 	t.Parallel()
-	identity := testcmd.CreateNetworkIdentity(t, rootcmd.NewCommand)
+	identity := testcmd.CreateNetworkIdentity(t, rootcmd.NewCommandWithoutConfig)
 	for _, test := range []struct {
 		name       string
 		endpoint   string
@@ -348,7 +348,7 @@ func TestConnectCommandHandshakeFailuresPreserveOutput(t *testing.T) {
 
 func TestConnectCommandClientIdentitySources(t *testing.T) {
 	t.Parallel()
-	identity := testcmd.CreateNetworkIdentity(t, rootcmd.NewCommand)
+	identity := testcmd.CreateNetworkIdentity(t, rootcmd.NewCommandWithoutConfig)
 	endpoint := newClientAuthTLSServer(t, &identity, tls.VersionTLS12)
 	certPEM, err := os.ReadFile(identity.ClientCert)
 	require.NoError(t, err)
@@ -385,7 +385,7 @@ func TestConnectCommandClientIdentitySources(t *testing.T) {
 
 func TestConnectHandshakeOptionsValidateBeforeIO(t *testing.T) {
 	t.Parallel()
-	identity := testcmd.CreateNetworkIdentity(t, rootcmd.NewCommand)
+	identity := testcmd.CreateNetworkIdentity(t, rootcmd.NewCommandWithoutConfig)
 	for _, test := range []struct {
 		want error
 		name string
@@ -424,7 +424,7 @@ func TestConnectHandshakeOptionsValidateBeforeIO(t *testing.T) {
 
 func TestConnectCommandVerifiesServerName(t *testing.T) {
 	t.Parallel()
-	identity := testcmd.CreateNetworkIdentity(t, rootcmd.NewCommand)
+	identity := testcmd.CreateNetworkIdentity(t, rootcmd.NewCommandWithoutConfig)
 	endpoint := newIdentityTLSServer(t, &identity)
 	_, port, err := net.SplitHostPort(endpoint)
 	require.NoError(t, err)

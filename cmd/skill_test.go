@@ -20,7 +20,7 @@ func TestSkillPreservesDocumentAcrossStylesWithoutReadingInput(t *testing.T) {
 	for _, style := range []string{"auto", "plain", "rich"} {
 		t.Run(style, func(t *testing.T) {
 			t.Parallel()
-			output, stderr, err := testcmd.RunStreams(t, NewCommand(), guidePanicReader{}, "skill", "--style", style)
+			output, stderr, err := testcmd.RunStreams(t, NewCommandWithoutConfig(), guidePanicReader{}, "skill", "--style", style)
 			require.NoError(t, err)
 			assert.Equal(t, want, string(output))
 			assert.Empty(t, stderr)
@@ -49,7 +49,7 @@ func TestSkillRejectsInvalidArgumentsBeforeOutputMutation(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "existing")
 			require.NoError(t, os.WriteFile(path, []byte("preserve"), 0o600))
 			args := append([]string{"skill", "-o", path}, test.args...)
-			stdout, stderr, err := testcmd.RunStreams(t, NewCommand(), guidePanicReader{}, args...)
+			stdout, stderr, err := testcmd.RunStreams(t, NewCommandWithoutConfig(), guidePanicReader{}, args...)
 			require.Error(t, err)
 			assert.Empty(t, stdout)
 			assert.Empty(t, stderr)
@@ -73,7 +73,7 @@ func TestSkillPropagatesWriterErrors(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 			var stderr bytes.Buffer
-			err := testcmd.Run(t, NewCommand(), guidePanicReader{}, test.writer, &stderr, "skill")
+			err := testcmd.Run(t, NewCommandWithoutConfig(), guidePanicReader{}, test.writer, &stderr, "skill")
 			require.ErrorIs(t, err, test.want)
 			assert.Empty(t, stderr.String())
 		})

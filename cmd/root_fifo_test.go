@@ -97,7 +97,7 @@ func TestFIFOInputPreparationPreservesOutput(t *testing.T) {
 				ctx, cancel = context.WithTimeout(ctx, 100*time.Millisecond)
 				defer cancel()
 			}
-			root := NewCommand()
+			root := NewCommandWithoutConfig()
 			root.SetContext(ctx)
 			done := make(chan error, 1)
 			go func() {

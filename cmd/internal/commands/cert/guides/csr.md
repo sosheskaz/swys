@@ -41,6 +41,8 @@ swys cert csr --key encoded-server-key.b64url --key-encoding base64url --dns ser
 
 Use **--key -** to read stdin, or pair it with **--input** to read a selected file. Choose either **--key-encoding** or **--input-encoding** for that stream; explicitly setting both is rejected, including raw or identical codecs. A companion codec requires a nonempty key source. Invalid selections fail before reading the key or opening output.
 
+For an operand read from **-**, an explicit encoding flag overrides configured defaults. When both defaults are present, the artifact's own encoding takes precedence over the general input encoding. SwYS decodes the stream once.
+
 ## Related guides
 
 ```sh

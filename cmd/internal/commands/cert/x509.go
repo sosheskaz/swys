@@ -10,6 +10,7 @@ import (
 	"github.com/sosheskaz/swys/cmd/internal/cli/artifact"
 	"github.com/sosheskaz/swys/cmd/internal/cli/commandio"
 	"github.com/sosheskaz/swys/cmd/internal/cli/help"
+	"github.com/sosheskaz/swys/cmd/internal/cli/settings"
 	"github.com/sosheskaz/swys/internal/asym"
 )
 
@@ -165,8 +166,16 @@ func newCertInspectCmd(lifecycle *commandio.Lifecycle) *cobra.Command {
 	commandio.AddInputEncodingFlag(certInspectCmd)
 	commandio.AddOutputEncodingFlag(certInspectCmd)
 	addCertificateSelection(certInspectCmd, asym.SelectFullChain)
+	registerInspectionSettings(lifecycle, certInspectCmd)
 	certInspectCmd.ValidArgsFunction = cobra.NoFileCompletions
 	return certInspectCmd
+}
+
+func registerInspectionSettings(lifecycle *commandio.Lifecycle, cmd *cobra.Command) {
+	lifecycle.Settings.Register(cmd,
+		settings.Rule{Name: commandio.FormatFlagName, Choices: certFormatNames()},
+		settings.Rule{Name: "select", Validate: asym.ValidateCertificateSelection},
+	)
 }
 
 func prepareInspectedCertificates(cmd *cobra.Command, input io.Reader) ([]byte, error) {

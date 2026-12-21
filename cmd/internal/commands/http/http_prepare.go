@@ -176,10 +176,10 @@ func validateHTTPOutputOptions(options *httpOptions, formatChanged bool) error {
 		return fmt.Errorf("%w: --format cannot be empty", ErrInvalidFlags)
 	}
 	format := effectiveHTTPFormat(options)
-	if options.selection == httpSelectBody && format != httpFormatRaw && format != httpFormatJSON {
+	if options.selection == httpSelectBody && !httpFormatMatches(options.selection, format) {
 		return fmt.Errorf("%w: body --format must be raw or json", ErrInvalidFlags)
 	}
-	if options.selection == httpSelectResponse && format != httpFormatText && format != "plain" && format != httpFormatJSON {
+	if options.selection == httpSelectResponse && !httpFormatMatches(options.selection, format) {
 		return fmt.Errorf("%w: response --format must be text, plain, or json", ErrInvalidFlags)
 	}
 	if _, err := encoding.GetOutputEncoder(options.encoding); err != nil {

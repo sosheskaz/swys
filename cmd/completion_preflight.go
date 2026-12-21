@@ -36,6 +36,8 @@ func completionFlagsParse(args []string) bool {
 	if err != nil {
 		return false
 	}
+	target.InitDefaultHelpFlag()
+	target.InitDefaultVersionFlag()
 	completed, unknownFlag := completionParseArgs(target, completed, args[len(args)-1])
 	if target.ParseFlags(completed) != nil {
 		return false

@@ -86,6 +86,7 @@ protocols explicitly; it does not transform the application payload.`,
 			panic(err)
 		}
 	}
+	registerNetSettings(lifecycle.Settings, command)
 	registerNetDefaultValueCompletions(command)
 	configureNetProtocolCompletion(command, false)
 	commandio.AddShape(command, netProtocolShape)

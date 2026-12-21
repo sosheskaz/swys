@@ -1,0 +1,53 @@
+package net
+
+import (
+	"github.com/spf13/cobra"
+
+	"github.com/sosheskaz/swys/cmd/internal/cli/commandio"
+	"github.com/sosheskaz/swys/cmd/internal/cli/settings"
+	"github.com/sosheskaz/swys/cmd/internal/cli/tlsconfig"
+)
+
+func registerNetSettings(manager *settings.Manager, cmd *cobra.Command) {
+	timeout := settings.Rule{Name: netConnectTimeoutFlagName}
+	wait := settings.Rule{Name: netWaitFlagName, Applicable: netStreamSetting}
+	if cmd.Name() == netConnectCommandName {
+		timeout.Fallback = "network.connect-timeout"
+		wait.Applicable = nil
+		wait.Builtin = "0s (TCP/TLS), 5s (UDP)"
+		manager.Explicit(cmd, tlsconfig.ServerNameFlagName, netResolveFlagName,
+			netInsecureFlagName, tlsconfig.InsecureNoVerifyFlagName)
+	} else {
+		manager.Explicit(cmd, netRecvOnlyFlagName)
+		manager.Register(cmd, settings.Rule{Name: commandio.InputEncodingFlagName, Applicable: func(c *cobra.Command) bool {
+			return !netReceiveOnlySelected(c)
+		}})
+	}
+	manager.Register(cmd, timeout, wait,
+		settings.Rule{Name: netCloseWriteFlagName, Applicable: netSendingStreamSetting},
+		settings.Rule{Name: netDuplexFlagName, Applicable: netSendingStreamSetting},
+		settings.Rule{Name: "verbose"},
+		settings.Rule{Name: netALPNFlagName, Validate: validateNetALPNSetting, Applicable: netTLSSetting},
+	)
+	manager.Explicit(cmd, netProtocolUDP, netProtocolTLS,
+		tlsconfig.CertFlagName, tlsconfig.KeyFlagName, tlsconfig.CAFlagName, tlsconfig.SystemCAFlagName)
+}
+
+func netStreamSetting(cmd *cobra.Command) bool {
+	protocol, err := networkProtocolFromCommand(cmd)
+	return err == nil && protocol != netProtocolUDP
+}
+
+func netSendingStreamSetting(cmd *cobra.Command) bool {
+	return netStreamSetting(cmd) && !netReceiveOnlySelected(cmd)
+}
+
+func netTLSSetting(cmd *cobra.Command) bool {
+	protocol, err := networkProtocolFromCommand(cmd)
+	return err == nil && protocol == netProtocolTLS
+}
+
+func validateNetALPNSetting(text string) error {
+	_, err := parseALPN(text)
+	return err
+}

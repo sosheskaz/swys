@@ -455,7 +455,7 @@ func TestGRPCSignalExecuteHelperProcess(t *testing.T) { //nolint:paralleltest //
 		t.Parallel()
 		return
 	}
-	os.Args = append([]string{"swys"}, os.Args[marker+1:]...)
+	os.Args = append([]string{"swys", "--no-config"}, os.Args[marker+1:]...)
 	os.Exit(runGRPCSignalHelper())
 }
 

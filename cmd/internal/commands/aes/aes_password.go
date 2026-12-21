@@ -85,7 +85,7 @@ func validateAESPasswordFlags(cmd *cobra.Command) error {
 	if wire != wireOpenPGP {
 		return fmt.Errorf("%w: passwords require --wire-format %s", errPasswordFlag, wireOpenPGP)
 	}
-	for _, name := range []string{"key-format", "key-id", flagAAD, flagHKDFHash, flagDerivedBits} {
+	for _, name := range []string{keyFormatFlagName, "key-id", flagAAD, flagHKDFHash, flagDerivedBits} {
 		if cmd.Flags().Changed(name) {
 			return fmt.Errorf("%w: --%s cannot be used with a password; passwords use OpenPGP AES-256", errPasswordFlag, name)
 		}
@@ -116,7 +116,7 @@ func aesPasswordParameters(cmd *cobra.Command) (crypter.Argon2Parameters, error)
 	}
 	params := crypter.Argon2Parameters{MemoryKiB: memoryKiB, Passes: passes, Parallelism: lanes}
 	if err := params.Validate(); err != nil {
-		return params, fmt.Errorf("invalid Argon2id cost: %w", err)
+		return params, fmt.Errorf("invalid Argon2id cost (memory %q, passes %d, lanes %d): %w", memory, passes, lanes, err)
 	}
 	return params, nil
 }
@@ -132,7 +132,7 @@ func parseKDFMemory(value string) (uint32, error) {
 	}
 	multiplier, ok := multipliers[suffix]
 	if !ok {
-		return 0, fmt.Errorf("%w unit %q", errKDFMemory, suffix)
+		return 0, fmt.Errorf("%w %q: unknown unit %q", errKDFMemory, value, suffix)
 	}
 	size, ok := new(big.Rat).SetString(amount)
 	if !ok {

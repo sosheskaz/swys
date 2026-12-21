@@ -1,6 +1,13 @@
 # Make an HTTP request
 
-Send an HTTP request and write the response body to stdout. URLs without a scheme default to HTTPS. A bare URL uses GET and does not consume stdin.
+Send an HTTP request and write the response body to stdout. URLs without a scheme default to HTTPS. With built-in defaults a bare URL uses GET and does not consume stdin.
+
+Use **swys config set http.timeout 30s** to set the whole-request timeout
+or **SWYS_HTTP_TIMEOUT** to override it. A configured **http.method** applies
+to requests without a selected body. A body still implies POST unless you
+pass **--method**. Explicit body sources take precedence over **http.stdin**.
+A configured **http.format** applies only when the selected output supports it.
+**global.format** applies only to **--select response**.
 
 Response selection accepts **--format text|plain|json**. Text styles status and header names on supported terminals; plain uses the same wire-like layout without generated ANSI. Header names sort deterministically and repeated values keep their order. Body bytes remain unchanged after the blank separator. **--style auto|rich|plain** also controls grouped trace diagnostics; **--format plain** takes precedence. The default body selection stays raw bytes.
 
@@ -13,7 +20,15 @@ swys http example.com --select response
 
 ## Choose an HTTP version
 
-The **rest** alias accepts the same options as **http**. The default **--http auto** sends HTTP/1.1 over cleartext and negotiates HTTP/2 or HTTP/1.1 over HTTPS. An explicit version applies to every request, including redirects. Use **--select response** to see the version returned by the server.
+The **http** command and its **rest** alias share the **http.http** setting.
+The built-in **auto** sends HTTP/1.1 over cleartext and negotiates HTTP/2 or
+HTTP/1.1 over HTTPS. Choosing **1.1**, **2** or **3** requires that version
+for every request, including redirects. Use **--select response** to see
+the version returned by the server.
+
+Use **swys config set http.http 2** to save a default. **SWYS_HTTP_HTTP**
+overrides the file, and **--http** overrides both. Pass **--http auto** to
+use automatic negotiation for one request.
 
 Over HTTPS, **--http 2** requires the server to negotiate h2 via ALPN.
 

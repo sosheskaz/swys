@@ -56,6 +56,7 @@ available local IPv4 and IPv6 addresses.`,
 			panic(err)
 		}
 	}
+	registerNetSettings(lifecycle.Settings, command)
 	registerNetDefaultValueCompletions(command)
 	configureNetProtocolCompletion(command, true)
 	commandio.AddShape(command, netProtocolShape)

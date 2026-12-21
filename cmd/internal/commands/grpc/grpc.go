@@ -47,6 +47,7 @@ import (
 	"github.com/sosheskaz/swys/cmd/internal/cli/encoding"
 	"github.com/sosheskaz/swys/cmd/internal/cli/help"
 	"github.com/sosheskaz/swys/cmd/internal/cli/presentation"
+	"github.com/sosheskaz/swys/cmd/internal/cli/settings"
 	"github.com/sosheskaz/swys/cmd/internal/cli/tlsconfig"
 	"github.com/sosheskaz/swys/internal/contextio"
 	"github.com/sosheskaz/swys/internal/protoschema"
@@ -275,6 +276,7 @@ func newGRPCCommand(lifecycle *commandio.Lifecycle) (*cobra.Command, *grpcOption
 		return []string{grpcFormatText, grpcFormatPlain, grpcFormatJSON}
 	})
 	tlsconfig.AddArtifactEncodingFlags(command, grpcTLSCompletionApplicable)
+	registerGRPCSettings(lifecycle.Settings, command)
 	tlsconfig.RegisterArtifactEncodingCompletion(lifecycle,
 		func() *cobra.Command { return NewCommand(commandio.NewLifecycle()) }, grpcTLSCompletionApplicable)
 	for _, name := range []string{tlsconfig.CAFlagName, tlsconfig.CertFlagName, tlsconfig.KeyFlagName, "protoset"} {
@@ -555,7 +557,7 @@ func validateGRPCOptions(cmd *cobra.Command, endpoint, selector string, selector
 	if options.timeout < 0 {
 		return fmt.Errorf("%w: --timeout cannot be negative", ErrInvalidOptions)
 	}
-	if options.maxMessageSize <= 0 || options.maxMessageSize > int(^uint(0)>>1)/4 {
+	if !settings.ValidRPCMessageSize(options.maxMessageSize) {
 		return fmt.Errorf("%w: --max-message-size must be positive and allow a safe JSON limit", ErrInvalidOptions)
 	}
 	if cmd.Flags().Changed(commandio.FormatFlagName) && options.format == "" {

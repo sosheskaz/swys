@@ -33,7 +33,7 @@ func TestAESNetPipeCommandProcess(_ *testing.T) { //nolint:paralleltest // the s
 	root.SetIn(os.Stdin)
 	root.SetOut(os.Stdout)
 	root.SetErr(os.Stderr)
-	root.SetArgs(os.Args[separator+1:])
+	root.SetArgs(append([]string{"--no-config"}, os.Args[separator+1:]...))
 	if err := commandio.Execute(root); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
