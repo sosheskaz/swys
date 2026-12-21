@@ -960,13 +960,13 @@ func TestDNSOverHTTPSRejectsInvalidHTTPResponsesBeforeOutput(t *testing.T) {
 				http.Error(writer, err.Error(), http.StatusBadRequest)
 				return
 			}
-			response := standardDNSReply(message)
-			if err := response.Pack(); err != nil {
+			response, err := packDNSFixture(standardDNSReply(message))
+			if err != nil {
 				http.Error(writer, err.Error(), http.StatusInternalServerError)
 				return
 			}
 			writer.Header().Set("Content-Type", "text/plain")
-			_, _ = writer.Write(response.Data) //nolint:errcheck // the client validates the resulting response
+			_, _ = writer.Write(response) //nolint:errcheck // the client validates the resulting response
 		default:
 			// For a nonstandard code the HTTP/1 server sends the reason "status code 599".
 			http.Error(writer, "upstream failed", 599)
@@ -1038,8 +1038,8 @@ func TestPackedDNSReplyBoundaryFixture(t *testing.T) {
 		wire, err := packedDNSReplyOfSize(request, size)
 		require.NoError(t, err)
 		require.Len(t, wire, size, "packed DNS reply fixture")
-		message := &dns.Msg{Data: wire}
-		require.NoError(t, message.Unpack(), "unpack %d-byte fixture", size)
+		_, err = unpackDNSFixture(wire)
+		require.NoError(t, err, "unpack %d-byte fixture", size)
 	}
 }
 
@@ -1345,19 +1345,19 @@ func startDoTTestServer(
 			results <- dotTestResult{err: err}
 			return
 		}
-		request := &dns.Msg{Data: wire}
-		if err := request.Unpack(); err != nil {
+		request, err := unpackDNSFixture(wire)
+		if err != nil {
 			results <- dotTestResult{err: err}
 			return
 		}
-		response := reply(request)
-		if err := response.Pack(); err != nil {
+		response, err := packDNSFixture(reply(request))
+		if err != nil {
 			results <- dotTestResult{request: request, err: err}
 			return
 		}
-		framed := make([]byte, 2+len(response.Data))
-		binary.BigEndian.PutUint16(framed, uint16(len(response.Data)))
-		copy(framed[2:], response.Data)
+		framed := make([]byte, 2+len(response))
+		binary.BigEndian.PutUint16(framed, uint16(len(response)))
+		copy(framed[2:], response)
 		_, err = tlsConnection.Write(framed)
 		results <- dotTestResult{request: request, peerCertificates: len(tlsConnection.ConnectionState().PeerCertificates), err: err}
 	}()
@@ -1430,8 +1430,8 @@ func readDoHTestRequest(request *http.Request) (*dns.Msg, error) {
 	if len(body) > dns.MaxMsgSize {
 		return nil, fmt.Errorf("%w: %d bytes", errDoHTestRequestTooLarge, len(body))
 	}
-	message := &dns.Msg{Data: body}
-	if err := message.Unpack(); err != nil {
+	message, err := unpackDNSFixture(body)
+	if err != nil {
 		return nil, fmt.Errorf("unpack DoH test request: %w", err)
 	}
 	return message, nil
@@ -1444,14 +1444,15 @@ func writeDoHTestResponse(tb testing.TB, writer http.ResponseWriter, response *d
 
 func writeDoHTestResponseWithStatus(tb testing.TB, writer http.ResponseWriter, response *dns.Msg, status int) {
 	tb.Helper()
-	if err := response.Pack(); err != nil {
+	wire, err := packDNSFixture(response)
+	if err != nil {
 		tb.Errorf("pack DoH response: %v", err)
 		writer.WriteHeader(http.StatusInternalServerError)
 		return
 	}
 	writer.Header().Set("Content-Type", "application/dns-message")
 	writer.WriteHeader(status)
-	if _, err := writer.Write(response.Data); err != nil {
+	if _, err := writer.Write(wire); err != nil {
 		tb.Errorf("write DoH response: %v", err)
 	}
 }
@@ -1472,21 +1473,23 @@ func packedDNSReplyOfSize(request *dns.Msg, size int) ([]byte, error) {
 	response := standardDNSReply(request)
 	padding := &dns.NULL{Hdr: dns.Header{Name: ".", Class: dns.ClassINET}, NULL: rdata.NULL{}}
 	response.Extra = []dns.RR{padding}
-	if err := response.Pack(); err != nil {
+	base, err := packDNSFixture(response)
+	if err != nil {
 		return nil, fmt.Errorf("pack base DNS fixture: %w", err)
 	}
-	remaining := size - len(response.Data)
+	remaining := size - len(base)
 	if remaining < 0 {
-		return nil, fmt.Errorf("%w: target %d, base %d", errDNSFixtureTargetTooSmall, size, len(response.Data))
+		return nil, fmt.Errorf("%w: target %d, base %d", errDNSFixtureTargetTooSmall, size, len(base))
 	}
 	padding.Null = strings.Repeat("p", remaining)
-	if err := response.Pack(); err != nil {
+	wire, err := packDNSFixture(response)
+	if err != nil {
 		return nil, fmt.Errorf("pack padded DNS fixture: %w", err)
 	}
-	if len(response.Data) != size {
-		return nil, fmt.Errorf("%w: got %d, want %d", errDNSFixtureLengthMismatch, len(response.Data), size)
+	if len(wire) != size {
+		return nil, fmt.Errorf("%w: got %d, want %d", errDNSFixtureLengthMismatch, len(wire), size)
 	}
-	return append([]byte(nil), response.Data...), nil
+	return wire, nil
 }
 
 func writeExistingDNSOutput(t *testing.T) string {

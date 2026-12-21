@@ -941,17 +941,17 @@ func serveUDPFixtureOnce(connection net.PacketConn, reply func(*dns.Msg) *dns.Ms
 			done <- fmt.Errorf("read UDP DNS fixture request: %w", err)
 			return
 		}
-		request := &dns.Msg{Data: append([]byte(nil), buffer[:length]...)}
-		if err := request.Unpack(); err != nil {
+		request, err := unpackDNSFixture(buffer[:length])
+		if err != nil {
 			done <- fmt.Errorf("unpack UDP DNS fixture request: %w", err)
 			return
 		}
-		response := reply(request)
-		if err := response.Pack(); err != nil {
+		response, err := packDNSFixture(reply(request))
+		if err != nil {
 			done <- fmt.Errorf("pack UDP DNS fixture response: %w", err)
 			return
 		}
-		if _, err := connection.WriteTo(response.Data, peer); err != nil {
+		if _, err := connection.WriteTo(response, peer); err != nil {
 			done <- fmt.Errorf("write UDP DNS fixture response: %w", err)
 		}
 	}()
@@ -1107,8 +1107,8 @@ func serveTCPAnswer(connection net.Conn) error {
 	if _, err := io.ReadFull(connection, wire); err != nil {
 		return fmt.Errorf("read TCP DNS fixture request: %w", err)
 	}
-	request := &dns.Msg{Data: wire}
-	if err := request.Unpack(); err != nil {
+	request, err := unpackDNSFixture(wire)
+	if err != nil {
 		return fmt.Errorf("unpack TCP DNS fixture request: %w", err)
 	}
 	response := replyFor(request)
@@ -1116,12 +1116,13 @@ func serveTCPAnswer(connection net.Conn) error {
 		Hdr: dns.Header{Name: "fixture.example.", Class: dns.ClassINET, TTL: 45},
 		A:   rdata.A{Addr: netip.MustParseAddr("192.0.2.45")},
 	}}
-	if err := response.Pack(); err != nil {
+	answer, err := packDNSFixture(response)
+	if err != nil {
 		return fmt.Errorf("pack TCP DNS fixture response: %w", err)
 	}
-	packet := make([]byte, 2+len(response.Data))
-	binary.BigEndian.PutUint16(packet, uint16(len(response.Data)))
-	copy(packet[2:], response.Data)
+	packet := make([]byte, 2+len(answer))
+	binary.BigEndian.PutUint16(packet, uint16(len(answer)))
+	copy(packet[2:], answer)
 	if _, err := connection.Write(packet); err != nil {
 		return fmt.Errorf("write TCP DNS fixture response: %w", err)
 	}
@@ -1321,14 +1322,14 @@ func TestDNSDirectMatchesQuestionLabels(t *testing.T) {
 			t.Parallel()
 			root := newRootCmdWithDNSDependencies(dnsquery.Dependencies{
 				PlaintextExchange: func(_ context.Context, request *dns.Msg, _ dnsquery.Transport, _ string) (*dns.Msg, error) {
-					reply := replyFor(request)
-					require.NoError(t, reply.Pack())
+					reply, err := packDNSFixture(replyFor(request))
+					require.NoError(t, err)
 					// Keep the reply header, QTYPE and QCLASS around the fixture's wire QNAME.
-					wire := append([]byte(nil), reply.Data[:dns.MsgHeaderSize]...)
+					wire := append([]byte(nil), reply[:dns.MsgHeaderSize]...)
 					wire = append(wire, test.wireName...)
-					wire = append(wire, reply.Data[len(reply.Data)-4:]...)
-					response := &dns.Msg{Data: wire}
-					require.NoError(t, response.Unpack())
+					wire = append(wire, reply[len(reply)-4:]...)
+					response, err := unpackDNSFixture(wire)
+					require.NoError(t, err)
 					return response, nil
 				},
 			})

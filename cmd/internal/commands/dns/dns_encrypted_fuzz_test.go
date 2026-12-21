@@ -255,8 +255,8 @@ func startDoTFrameFuzzServer(
 			done <- readErr
 			return
 		}
-		request := &dns.Msg{Data: requestWire}
-		if unpackErr := request.Unpack(); unpackErr != nil {
+		request, unpackErr := unpackDNSFixture(requestWire)
+		if unpackErr != nil {
 			done <- unpackErr
 			return
 		}
@@ -264,20 +264,21 @@ func startDoTFrameFuzzServer(
 		if corrupt {
 			response.Question = dns.NewMsg("other.test", dns.TypeA).Question
 		}
-		if packErr := response.Pack(); packErr != nil {
+		responseWire, packErr := packDNSFixture(response)
+		if packErr != nil {
 			done <- packErr
 			return
 		}
-		advertised := len(response.Data) + int(delta)
+		advertised := len(responseWire) + int(delta)
 		if advertised < 0 {
 			advertised = 0
 		}
 		if advertised > dns.MaxMsgSize {
 			advertised = dns.MaxMsgSize
 		}
-		frame := make([]byte, 2+len(response.Data))
+		frame := make([]byte, 2+len(responseWire))
 		binary.BigEndian.PutUint16(frame, uint16(advertised))
-		copy(frame[2:], response.Data)
+		copy(frame[2:], responseWire)
 		_, writeErr := connection.Write(frame)
 		done <- writeErr
 	}()

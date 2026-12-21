@@ -372,6 +372,14 @@ func TestResolveRejectsMismatchedResponses(t *testing.T) {
 		{name: "question", mutate: func(response *externalDNS.Msg) {
 			response.Question = externalDNS.NewMsg("other.test", externalDNS.TypeA).Question
 		}},
+		// An injected exchange can return any Data; it must fail closed, not panic.
+		{name: "partial length prefix", mutate: func(response *externalDNS.Msg) { response.Data = []byte{0} }},
+		{name: "inconsistent length prefix", mutate: func(response *externalDNS.Msg) {
+			if err := response.Pack(); err != nil {
+				panic(err)
+			}
+			response.Data = response.Data[externalDNS.MsgPrefixSize:]
+		}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

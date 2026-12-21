@@ -2,7 +2,9 @@ package dnsquery_test
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
+	"fmt"
 	"net"
 	"net/netip"
 	"strconv"
@@ -40,8 +42,8 @@ func FuzzResolveWireResponse(f *testing.F) {
 		if len(wire) > maxFuzzDNSWireSize {
 			t.Skip()
 		}
-		seedResponse := &externalDNS.Msg{Data: append([]byte(nil), wire...)}
-		if err := seedResponse.Unpack(); err != nil || len(seedResponse.Question) != 1 {
+		seedResponse, err := unpackFuzzDNSWire(wire)
+		if err != nil || len(seedResponse.Question) != 1 {
 			return
 		}
 		question := seedResponse.Question[0]
@@ -205,7 +207,18 @@ func packFuzzDNSMessage(f *testing.F, message *externalDNS.Msg) []byte {
 	if err := message.Pack(); err != nil {
 		f.Fatal(err)
 	}
-	return append([]byte(nil), message.Data...)
+	return append([]byte(nil), message.Data[externalDNS.MsgPrefixSize:]...)
+}
+
+// The corpus holds bare RFC 1035 messages; since v0.6.154 the library expects a
+// two-octet length in front of the message in Msg.Data.
+func unpackFuzzDNSWire(wire []byte) (*externalDNS.Msg, error) {
+	data := binary.BigEndian.AppendUint16(nil, uint16(len(wire)))
+	message := &externalDNS.Msg{Data: append(data, wire...)}
+	if err := message.Unpack(); err != nil {
+		return nil, fmt.Errorf("unpack fuzz DNS wire: %w", err)
+	}
+	return message, nil
 }
 
 func fuzzReplyFor(request *externalDNS.Msg) *externalDNS.Msg {
