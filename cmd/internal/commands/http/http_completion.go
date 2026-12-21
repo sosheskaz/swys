@@ -38,6 +38,9 @@ var httpHeaderValues = map[string][]string{
 }
 
 func registerHTTPCompletions(cmd *cobra.Command, options *httpOptions) {
+	mustRegisterHTTPCompletion(cmd, "http", func(_ *cobra.Command, _ []string, prefix string) ([]string, cobra.ShellCompDirective) {
+		return prefixMatches(httpVersions, prefix), cobra.ShellCompDirectiveNoFileComp
+	})
 	mustRegisterHTTPCompletion(cmd, "select", func(_ *cobra.Command, _ []string, toComplete string) ([]string, cobra.ShellCompDirective) {
 		return prefixMatches([]string{httpSelectBody, httpSelectResponse}, toComplete), cobra.ShellCompDirectiveNoFileComp
 	})

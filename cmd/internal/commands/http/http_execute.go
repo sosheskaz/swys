@@ -77,12 +77,31 @@ func newHTTPTransport(options *httpOptions, configuredTLS *tls.Config, resolver 
 		tlsConfig = tlsConfig.Clone()
 	}
 	dialer := &net.Dialer{Timeout: options.timeout}
-	return &http.Transport{
+	transport := &http.Transport{
 		DialContext:         resolver.DialContext(dialer, options.timeout),
-		ForceAttemptHTTP2:   true,
 		TLSClientConfig:     tlsConfig,
 		TLSHandshakeTimeout: options.timeout,
 	}
+	switch options.httpVersion {
+	case httpVersion11:
+		transport.Protocols = new(http.Protocols)
+		transport.Protocols.SetHTTP1(true)
+	case httpVersion2:
+		transport.Protocols = new(http.Protocols)
+		transport.Protocols.SetHTTP2(true)
+		transport.Protocols.SetUnencryptedHTTP2(true)
+		// A peer can omit ALPN entirely. Reject that handshake before net/http
+		// can send a request over HTTP/1.1, even with --insecure-no-verify.
+		tlsConfig.VerifyConnection = func(state tls.ConnectionState) error {
+			if state.NegotiatedProtocol != "h2" {
+				return errHTTP2ALPN
+			}
+			return nil
+		}
+	default:
+		transport.ForceAttemptHTTP2 = true
+	}
+	return transport
 }
 
 func httpTracingTransport(transport http.RoundTripper, originTLS *tls.Config, enabled bool) (http.RoundTripper, *httpTrace) {
@@ -144,6 +163,10 @@ func httpRedirectChecker(options *httpOptions, replayable bool) (func(*http.Requ
 		}
 		if len(via) > options.maxRedirects {
 			redirectErr = fmt.Errorf("%w: maximum of %d redirects exceeded", errHTTPRedirect, options.maxRedirects)
+			return http.ErrUseLastResponse
+		}
+		if err := validateHTTPRoute(options.httpVersion, request.URL); err != nil {
+			redirectErr = fmt.Errorf("%w: %w", errHTTPRedirect, err)
 			return http.ErrUseLastResponse
 		}
 		if request.GetBody != nil && !replayable {
