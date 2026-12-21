@@ -6,13 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 
 	"github.com/spf13/cobra"
 
 	"github.com/sosheskaz/swys/internal/asym"
-	"github.com/sosheskaz/swys/internal/netconn"
+	"github.com/sosheskaz/swys/internal/dnsquery"
+	"github.com/sosheskaz/swys/internal/httpclient"
 )
 
 type httpRoundTripperFunc func(*http.Request) (*http.Response, error)
@@ -29,7 +29,7 @@ func executeHTTPRequest(cmd *cobra.Command, options *httpOptions, prepared *http
 
 	request := prepared.request
 	defer prepared.cancel()
-	routes, closeRoutes, err := newHTTPRoutes(options, prepared)
+	routes, err := newHTTPRoutes(options, prepared)
 	if err != nil {
 		return errors.Join(err, prepared.body.Close())
 	}
@@ -44,7 +44,7 @@ func executeHTTPRequest(cmd *cobra.Command, options *httpOptions, prepared *http
 		responseCloseErr = response.Body.Close()
 	}
 	stopCloseErr := stopBodyClose()
-	return errors.Join(renderErr, responseCloseErr, stopCloseErr, prepared.body.Close(), closeRoutes())
+	return errors.Join(renderErr, responseCloseErr, stopCloseErr, prepared.body.Close(), routes.Close())
 }
 
 func closeHTTPBodyOnCancellation(ctx context.Context, body io.Closer) func() error {
@@ -63,61 +63,18 @@ func closeHTTPBodyOnCancellation(ctx context.Context, body io.Closer) func() err
 	}
 }
 
-func newHTTPRoutes(options *httpOptions, prepared *httpPreparedRequest) (http.RoundTripper, func() error, error) {
-	// An explicitly empty field opts out, while transports otherwise treat it as absent.
-	disableCompression := len(prepared.request.Header.Values("Accept-Encoding")) != 0
-	if options.httpVersion == httpVersion3 {
-		return newHTTP3Routes(prepared, options.timeout, disableCompression)
+func newHTTPRoutes(options *httpOptions, prepared *httpPreparedRequest) (*httpclient.Transport, error) {
+	opts := httpclient.Options{
+		Mode: options.httpVersion, TLSConfig: prepared.tlsConfig, Resolver: prepared.resolver, Timeout: options.timeout,
+		// An explicitly empty field opts out, while transports otherwise treat it as absent.
+		DisableCompression: len(prepared.request.Header.Values("Accept-Encoding")) != 0,
 	}
-	transport := newHTTPTransport(options, prepared.tlsConfig, prepared.resolver)
-	transport.DisableCompression = disableCompression
-	routes := netconn.WithEnvironmentProxy(transport)
-	if options.httpVersion == httpVersionFullAuto {
-		full := &fullAutoTransport{
-			fallback: routes, options: options, prepared: prepared, disableCompression: disableCompression,
-			direct: make(map[string]*negotiatedRoute),
+	if options.http3DNSHint {
+		opts.Hint = func(ctx context.Context, host string, port uint16) (bool, error) {
+			return dnsquery.AdvertisesHTTP3(ctx, host, port, dnsquery.DefaultDependencies())
 		}
-		return full, full.Close, nil
 	}
-	return routes, func() error {
-		routes.CloseIdleConnections()
-		return nil
-	}, nil
-}
-
-func newHTTPTransport(options *httpOptions, configuredTLS *tls.Config, resolver httpResolver) *http.Transport {
-	tlsConfig := configuredTLS
-	if tlsConfig == nil {
-		tlsConfig = &tls.Config{MinVersion: tls.VersionTLS12}
-	} else {
-		tlsConfig = tlsConfig.Clone()
-	}
-	dialer := &net.Dialer{Timeout: options.timeout}
-	transport := &http.Transport{
-		DialContext:         resolver.DialContext(dialer, options.timeout),
-		TLSClientConfig:     tlsConfig,
-		TLSHandshakeTimeout: options.timeout,
-	}
-	switch options.httpVersion {
-	case httpVersion11:
-		transport.Protocols = new(http.Protocols)
-		transport.Protocols.SetHTTP1(true)
-	case httpVersion2:
-		transport.Protocols = new(http.Protocols)
-		transport.Protocols.SetHTTP2(true)
-		transport.Protocols.SetUnencryptedHTTP2(true)
-		// A peer can omit ALPN entirely. Reject that handshake before net/http
-		// can send a request over HTTP/1.1, even with --insecure-no-verify.
-		tlsConfig.VerifyConnection = func(state tls.ConnectionState) error {
-			if state.NegotiatedProtocol != "h2" {
-				return errHTTP2ALPN
-			}
-			return nil
-		}
-	default:
-		transport.ForceAttemptHTTP2 = true
-	}
-	return transport
+	return httpclient.New(prepared.request.Context(), opts)
 }
 
 func httpTracingTransport(transport http.RoundTripper, originTLS *tls.Config, enabled bool) (http.RoundTripper, *httpTrace) {
@@ -181,7 +138,7 @@ func httpRedirectChecker(options *httpOptions, replayable bool) (func(*http.Requ
 			redirectErr = fmt.Errorf("%w: maximum of %d redirects exceeded", errHTTPRedirect, options.maxRedirects)
 			return http.ErrUseLastResponse
 		}
-		if err := validateHTTPRoute(options.httpVersion, request.URL); err != nil {
+		if err := httpclient.ValidateRoute(options.httpVersion, request.URL); err != nil {
 			redirectErr = fmt.Errorf("%w: %w", errHTTPRedirect, err)
 			return http.ErrUseLastResponse
 		}
