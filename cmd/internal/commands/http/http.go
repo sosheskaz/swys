@@ -24,6 +24,9 @@ var httpGuideFiles embed.FS
 const (
 	httpRequestShape     = "http-request"
 	httpCommandName      = "http"
+	httpVersionAuto      = "auto"
+	httpVersion11        = "1.1"
+	httpVersion2         = "2"
 	httpFormatText       = "text"
 	httpFormatRaw        = "raw"
 	httpFormatJSON       = "json"
@@ -40,7 +43,10 @@ const (
 	httpDataFlagName     = "data"
 )
 
+var httpVersions = []string{httpVersionAuto, httpVersion11, httpVersion2}
+
 type httpOptions struct {
+	httpVersion      string
 	data             string
 	jsonData         string
 	stdin            string
@@ -74,6 +80,7 @@ func NewCommand(lifecycle *commandio.Lifecycle) *cobra.Command {
 	command := &cobra.Command{
 		Annotations: lifecycle.FlagCompletions.Annotations(),
 		Use:         "http URL",
+		Aliases:     []string{"rest"},
 		Short:       "Make an HTTP request, optionally tracing its connection",
 		Long: `Make an HTTP request and stream its response body.
 
@@ -82,6 +89,7 @@ POST unless --method (-X) selects a standard or custom HTTP method; method
 spelling is preserved. Body options include --data, --json, --input, form/file
 fields, and --stdin always.
 URLs without a scheme default to HTTPS. Use http:// for plain HTTP.
+Use --http to require a specific HTTP version on every request, including redirects.
 Use --resolve HOST:PORT:ADDRESS[,ADDRESS] to override direct connection
 addresses without changing the URL host or TLS identity.
 Explicit methods other than GET and HEAD automatically read non-terminal stdin
@@ -152,6 +160,7 @@ func addHTTPCommandShape(cmd *cobra.Command) {
 
 func registerHTTPFlags(cmd *cobra.Command, options *httpOptions) {
 	flags := cmd.PersistentFlags()
+	flags.StringVar(&options.httpVersion, "http", httpVersionAuto, "HTTP version ("+strings.Join(httpVersions, ", ")+")")
 	flags.StringP("method", "X", http.MethodGet, "HTTP request method")
 	mustRegisterHTTPCompletion(cmd, "method", completeHTTPMethod)
 	flags.StringArrayVarP(&options.headers, "header", "H", nil, "request header (Name: value); repeatable")
