@@ -100,7 +100,7 @@ func dialHTTP3(ctx context.Context, transport *quic.Transport, resolver httpReso
 			return nil, fmt.Errorf("resolve HTTP/3 port: %w", err)
 		}
 		port = uint16(number)
-		addresses, err = net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+		addresses, err = net.DefaultResolver.LookupNetIP(httpLookupContext(ctx), "ip", host)
 		if err != nil {
 			return nil, fmt.Errorf("resolve HTTP/3 host: %w", err)
 		}
