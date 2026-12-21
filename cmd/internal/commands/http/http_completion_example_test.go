@@ -58,6 +58,18 @@ func TestExampleHTTPJSONFileCompletion(t *testing.T) {
 	assertHTTPDirectiveAllowsSpace(t, directive)
 }
 
+func TestExampleHTTPVersionCompletion(t *testing.T) {
+	t.Parallel()
+
+	values, directive := completeHTTPCommand(t, "--http", "")
+	assertHTTPCompletions(t, values, "auto", "1.1", "2")
+	assertHTTPDirectiveAllowsSpace(t, directive)
+
+	values, _ = completeHTTPCommand(t, "--http", "1")
+	assertHTTPCompletions(t, values, "1.1")
+	assertHTTPCompletionAbsent(t, values, "auto", "2")
+}
+
 func TestExampleHTTPSelectionAndFormatCompletion(t *testing.T) {
 	t.Parallel()
 	values, directive := completeHTTPCommand(t, "--select", "")

@@ -11,6 +11,23 @@ swys http https://example.com
 swys http example.com --select response
 ```
 
+## Choose an HTTP version
+
+The **rest** alias accepts the same options as **http**. The default **--http auto** sends HTTP/1.1 over cleartext and negotiates HTTP/2 or HTTP/1.1 over HTTPS. An explicit version applies to every request, including redirects. Use **--select response** to see the version returned by the server.
+
+Over HTTPS, **--http 2** requires the server to negotiate h2 via ALPN.
+
+```sh
+swys rest --http 1.1 example.com --select response
+swys http --http 2 https://example.com --trace
+```
+
+Over cleartext, **--http 2** sends HTTP/2 immediately (prior knowledge). This example requires a server that accepts cleartext HTTP/2 on localhost:8080. An HTTP forward proxy cannot be used.
+
+```sh
+swys http --http 2 http://localhost:8080
+```
+
 ## Send a body
 
 An explicit body implies POST unless --method (-X) selects another method. Body selection includes --data (even an empty value), --json (-j), --input (-i), form/file fields, and --stdin always. The --stdin auto or never policy alone leaves a bare request as GET.
