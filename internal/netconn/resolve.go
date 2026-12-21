@@ -180,7 +180,7 @@ func dialResolvedAddresses(
 			attemptErrors = append(attemptErrors, err)
 			break
 		}
-		attemptContext, stopAttempt := resolveAttemptContext(dialContext, len(addresses)-index)
+		attemptContext, stopAttempt := ResolveAttemptContext(dialContext, len(addresses)-index)
 		mappedAddress := net.JoinHostPort(address.String(), strconv.FormatUint(uint64(port), 10))
 		connection, err := dialer.DialContext(attemptContext, network, mappedAddress)
 		stopAttempt()
@@ -206,7 +206,8 @@ func (err *resolvedDialError) Unwrap() []error {
 	return err.attempts
 }
 
-func resolveAttemptContext(ctx context.Context, attemptsRemaining int) (context.Context, context.CancelFunc) {
+// ResolveAttemptContext divides the remaining setup deadline among untried addresses.
+func ResolveAttemptContext(ctx context.Context, attemptsRemaining int) (context.Context, context.CancelFunc) {
 	deadline, exists := ctx.Deadline()
 	if !exists || attemptsRemaining <= 1 {
 		return context.WithCancel(ctx)
