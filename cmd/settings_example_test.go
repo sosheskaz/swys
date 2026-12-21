@@ -133,7 +133,8 @@ func TestExampleConfigurableFlagHelp(t *testing.T) {
 	require.Contains(t, http, "swys config set KEY VALUE")
 	require.Regexp(t, `--timeout duration[^\n]*\n +Config: http\.timeout \(inherits network\.timeout\)\n`+
 		` +Env: +SWYS_HTTP_TIMEOUT \(inherits SWYS_NETWORK_TIMEOUT\)`, http)
-	require.Regexp(t, `--http string[^\n]*\(default "auto"\)\n +Config: http\.http\n +Env: +SWYS_HTTP_HTTP`, http)
+	require.Regexp(t, `--http string[^\n]*\(default "auto"\)\n +Config: http\.http \(inherits network\.http\)\n`+
+		` +Env: +SWYS_HTTP_HTTP \(inherits SWYS_NETWORK_HTTP\)`, http)
 	require.Contains(t, http, "Config: global.style")
 	require.Contains(t, http, "SWYS_GLOBAL_STYLE")
 	require.NotContains(t, http, "invalid-ambient-duration")

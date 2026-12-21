@@ -48,7 +48,7 @@ func TestExampleHTTPConfiguredVersion(t *testing.T) {
 	t.Parallel()
 
 	path := filepath.Join(t.TempDir(), "config.toml")
-	_, _, err := executeRootStreams(t, "--config", path, "config", "set", "http.http", "3")
+	_, _, err := executeRootStreams(t, "--config", path, "config", "set", "network.http", "3")
 	require.NoError(t, err)
 
 	protocol := func(w http.ResponseWriter, r *http.Request) {
@@ -63,6 +63,13 @@ func TestExampleHTTPConfiguredVersion(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(protocol))
 	t.Cleanup(server.Close)
 	_, _, err = executeRootStreams(t, "--config", path, "http", server.URL)
+	require.ErrorIs(t, err, errInvalidHTTPFlags)
+	_, _, err = executeRootStreams(t, "--config", path, "config", "set", "http.http", "1.1")
+	require.NoError(t, err)
+	body, _, err = executeRootStreams(t, "--config", path, "rest", server.URL)
+	require.NoError(t, err)
+	require.Equal(t, "HTTP/1.1", body)
+	_, _, err = executeRootStreams(t, "--config", path, "http", server.URL, "--http", "3")
 	require.ErrorIs(t, err, errInvalidHTTPFlags)
 	body, _, err = executeRootStreams(t, "--config", path, "http", server.URL, "--http", "auto")
 	require.NoError(t, err)
