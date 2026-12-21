@@ -9,7 +9,7 @@ Start with the task
 • dns resolves names or asks a particular DNS server.
 • grpc discovers services and invokes unary RPC methods.
 • crpc calls Connect RPC services with JSON and optional HTTP/1.1 transport.
-• http (alias rest) makes an HTTP request and writes its response body.
+• http makes an HTTP request and writes its response body.
 • net sends or receives raw bytes over TCP, TLS, or UDP.
 • cert manages certificates and asymmetric keys for test identities.
 • aes generates keys and encrypts or decrypts messages.
