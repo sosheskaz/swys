@@ -441,7 +441,7 @@ func TestCertConnectHelpDocumentsZeroTimeout(t *testing.T) {
 	t.Parallel()
 	output, err := executeRoot(t, "cert", "connect", "--help")
 	require.NoError(t, err)
-	assert.Contains(t, output, "TCP setup and TLS handshake timeout (0 disables)")
+	assert.Contains(t, output, "connection setup and TLS handshake timeout (0 disables)")
 }
 
 func TestOnlyKeyGenerationCommandsHaveSensitiveOutput(t *testing.T) {

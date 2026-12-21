@@ -403,6 +403,11 @@ Root export needs a verified chain or a supplied chain ending in a self-signed
 CA; an untrusted leaf alone is insufficient. Check the separate verification
 result: exporting a certificate can succeed even when the peer is not trusted.
 
+Use `swys cert connect example.com:443 --quic` with a QUIC service to
+inspect its TLS 1.3 certificate chain without sending an HTTP request. The
+default ALPN is `h3`. To inspect a DNS over QUIC server, specify its address
+and `--alpn doq`. Inspection never falls back to TCP.
+
 ### Compare DNS answers
 
 ```sh

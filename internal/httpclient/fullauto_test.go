@@ -281,7 +281,7 @@ func TestFullAutoAddressFamilyTiming(t *testing.T) {
 					}
 					return &addr, nil
 				}
-				conn, err := dialHTTPFamilies(t.Context(), []netip.AddrPort{primary, alternate}, dial, func(*netip.AddrPort) error { return nil })
+				conn, err := netconn.DialFamilies(t.Context(), []netip.AddrPort{primary, alternate}, dial, func(*netip.AddrPort) error { return nil })
 				require.NoError(t, err)
 				require.Equal(t, &alternate, conn)
 				assert.Equal(t, tc.want, time.Since(start))
