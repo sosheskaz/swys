@@ -8,13 +8,18 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/sosheskaz/swys/cmd/internal/cli/commandio"
+	"github.com/sosheskaz/swys/cmd/internal/cli/httpflags"
 	"github.com/sosheskaz/swys/cmd/internal/cli/settings"
 	"github.com/sosheskaz/swys/cmd/internal/cli/tlsconfig"
 	"github.com/sosheskaz/swys/internal/dnsquery"
 )
 
 func registerDNSSettings(manager *settings.Manager, command *cobra.Command) {
+	mode := httpflags.Rule()
+	mode.Applicable = usesDNSOverHTTPS
+	mode.Description = "HTTP version for DNS over HTTPS. Ignored without an HTTPS resolver."
 	manager.Register(command,
+		mode,
 		settings.Rule{
 			Name: "resolver", Choices: []string{dnsResolverSystem, dnsResolverDirect},
 			Applicable: func(cmd *cobra.Command) bool { return !dnsDirectSelectorSupplied(cmd, cmd.Flags().Args()) },
@@ -54,4 +59,15 @@ func usesDefaultDNSPort(cmd *cobra.Command) bool {
 		}
 	}
 	return !hasServer && cmd.Flag("resolver").Value.String() == dnsResolverDirect
+}
+
+func usesDNSOverHTTPS(cmd *cobra.Command) bool {
+	for _, arg := range cmd.Flags().Args() {
+		if raw, ok := strings.CutPrefix(arg, "@"); ok {
+			if endpoint, err := dnsquery.ParseEndpoint(raw, nil); err == nil && endpoint.Transport == dnsquery.TransportHTTPS {
+				return true
+			}
+		}
+	}
+	return false
 }

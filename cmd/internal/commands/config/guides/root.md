@@ -42,7 +42,7 @@ invocation.
   **fullauto** races QUIC (HTTP/3) against TCP with TLS (HTTP/2 or HTTP/1.1).
   Both handshakes can present a client certificate. Only the winner carries
   the request. Proxied requests stay on TCP. Use **http.http** for an exception
-  shared by **http** and **rest**.
+  shared by **http** and **rest**. Use **dns.http** for DNS over HTTPS.
 - **network.timeout** sets the whole-operation timeout for DNS, HTTP, gRPC and Connect RPC.
 - **network.connect-timeout** sets outbound connection setup timeouts for HTTP, Connect RPC, net connect and cert connect.
 - **global.format** selects text, plain or json for structured reports and RPC discovery. HTTP bodies, RPC calls and templates keep their own formats.

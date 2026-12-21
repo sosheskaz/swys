@@ -47,7 +47,19 @@ swys dns @https://resolver.example/dns-query example.com A --select values
 
 TLS certificates and hostnames are verified by default. **--ca roots.pem** selects a custom PEM trust bundle; **--system-ca** adds system roots to that bundle. **--cert client.pem --key client-key.pem** supplies a client identity when the resolver requires one. These files must already exist. **--insecure-no-verify** allows a resolver certificate or hostname that fails verification, even alongside **--ca**; **--insecure** enables every insecure allowance. Shared TLS options apply to all endpoints and require every endpoint to be encrypted; the insecure allowances are the exception and have no effect on plaintext endpoints or the system resolver. Explicitly selecting the system resolver excludes other direct DNS options.
 
-DNS-over-HTTPS negotiates HTTP/2 when available, supports HTTP/1.1, and rejects redirects. Standard HTTP proxy environment variables apply. SwYS verifies an HTTPS proxy's hostname with system roots. Resolver trust overrides and client certificates apply only to the resolver.
+## Select the HTTP version for DNS over HTTPS
+
+**--http auto** negotiates HTTP/2 or HTTP/1.1 over TCP by default. **--http fullauto** races QUIC against TCP for each direct HTTPS resolver and sends the DNS query only over the winning connection. Choose **--http 1.1**, **--http 2**, or **--http 3** to require that version.
+
+Replace resolver.example with a DNS-over-HTTPS provider that supports HTTP/3 on the chosen path.
+
+```sh
+swys dns @https://resolver.example/dns-query example.com --http 3
+```
+
+Set **dns.http** to override **network.http**. HTTP defaults apply only to HTTPS endpoints, even in a mixed lookup. An explicit **--http** requires at least one HTTPS endpoint. Detailed results show the negotiated HTTP version for each successful HTTPS lookup, including **http_version** in JSON.
+
+DNS over HTTPS rejects redirects. Standard HTTP proxy environment variables apply. With a proxy, **fullauto** stays on TCP and **3** fails. SwYS verifies an HTTPS proxy's hostname with system roots. Resolver trust overrides and client certificates apply only to the resolver.
 
 ## Choose output
 

@@ -395,6 +395,17 @@ swys dns @1.1.1.1 example.com MX --select values
 The first lookup uses the system resolver. The second queries the named server
 directly; its address can also use `@tls://` or `@https://` for encrypted DNS.
 
+For DNS over HTTPS, use `--http` to choose a version. For example, with a
+resolver that supports HTTP/3, replace the hostname and path below.
+
+```sh
+swys dns @https://resolver.example/dns-query example.com --http 3
+```
+
+Set `dns.http` to override `network.http` for HTTPS resolvers. In mixed lookups
+only the HTTPS endpoints use this setting. Detailed results show the HTTP
+version. Use `--select values` for answers alone.
+
 ### Exchange bytes over verified TLS
 
 Use the localhost certificate and key created above. In one terminal:

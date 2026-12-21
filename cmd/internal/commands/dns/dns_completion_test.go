@@ -96,6 +96,7 @@ func TestDNSCompletionFiltersResolverConflicts(t *testing.T) {
 		{"dns", "@tcp://192.0.2.53", "--resolver", ""},
 		{"dns", "example.test", "A", "@192.0.2.53", "--resolver", ""},
 		{"dns", "-p", "53", "--resolver", ""},
+		{"dns", "--http", "3", "--resolver", ""},
 	} {
 		values, directive := executeDNSCompletion(t, args...)
 		assert.Equal(t, []string{"dns"}, values, "complete %q", args)
@@ -105,7 +106,7 @@ func TestDNSCompletionFiltersResolverConflicts(t *testing.T) {
 	values, directive := executeDNSCompletion(t, "dns", "--resolver", "system", "--")
 	assert.Equal(t, cobra.ShellCompDirectiveNoFileComp, directive, "flag directive")
 	joined := strings.Join(values, "\n")
-	for _, conflict := range []string{"--port", "-p"} {
+	for _, conflict := range []string{"--port", "-p", "--http"} {
 		assert.NotContains(t, joined, conflict, "flags after --resolver system")
 	}
 	for _, compatible := range []string{"--format", "--select", "--encoding", "--reverse", "--timeout"} {
@@ -135,6 +136,14 @@ func TestDNSCompletionFiltersResolverConflicts(t *testing.T) {
 		}
 		assert.Equal(t, cobra.ShellCompDirectiveNoFileComp, flagDirective)
 	}
+}
+
+func TestDNSCompletionOffersHTTPForMixedResolvers(t *testing.T) {
+	t.Parallel()
+	values, _ := executeDNSCompletion(t, "dns", "@tls://localhost", "--")
+	assert.NotContains(t, values, "--http")
+	values, _ = executeDNSCompletion(t, "dns", "@tls://localhost", "@https://localhost", "--")
+	assert.Contains(t, values, "--http")
 }
 
 func TestDNSCompletionFiltersEncryptedTrustValues(t *testing.T) {
