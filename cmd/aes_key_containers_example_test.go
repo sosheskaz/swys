@@ -26,7 +26,7 @@ func TestExampleAESKeyContainerWorkflow(t *testing.T) {
 	binaryPath := filepath.Join(dir, "aes.bin")
 	rawPath := filepath.Join(dir, "aes.key")
 
-	_, _, err := testcmd.RunStreams(t, rootcmd.NewCommand(), nil,
+	_, _, err := testcmd.RunStreams(t, rootcmd.NewCommandWithoutConfig(), nil,
 		"aes", "keygen", "--key-format", "tink-json", "--output", jsonPath)
 	require.NoError(t, err)
 	jsonKeyset := readNativeAESKeyset(t, jsonPath, "tink-json")
@@ -48,14 +48,14 @@ func TestExampleAESKeyContainerWorkflow(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, plaintext, opened)
 
-	_, _, err = testcmd.RunStreams(t, rootcmd.NewCommand(), nil,
+	_, _, err = testcmd.RunStreams(t, rootcmd.NewCommandWithoutConfig(), nil,
 		"aes", "key-convert", "--from", "tink-json", "--to", "tink-binary",
 		"--input", jsonPath, "--output", binaryPath)
 	require.NoError(t, err)
 	binaryKeyset := readNativeAESKeyset(t, binaryPath, "tink-binary")
 	require.True(t, proto.Equal(insecurecleartextkeyset.KeysetMaterial(jsonKeyset), insecurecleartextkeyset.KeysetMaterial(binaryKeyset)))
 
-	_, _, err = testcmd.RunStreams(t, rootcmd.NewCommand(), nil,
+	_, _, err = testcmd.RunStreams(t, rootcmd.NewCommandWithoutConfig(), nil,
 		"aes", "key-convert", "--from", "tink-binary", "--to", "raw",
 		"--input", binaryPath, "--output", rawPath)
 	require.NoError(t, err)
@@ -66,7 +66,7 @@ func TestExampleAESKeyContainerWorkflow(t *testing.T) {
 	require.NoError(t, proto.Unmarshal(insecurecleartextkeyset.KeysetMaterial(binaryKeyset).Key[0].KeyData.Value, key))
 	require.True(t, bytes.Equal(key.KeyValue, raw), "raw export must preserve key material")
 
-	inspection, _, err := testcmd.RunStreams(t, rootcmd.NewCommand(), nil,
+	inspection, _, err := testcmd.RunStreams(t, rootcmd.NewCommandWithoutConfig(), nil,
 		"aes", "key-inspect", "--key-format", "tink-json", "--input", jsonPath, "--format", "json")
 	require.NoError(t, err)
 	require.NotContains(t, string(inspection), string(raw), "inspection must not print key material")

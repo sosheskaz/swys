@@ -3,6 +3,9 @@
 Call a Connect RPC service with JSON. connectrpc is an alias for crpc.
 Ordinary requests do not require reflection or a protobuf schema.
 
+**global.format** applies to discovery. Use **crpc.format** to choose a
+compatible format for calls or templates. Streaming responses still use JSONL.
+
 Most examples call Connect's public Eliza demo at demo.connectrpc.com, which
 needs network access. Replace it with your own service's URL and methods.
 
@@ -207,6 +210,11 @@ that changes server state.
 
 ## Limits and timeouts
 
+Use **swys config set crpc.timeout 30s** to set the invocation timeout
+or **SWYS_CRPC_TIMEOUT** to override it. Discovery uses the separate
+**crpc.reflection-timeout** for reflection. A configured **crpc.format**
+applies only when the selected operation supports it.
+
 -c/--connect-timeout allows 10 seconds for connection and TLS setup.
 -t/--timeout bounds the entire RPC after single-request input collection.
 For client and bidi streams, it includes pauses between input messages.
@@ -220,6 +228,8 @@ default to unlimited. A zero duration disables a timeout, and the earliest
 applicable deadline wins. Signals can interrupt single-request input collection.
 
 --max-message-size limits each uncompressed JSON message to 16 MiB by default.
+Set **rpc.max-message-size** in bytes to share a limit with gRPC or
+**crpc.max-message-size** to choose a Connect RPC default.
 It does not convert large integers to floating-point values or require a JSON
 object: the server determines the request's protobuf JSON shape.
 

@@ -1,6 +1,13 @@
 # Make an HTTP request
 
-Send an HTTP request and write the response body to stdout. URLs without a scheme default to HTTPS. A bare URL uses GET and does not consume stdin.
+Send an HTTP request and write the response body to stdout. URLs without a scheme default to HTTPS. With built-in defaults a bare URL uses GET and does not consume stdin.
+
+Use **swys config set http.timeout 30s** to set the whole-request timeout
+or **SWYS_HTTP_TIMEOUT** to override it. A configured **http.method** applies
+to requests without a selected body. A body still implies POST unless you
+pass **--method**. Explicit body sources take precedence over **http.stdin**.
+A configured **http.format** applies only when the selected output supports it.
+**global.format** applies only to **--select response**.
 
 Response selection accepts **--format text|plain|json**. Text styles status and header names on supported terminals; plain uses the same wire-like layout without generated ANSI. Header names sort deterministically and repeated values keep their order. Body bytes remain unchanged after the blank separator. **--style auto|rich|plain** also controls grouped trace diagnostics; **--format plain** takes precedence. The default body selection stays raw bytes.
 

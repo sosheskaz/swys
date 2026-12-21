@@ -159,7 +159,7 @@ func prepareAESKeygenOutput(cmd *cobra.Command, _ io.Reader) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read bits flag: %w", err)
 	}
-	format, err := keyFormatFlag(cmd, "key-format")
+	format, err := keyFormatFlag(cmd, keyFormatFlagName)
 	if err != nil {
 		return nil, err
 	}
@@ -318,21 +318,23 @@ func writePreparedAESKey(cmd *cobra.Command, _ []string) error {
 	return nil
 }
 
+func inspectionFormats() []string { return []string{"text", "plain", inspectionJSON} }
+
 func newAESKeyInspectCmd(lifecycle *commandio.Lifecycle) *cobra.Command {
 	cmd := commandio.EncodedInputCommand(commandio.StructuredOutputCommand(&cobra.Command{
 		Annotations: lifecycle.FlagCompletions.Annotations(),
 		Use:         "key-inspect", Short: "Inspect AES key metadata without revealing key material", Args: cobra.NoArgs,
 		RunE: writePreparedAESKey,
-	}, func() []string { return []string{"text", "plain", inspectionJSON} }))
+	}, inspectionFormats))
 	commandio.AddOutputEncodingFlag(cmd)
-	cmd.Flags().String("key-format", keyFormatAuto, "key format (auto, raw, tink-json, tink-binary)")
-	registerAESValueCompletion(cmd, "key-format", func() []string { return append([]string{keyFormatAuto}, keyFormatNames()...) })
+	cmd.Flags().String(keyFormatFlagName, keyFormatAuto, "key format (auto, raw, tink-json, tink-binary)")
+	registerAESValueCompletion(cmd, keyFormatFlagName, func() []string { return append([]string{keyFormatAuto}, keyFormatNames()...) })
 	cmd.ValidArgsFunction = cobra.NoFileCompletions
 	return cmd
 }
 
 func validateAESKeyInspectFlags(cmd *cobra.Command) error {
-	if _, err := readerKeyFormatFlag(cmd, "key-format"); err != nil {
+	if _, err := readerKeyFormatFlag(cmd, keyFormatFlagName); err != nil {
 		return err
 	}
 	format, err := cmd.Flags().GetString("format")
@@ -346,7 +348,7 @@ func validateAESKeyInspectFlags(cmd *cobra.Command) error {
 }
 
 func prepareAESKeyInspection(cmd *cobra.Command, input io.Reader) ([]byte, error) {
-	keyFormat, err := readerKeyFormatFlag(cmd, "key-format")
+	keyFormat, err := readerKeyFormatFlag(cmd, keyFormatFlagName)
 	if err != nil {
 		return nil, err
 	}

@@ -9,12 +9,13 @@ import (
 
 	"github.com/sosheskaz/swys/cmd/internal/cli/artifact"
 	"github.com/sosheskaz/swys/cmd/internal/cli/certinput"
+	"github.com/sosheskaz/swys/cmd/internal/cli/commandio"
 	"github.com/sosheskaz/swys/cmd/internal/cli/tlsconfig"
 )
 
 const certCADataFlagName = "ca-data"
 
-func addCertificateCAFlags(cmd *cobra.Command) {
+func addCertificateCAFlags(lifecycle *commandio.Lifecycle, cmd *cobra.Command) {
 	cmd.Flags().String("ca", "", "trust anchors file path (PEM or DER), or - for stdin; use --ca-data for literal content")
 	cmd.Flags().String(certCADataFlagName, "", "literal trust anchors (PEM or encoded PEM/DER); decoded by --ca-encoding")
 	cmd.Flags().Bool("system-ca", false, "combine system roots with --ca or --ca-data (custom roots otherwise replace system roots)")
@@ -24,7 +25,8 @@ func addCertificateCAFlags(cmd *cobra.Command) {
 	}
 	mustRegisterCertificateCompletion(cmd, "ca", completeCertificateArtifact("ca"))
 	mustRegisterCertificateCompletion(cmd, certCADataFlagName, cobra.NoFileCompletions)
-	addCertificateArtifactEncodingFlags(cmd, "ca")
+	lifecycle.Settings.Explicit(cmd, "ca", certCADataFlagName, "system-ca")
+	addCertificateArtifactEncodingFlags(lifecycle, cmd, "ca")
 }
 
 func validateCertificateCAFlags(cmd *cobra.Command) error {

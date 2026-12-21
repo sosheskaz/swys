@@ -80,7 +80,7 @@ func registerHTTPCompletions(cmd *cobra.Command, options *httpOptions) {
 	mustRegisterHTTPCompletion(cmd, commandio.FormatFlagName, func(_ *cobra.Command, _ []string, toComplete string) ([]string, cobra.ShellCompDirective) {
 		values := []string{httpFormatRaw, httpFormatJSON}
 		if options.selection == httpSelectResponse {
-			values = []string{httpFormatText, "plain", httpFormatJSON}
+			values = []string{httpFormatText, httpFormatPlain, httpFormatJSON}
 		}
 		return prefixMatchesWithDescriptions(values, commandio.StructuredFormatDescriptions, toComplete), cobra.ShellCompDirectiveNoFileComp
 	})

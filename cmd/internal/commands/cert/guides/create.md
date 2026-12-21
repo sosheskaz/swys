@@ -4,6 +4,8 @@ Create a minimum-viable X.509 certificate for local tests and development. Suppl
 
 With --output, SwYS reads and validates the selected key and issuer artifacts and prepares the complete certificate before opening the destination. Artifact read, validation, or certificate creation failures leave that existing file unchanged. Shell redirection opens its destination before SwYS runs.
 
+Use **swys config set cert.create.days 14** to set a two-week lifetime for both leaves and test authorities. Override it for a single certificate with **--days**. Without a configured lifetime, leaves default to 30 days and authorities to 365 days.
+
 ## Create a localhost identity
 
 Start in a fresh local directory and keep the private keys out of shared fixtures and source control.
@@ -57,6 +59,8 @@ swys cert verify --input encoded-leaf.pem --ca encoded-ca.b64 --ca-encoding base
 ```
 
 At most one artifact may use **-**. **--input** redirects that operand from a file. For that operand, choose either its companion encoding flag or **--input-encoding**; explicitly setting both is rejected, even for raw or identical codecs. Encodings on other named files remain independent. An explicitly selected companion codec requires a nonempty corresponding artifact source, and invalid selections fail before reading artifacts or opening output.
+
+For an operand read from **-**, an explicit encoding flag overrides configured defaults. When both defaults are present, the artifact's own encoding takes precedence over the general input encoding. SwYS decodes the stream once.
 
 ## Related guides
 

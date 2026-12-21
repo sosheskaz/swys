@@ -42,8 +42,17 @@ swys help cert verify --plain --no-pager
 swys cert verify --help
 ```
 
-Use the installed CLI's help for flags, defaults, and supported combinations.
+Use the installed CLI's help for flags, built-in defaults and supported combinations.
 Load only the relevant guide; do not enumerate the whole command tree.
+
+## Check defaults
+
+User settings can change timeouts, output encodings and encryption formats.
+Inspect a relevant setting with `swys config get http.timeout --explain`.
+Explicit flags take priority over environment variables, then TOML, then
+built-in defaults. Use `--no-config` when a task requires built-in defaults
+or `--config PATH` for a requested file. Run `swys config set` or
+`swys config unset` only when asked to change persistent settings.
 
 ## Input, output, and results
 

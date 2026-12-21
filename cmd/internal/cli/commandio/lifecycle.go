@@ -10,6 +10,7 @@ import (
 	"github.com/sosheskaz/swys/cmd/internal/cli/encoding"
 	"github.com/sosheskaz/swys/cmd/internal/cli/flagcompletion"
 	"github.com/sosheskaz/swys/cmd/internal/cli/presentation"
+	"github.com/sosheskaz/swys/cmd/internal/cli/settings"
 )
 
 // DestinationBehavior customizes how an output destination is secured and prepared.
@@ -52,6 +53,7 @@ func (behavior *Behavior) destination() DestinationBehavior {
 
 // Lifecycle binds command-specific behavior to one Cobra command tree.
 type Lifecycle struct {
+	Settings        *settings.Manager
 	behaviors       map[*cobra.Command]Behavior
 	completions     []func(*cobra.Command, []string)
 	FlagCompletions flagcompletion.Mode
@@ -71,7 +73,7 @@ func (lifecycle *Lifecycle) PrepareCompletion(command *cobra.Command, args []str
 
 // NewLifecycle creates behavior storage for a fresh command tree.
 func NewLifecycle() *Lifecycle {
-	return &Lifecycle{behaviors: make(map[*cobra.Command]Behavior)}
+	return &Lifecycle{Settings: settings.NewManager(), behaviors: make(map[*cobra.Command]Behavior)}
 }
 
 // Register associates one command with its validation and I/O preparation.

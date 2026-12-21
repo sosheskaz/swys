@@ -36,7 +36,7 @@ func TestCRPCBidiReceivesBeforeInputEOF(t *testing.T) {
 	output := &messageOutput{messages: make(chan string, 1)}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	root := cmd.NewCommand()
+	root := cmd.NewCommandWithoutConfig()
 	root.SetContext(ctx)
 	finished := make(chan error, 1)
 	go func() {
@@ -68,7 +68,7 @@ func TestCRPCEarlyCompletionCancelsBorrowedInput(t *testing.T) {
 	})
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	root := cmd.NewCommand()
+	root := cmd.NewCommandWithoutConfig()
 	root.SetContext(ctx)
 	output, _, err := testcmd.RunStreams(t, root, input, "crpc", server.URL+echoMethod, "--stream", "bidi")
 	require.NoError(t, err)
@@ -97,7 +97,7 @@ func TestCRPCStreamKeepsMessagesOnFinalFailure(t *testing.T) {
 			})
 			args := []string{"crpc", server.URL + echoMethod, "--stream", "server", "-d", `{"received":true}`, "--timeout", "5s"}
 			if failure == "broken output" {
-				root := cmd.NewCommand()
+				root := cmd.NewCommandWithoutConfig()
 				root.SetContext(t.Context())
 				err := testcmd.Run(t, root, strings.NewReader(""), failingOutput{}, io.Discard, args...)
 				require.ErrorIs(t, err, errBrokenOutput)
@@ -133,7 +133,7 @@ func TestCRPCStreamKeepsMessagesOnWaitDeadline(t *testing.T) {
 	input, send := io.Pipe()
 	t.Cleanup(func() { assert.NoError(t, input.Close()); assert.NoError(t, send.Close()) })
 	output := &messageOutput{messages: make(chan string, 1)}
-	root := cmd.NewCommand()
+	root := cmd.NewCommandWithoutConfig()
 	root.SetContext(t.Context())
 	finished := make(chan error, 1)
 	go func() {

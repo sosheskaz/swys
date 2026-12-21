@@ -159,7 +159,9 @@ func invocationMethod(
 	if err != nil {
 		return nil, 0, err
 	}
-	if settings.format == formatJSON && (kind == connect.StreamTypeServer || kind == connect.StreamTypeBidi) {
+	// A schema can reveal a multi-response stream only after loading. Its
+	// JSONL framing takes precedence over a configured unary format.
+	if cmd.Flags().Changed(commandio.FormatFlagName) && settings.format == formatJSON && kind&connect.StreamTypeServer != 0 {
 		return nil, 0, fmt.Errorf("%w: multiple-response streams require --format jsonl", ErrInvalidFlags)
 	}
 	return method, kind, nil

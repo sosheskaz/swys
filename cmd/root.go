@@ -17,6 +17,7 @@ import (
 	"github.com/sosheskaz/swys/cmd/internal/cli/presentation"
 	"github.com/sosheskaz/swys/cmd/internal/commands/aes"
 	"github.com/sosheskaz/swys/cmd/internal/commands/cert"
+	"github.com/sosheskaz/swys/cmd/internal/commands/config"
 	"github.com/sosheskaz/swys/cmd/internal/commands/crpc"
 	"github.com/sosheskaz/swys/cmd/internal/commands/dns"
 	grpccommand "github.com/sosheskaz/swys/cmd/internal/commands/grpc"
@@ -44,6 +45,12 @@ func defaultDNSDependencies() dnsquery.Dependencies {
 // NewCommand constructs a fresh command tree for execution. Use
 // [NewCommandWithCompletions] when an embedding needs custom flag completion.
 func NewCommand() *cobra.Command {
+	return buildRootCommand(defaultDNSDependencies(), help.DefaultDependencies(), false, true)
+}
+
+// NewCommandWithoutConfig builds a command tree that ignores ambient SwYS
+// settings. An explicit --config path still selects a file.
+func NewCommandWithoutConfig() *cobra.Command {
 	return newRootCmd()
 }
 
@@ -51,7 +58,7 @@ func NewCommand() *cobra.Command {
 // flag completions with Cobra. Cobra retains each registered tree for the
 // lifetime of the process. Prefer [NewCommand] for short-lived execution trees.
 func NewCommandWithCompletions() *cobra.Command {
-	return buildRootCommand(defaultDNSDependencies(), help.DefaultDependencies(), flagcompletion.Enabled)
+	return buildRootCommand(defaultDNSDependencies(), help.DefaultDependencies(), flagcompletion.Enabled, true)
 }
 
 func newRootCmdWithDNSDependencies(dnsDeps dnsquery.Dependencies) *cobra.Command {
@@ -59,12 +66,20 @@ func newRootCmdWithDNSDependencies(dnsDeps dnsquery.Dependencies) *cobra.Command
 }
 
 func newRootCmdWithGuideDependencies(dnsDeps dnsquery.Dependencies, guideDeps help.Dependencies) *cobra.Command {
-	return buildRootCommand(dnsDeps, guideDeps, false)
+	return buildRootCommand(dnsDeps, guideDeps, false, false)
 }
 
-func buildRootCommand(dnsDeps dnsquery.Dependencies, guideDeps help.Dependencies, completions flagcompletion.Mode) *cobra.Command {
+func buildRootCommand(dnsDeps dnsquery.Dependencies, guideDeps help.Dependencies, completions flagcompletion.Mode, ambient bool) *cobra.Command {
 	lifecycle := commandio.NewLifecycle()
 	lifecycle.FlagCompletions = completions
+	if !ambient {
+		lifecycle.Settings.WithoutAmbient()
+	}
+	return assembleRootCommand(dnsDeps, guideDeps, lifecycle)
+}
+
+func assembleRootCommand(dnsDeps dnsquery.Dependencies, guideDeps help.Dependencies, lifecycle *commandio.Lifecycle) *cobra.Command {
+	completions := lifecycle.FlagCompletions
 	rootCmd := &cobra.Command{
 		Annotations:   completions.Annotations(),
 		Use:           "swys",
@@ -99,6 +114,8 @@ func buildRootCommand(dnsDeps dnsquery.Dependencies, guideDeps help.Dependencies
 		crpc.NewCommand(lifecycle),
 		skill.NewCommand(lifecycle),
 	)
+	bindSettings(rootCmd, lifecycle)
+	rootCmd.AddCommand(config.NewCommand(lifecycle))
 	http.RegisterBodyCompletionGroups(httpCmd)
 	configureCompletionGeneration(rootCmd)
 	help.Configure(rootCmd, guideDeps, func(command *cobra.Command, render func()) {
@@ -109,6 +126,18 @@ func buildRootCommand(dnsDeps dnsquery.Dependencies, guideDeps help.Dependencies
 		panic(err)
 	}
 	return rootCmd
+}
+
+func bindSettings(root *cobra.Command, lifecycle *commandio.Lifecycle) {
+	for _, c := range root.Commands() {
+		if c.HasSubCommands() {
+			bindSettings(c, lifecycle)
+			continue
+		}
+		if _, registered := lifecycle.Behavior(c); registered {
+			lifecycle.Settings.Bind(c)
+		}
+	}
 }
 
 func presentReferenceHelp(lifecycle *commandio.Lifecycle, command *cobra.Command, referenceHelp func()) {

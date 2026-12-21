@@ -31,7 +31,12 @@ func registerSharedCompletions(root *cobra.Command, lifecycle *commandio.Lifecyc
 			}
 		}
 	}
-	registerCommandCompletions(root, lifecycle)
+	// Cobra initializes help and merges inherited flags for the selected
+	// command during execution. Doing that for every leaf is only necessary
+	// when installing the process-wide completion callbacks.
+	if lifecycle.FlagCompletions {
+		registerCommandCompletions(root, lifecycle)
+	}
 }
 
 func registerCommandCompletions(command *cobra.Command, lifecycle *commandio.Lifecycle) {

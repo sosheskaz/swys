@@ -109,7 +109,7 @@ func streamToFIFO(t *testing.T, fifo, text string, flags ...string) (context.Can
 		return stream.Send(&structpb.Struct{Fields: map[string]*structpb.Value{"text": structpb.NewStringValue(text)}})
 	})
 	ctx, cancel := context.WithCancel(t.Context())
-	root := cmd.NewCommand()
+	root := cmd.NewCommandWithoutConfig()
 	root.SetContext(ctx)
 	args := []string{"crpc", server.URL + echoMethod, "--stream", "server", "-d", "{}", "-o", fifo}
 	done := make(chan error, 1)

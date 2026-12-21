@@ -98,7 +98,7 @@ func startInterruptibleCommand(t *testing.T, input io.Reader, args ...string) in
 	ctx, stop, _ := interrupt.NewControlledContext(t.Context(), signals)
 	t.Cleanup(stop)
 
-	root := rootcmd.NewCommand()
+	root := rootcmd.NewCommandWithoutConfig()
 	root.SetArgs(args)
 	root.SetIn(input)
 	root.SetOut(io.Discard)

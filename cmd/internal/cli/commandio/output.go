@@ -8,6 +8,7 @@ import (
 	"os"
 	"runtime"
 
+	"github.com/sosheskaz/swys/cmd/internal/cli/settings"
 	"github.com/sosheskaz/swys/internal/contextio"
 	"github.com/sosheskaz/swys/internal/securefile"
 )
@@ -68,6 +69,9 @@ func openOutput(ctx context.Context, outputPath string, options OutputOptions, d
 	info, err := output.Stat()
 	if err != nil {
 		return nil, errors.Join(fmt.Errorf("inspect opened output %q: %w", outputPath, err), output.Close())
+	}
+	if err := settings.CheckOutput(ctx, info, outputPath); err != nil {
+		return nil, errors.Join(err, output.Close())
 	}
 	if options.Mode != nil && !info.Mode().IsRegular() {
 		return nil, errors.Join(fmt.Errorf("%w: %q is not a regular file", ErrModeRequiresRegularOutput, outputPath), output.Close())

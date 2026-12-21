@@ -56,7 +56,7 @@ func TestAESKeyContainerGenerationParameters(t *testing.T) {
 				args = append(args, "--bits", tc.bits)
 			}
 			args = append(args, tc.args...)
-			_, _, err := testcmd.RunStreams(t, rootcmd.NewCommand(), nil, args...)
+			_, _, err := testcmd.RunStreams(t, rootcmd.NewCommandWithoutConfig(), nil, args...)
 			require.NoError(t, err)
 			ks := nativeAESKeysetMaterial(t, path, tc.format)
 			require.Len(t, ks.Key, 1)
@@ -92,7 +92,7 @@ func TestAESKeyContainerPreservesMultipleKeysAndRequiresSelectionForRawExport(t 
 	require.NoError(t, err, "test fixture must instantiate Tink's native streaming primitive")
 	input := writeAESKeysetFixture(t, ks)
 	binaryPath := filepath.Join(t.TempDir(), "converted.bin")
-	_, _, err = testcmd.RunStreams(t, rootcmd.NewCommand(), nil,
+	_, _, err = testcmd.RunStreams(t, rootcmd.NewCommandWithoutConfig(), nil,
 		"aes", "key-convert", "--from", "tink-json", "--to", "tink-binary", "--input", input, "--output", binaryPath)
 	require.NoError(t, err)
 	got := nativeAESKeysetMaterial(t, binaryPath, "tink-binary")
@@ -115,7 +115,7 @@ func TestAESKeyContainerPreservesMultipleKeysAndRequiresSelectionForRawExport(t 
 			testcmd.WriteOwnerOnlyFixture(t, output, "preserve")
 			args := []string{"aes", "key-convert", "--from", "tink-binary", "--to", "raw", "--input", binaryPath, "--output", output}
 			args = append(args, tc.flags...)
-			_, _, err := testcmd.RunStreams(t, rootcmd.NewCommand(), nil, args...)
+			_, _, err := testcmd.RunStreams(t, rootcmd.NewCommandWithoutConfig(), nil, args...)
 			if tc.fail {
 				require.Error(t, err)
 				contents, readErr := os.ReadFile(output)
@@ -137,7 +137,7 @@ func TestAESKeyContainerImportsRawMaterialIntoNativeKeyset(t *testing.T) {
 	input := filepath.Join(t.TempDir(), "raw.key")
 	output := filepath.Join(t.TempDir(), "keyset.json")
 	require.NoError(t, os.WriteFile(input, material, 0o600))
-	_, _, err := testcmd.RunStreams(t, rootcmd.NewCommand(), nil,
+	_, _, err := testcmd.RunStreams(t, rootcmd.NewCommandWithoutConfig(), nil,
 		"aes", "key-convert", "--from", "raw", "--to", "tink-json", "--input", input,
 		"--output", output, "--chunk-size", "64", "--hkdf-hash", "sha512", "--derived-key-bits", "128")
 	require.NoError(t, err)
@@ -162,7 +162,7 @@ func TestAESKeyContainerConversionUsesByteEncodingHooks(t *testing.T) {
 	material := bytes.Repeat([]byte{0x6b}, 32)
 	input := filepath.Join(t.TempDir(), "raw.b64")
 	require.NoError(t, os.WriteFile(input, []byte(base64.StdEncoding.EncodeToString(material)), 0o600))
-	encoded, _, err := testcmd.RunStreams(t, rootcmd.NewCommand(), nil,
+	encoded, _, err := testcmd.RunStreams(t, rootcmd.NewCommandWithoutConfig(), nil,
 		"aes", "key-convert", "--from", "raw", "--to", "tink-binary",
 		"--input", input, "--input-encoding", "base64", "--encoding", "base64")
 	require.NoError(t, err)
@@ -218,7 +218,7 @@ func TestAESKeyContainerRejectsInvalidInputsBeforeOutput(t *testing.T) {
 			output := filepath.Join(t.TempDir(), "output.bin")
 			require.NoError(t, os.WriteFile(input, tc.data, 0o600))
 			require.NoError(t, os.WriteFile(output, []byte("preserve"), 0o600))
-			_, _, err := testcmd.RunStreams(t, rootcmd.NewCommand(), nil,
+			_, _, err := testcmd.RunStreams(t, rootcmd.NewCommandWithoutConfig(), nil,
 				"aes", "key-convert", "--from", "tink-json", "--to", "tink-binary", "--input", input, "--output", output)
 			require.Error(t, err)
 			contents, readErr := os.ReadFile(output)
@@ -246,7 +246,7 @@ func TestAESKeyContainerRejectsInvalidGenerationFlagsBeforeOutput(t *testing.T) 
 			output := filepath.Join(t.TempDir(), "preserved")
 			require.NoError(t, os.WriteFile(output, []byte("preserve"), 0o600))
 			args := append([]string{"aes", "keygen", "--output", output}, tc.args...)
-			_, _, err := testcmd.RunStreams(t, rootcmd.NewCommand(), nil, args...)
+			_, _, err := testcmd.RunStreams(t, rootcmd.NewCommandWithoutConfig(), nil, args...)
 			require.Error(t, err)
 			contents, readErr := os.ReadFile(output)
 			require.NoError(t, readErr)
@@ -263,7 +263,7 @@ func TestAESKeyInspectionOmitsSecretAndUsesNormalFormats(t *testing.T) {
 	for _, format := range []string{"text", "json"} {
 		t.Run(format, func(t *testing.T) {
 			t.Parallel()
-			output, _, err := testcmd.RunStreams(t, rootcmd.NewCommand(), nil,
+			output, _, err := testcmd.RunStreams(t, rootcmd.NewCommandWithoutConfig(), nil,
 				"aes", "key-inspect", "--key-format", "tink-json", "--input", input, "--format", format)
 			require.NoError(t, err)
 			require.NotContains(t, string(output), string(material))
@@ -277,7 +277,7 @@ func TestAESKeyInspectionOmitsSecretAndUsesNormalFormats(t *testing.T) {
 	}
 	rawPath := filepath.Join(t.TempDir(), "raw.key")
 	require.NoError(t, os.WriteFile(rawPath, material, 0o600))
-	rawInspection, _, err := testcmd.RunStreams(t, rootcmd.NewCommand(), nil,
+	rawInspection, _, err := testcmd.RunStreams(t, rootcmd.NewCommandWithoutConfig(), nil,
 		"aes", "key-inspect", "--input", rawPath, "--format", "json")
 	require.NoError(t, err, "raw is the default inspection container")
 	var decoded any
@@ -290,7 +290,7 @@ func TestAESKeyContainerProtectsSensitiveOutputAndInput(t *testing.T) {
 	t.Parallel()
 	input := filepath.Join(t.TempDir(), "raw.key")
 	require.NoError(t, os.WriteFile(input, bytes.Repeat([]byte{0x42}, 32), 0o600))
-	_, _, err := testcmd.RunStreams(t, rootcmd.NewCommand(), nil,
+	_, _, err := testcmd.RunStreams(t, rootcmd.NewCommandWithoutConfig(), nil,
 		"aes", "key-convert", "--from", "raw", "--to", "tink-json", "--input", input, "--output", input)
 	require.Error(t, err)
 	unchanged, readErr := os.ReadFile(input)
@@ -302,7 +302,7 @@ func TestAESKeyContainerProtectsSensitiveOutputAndInput(t *testing.T) {
 	}
 	output := filepath.Join(t.TempDir(), "insecure.json")
 	require.NoError(t, os.WriteFile(output, []byte("preserve"), 0o644))
-	_, _, err = testcmd.RunStreams(t, rootcmd.NewCommand(), nil,
+	_, _, err = testcmd.RunStreams(t, rootcmd.NewCommandWithoutConfig(), nil,
 		"aes", "key-convert", "--from", "raw", "--to", "tink-json", "--input", input, "--output", output)
 	require.Error(t, err)
 	unchanged, readErr = os.ReadFile(output)
@@ -321,7 +321,7 @@ func TestAESKeyContainerPreservesReadFailureAndDestination(t *testing.T) {
 	input := io.MultiReader(bytes.NewReader(jsonAESFixture(t, fixture)), iotest.ErrReader(errAESKeysetInputFailed))
 	output := filepath.Join(t.TempDir(), "converted.bin")
 	require.NoError(t, os.WriteFile(output, []byte("preserve"), 0o600))
-	stdout, _, err := testcmd.RunStreams(t, rootcmd.NewCommand(), input,
+	stdout, _, err := testcmd.RunStreams(t, rootcmd.NewCommandWithoutConfig(), input,
 		"aes", "key-convert", "--from", "tink-json", "--to", "tink-binary", "--output", output)
 	require.ErrorIs(t, err, errAESKeysetInputFailed)
 	require.Empty(t, stdout)

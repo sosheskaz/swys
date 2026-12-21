@@ -24,6 +24,17 @@ A password selects OpenPGP AES-256 with an Argon2id password wrapper; see the en
 
 Historical SwYS v1/v2 streams, raw GCM messages, and CBC ciphertext require an older SwYS binary. There is no format detection or authentication-failure fallback.
 
+## Configure AES defaults
+
+Use **swys config list** to find the settings for each operation. Encryption and decryption have separate wire-format defaults. For example, to use Tink streams with raw keys in both directions:
+
+```sh
+swys config set aes.encrypt.wire-format tink
+swys config set aes.decrypt.wire-format tink
+```
+
+An explicit --wire-format takes precedence. Passwords and --key-id select OpenPGP even when the configured default is Tink. Supply keys, password sources and additional authenticated data explicitly. The aes.encrypt KDF settings apply only to password encryption and obey the same cost limits as command-line flags. Tink keysets retain their stored parameters.
+
 ## Reference
 
 ```sh

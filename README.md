@@ -14,6 +14,7 @@ resolve a name, exchange bytes, or prepare a local test identity.
 | Inspect, create, and verify certificates; work with asymmetric keys | `swys cert`              |
 | Encrypt/decrypt OpenPGP or Tink streams; manage AES keys            | `swys aes`               |
 | Compute streaming checksums                                         | `swys hash`              |
+| [Inspect or change defaults](#configure-defaults)                     | `swys config`            |
 
 ## Install
 
@@ -183,8 +184,8 @@ swys cert connect --help
 ```
 
 Guides explain tasks and include examples. `--help` lists arguments, flags, and
-defaults. `swys cert help connect` also opens the connection guide. Guides ship
-in the binary, so help works without a checkout or network access.
+built-in defaults. `swys cert help connect` also opens the connection guide.
+Guides ship in the binary, so help works without a checkout or network access.
 
 Commands that process bytes generally read stdin and write stdout. Use `-i`
 to read a file and `-o` to save output with SwYS's file-permission handling;
@@ -193,9 +194,124 @@ Selection, format, and encoding are separate controls: choose what to output,
 how to represent it, and how to encode the resulting bytes. Each command's
 guide explains the available choices.
 
+## Configure defaults
+
+Use `swys config path` to locate the user file and `swys config list` to
+discover settings and their environment variables. Try these commands in a
+fresh directory to see how HTTP inherits a shared timeout. They edit only
+`demo.toml` in that directory.
+
+```sh
+swys --config ./demo.toml config set network.timeout 30s
+swys --config ./demo.toml config set http.timeout 2m
+swys --config ./demo.toml config validate
+swys --config ./demo.toml config get http.timeout --explain
+```
+
+With no environment overrides, `--explain` shows why the HTTP timeout is
+`2m` and which values take precedence.
+
+```text
+http.timeout = 2m
+Whole request timeout, including upload and response (0 disables).
+    Environment  SWYS_HTTP_TIMEOUT
+    Source       file http.timeout
+
+  Sources in priority order
+    file http.timeout     2m
+    file network.timeout  30s
+    built-in              0s
+```
+
+Remove the HTTP override to inherit the shared timeout.
+
+```sh
+swys --config ./demo.toml config unset http.timeout
+swys --config ./demo.toml config get http.timeout --explain
+```
+
+The second lookup shows `http.timeout = 30s` with `file network.timeout`
+as its source.
+
+`set` creates the file if needed and adds a description above each new setting.
+Updates preserve surrounding comments and formatting. Inserting a key into a
+one-line inline table expands it using TOML 1.1. `unset` removes the setting
+and its unchanged generated description. Edits follow an existing symlink
+to its target and leave the link intact.
+
+You can also edit the TOML directly. Use the canonical command path as the
+table name and the long flag name as the key.
+
+```toml
+[global]
+style = "plain"
+format = "json"
+verbose = false
+
+[rpc]
+max-message-size = 16777216
+
+[network]
+timeout = "30s"
+connect-timeout = "5s"
+
+[http]
+timeout = "2m"
+follow = false
+
+[net.connect]
+wait = "15s"
+```
+
+Use `global.format` or `SWYS_GLOBAL_FORMAT` to choose `text`, `plain` or
+`json` for structured reports and RPC discovery. For example,
+`swys config set dns.format plain` overrides the file preference for DNS.
+HTTP body output, RPC calls and templates keep their command defaults.
+Use the command-specific format for special outputs such as PEM or JSONL.
+
+`global.encoding` transforms the complete output of commands that support
+`--encoding`, including JSON, downloads and files containing generated keys.
+For example, `global.encoding = "raw"` also changes the default hex output
+of hashes to binary. `global.input-encoding` decodes the main input on commands
+with `--input-encoding`. Dedicated flags such as `--ca-encoding` and
+`--key-encoding` have independent defaults.
+
+`global.verbose` controls diagnostics on commands with `--verbose`.
+`rpc.max-message-size` limits each gRPC protobuf or Connect RPC JSON message
+in bytes. Each shared setting has its own environment variable, such as
+`SWYS_GLOBAL_ENCODING` or `SWYS_RPC_MAX_MESSAGE_SIZE`.
+
+For an HTTP request, `--timeout` wins over `SWYS_HTTP_TIMEOUT`, then
+`SWYS_NETWORK_TIMEOUT`, then `http.timeout`, then `network.timeout`, then the
+built-in default. Generate environment names by adding `SWYS_`, uppercasing,
+and replacing dots and hyphens with underscores. For example,
+`net.connect.connect-timeout` becomes `SWYS_NET_CONNECT_CONNECT_TIMEOUT`.
+
+`network.timeout` covers whole HTTP requests, DNS lookups and RPC calls.
+`network.connect-timeout` covers outbound connection setup where supported.
+Listener deadlines, reflection timeouts and response waits have their own
+settings. A default applies only when relevant. For example, `dns.port`
+alone leaves system resolution in place.
+
+SwYS uses one regular file of up to 4 MiB. On Unix, including macOS, it uses
+`$XDG_CONFIG_HOME/swys/config.toml` when that directory variable is absolute,
+otherwise `~/.config/swys/config.toml`. Windows uses
+`%AppData%\swys\config.toml`. SwYS skips a missing default file and never
+searches the working directory. `--config PATH` takes priority over
+`SWYS_CONFIG`. An explicitly selected file must exist unless you create it
+with `config set`.
+
+Malformed TOML, unknown keys and incorrect types can block normal commands.
+Run `swys config validate` to check all settings, including values that an
+individual command may never use. Use `--no-config` to ignore the file and
+generated setting variables for one invocation. Keep credentials, input and
+output paths, password commands and insecure overrides out of the file.
+Run `swys help config` for the configuration guide.
+
 ## Useful tasks
 
-Run the file examples in a scratch directory with fresh output paths.
+These examples assume built-in defaults. Add `--no-config` to each invocation
+to isolate it from your settings. Use a scratch directory with fresh output paths.
 
 ### Create and inspect a local TLS identity
 
@@ -282,8 +398,10 @@ Only response bytes enter the hash; HTTP trace diagnostics stay on stderr.
 ## Development
 
 Go applications can use `cmd.NewCommand()` to build independent execution
-trees and release them after use. Embedders that previously used this
-constructor to serve shell completion requests or to look up custom flag
+trees and release them after use. Each tree reads user defaults on execution.
+Use `cmd.NewCommandWithoutConfig()` to ignore ambient settings while allowing
+an explicit `--config PATH`. Embedders that previously used `cmd.NewCommand()`
+to serve shell completion requests or to look up custom flag
 callbacks should switch those calls to `cmd.NewCommandWithCompletions()`.
 Cobra retains each opted-in tree for the lifetime of the process. The SwYS
 binary enables registration when a shell requests completions. A long-running

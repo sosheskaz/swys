@@ -106,7 +106,7 @@ func TestHashProtectsSelectedFileBackedStdin(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, input.Close()) })
 
-	root := NewCommand()
+	root := NewCommandWithoutConfig()
 	root.SetIn(input)
 	_, _, err = executeRootCommandStreams(t, root, "hash", "sha256", "--input-encoding", "raw", "--output", target)
 	require.ErrorIs(t, err, commandio.ErrSameInputOutput)

@@ -1,6 +1,9 @@
 package securefile
 
-import "fmt"
+import (
+	"fmt"
+	"slices"
+)
 
 // struct acl and struct acl_entry from FreeBSD sys/acl.h. The kernel checks
 // acl_maxcnt before copying the fixed-size structure to the caller.
@@ -15,10 +18,10 @@ type freeBSDACL struct {
 
 type freeBSDACE struct {
 	tag         uint32
-	_           uint32 // numeric user or group ID
+	identity    uint32 // numeric user or group ID
 	permissions uint32
 	entryType   uint16
-	_           uint16 // inheritance flags
+	flags       uint16 // inheritance flags
 }
 
 const (
@@ -46,4 +49,9 @@ func (acl *freeBSDACL) checkOwnerOnly() error {
 		}
 	}
 	return nil
+}
+
+func (acl *freeBSDACL) sameEntries(other *freeBSDACL) bool {
+	return acl.count > 0 && acl.count <= freeBSDMaxACLEntries && acl.count == other.count &&
+		slices.Equal(acl.entries[:acl.count], other.entries[:other.count])
 }

@@ -4,6 +4,8 @@ Open a local endpoint, handle one stream connection or UDP request and response,
 
 **--style auto|rich|plain** controls verbose diagnostics on stderr. Auto uses restrained styles on supported terminals; plain emits no generated ANSI controls. TCP and UDP events stay compact, and TLS details are grouped. Payload bytes on stdout are unchanged.
 
+Use **swys config set net.listen.connect-timeout 30s** to bound listener setup independently of outbound connections. A configured **net.listen.wait** applies only to TCP and TLS.
+
 ## Choose a protocol
 
 - **tcp** accepts one unencrypted byte stream.

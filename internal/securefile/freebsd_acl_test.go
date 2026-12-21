@@ -34,3 +34,17 @@ func TestFreeBSDFIFOACLProtectsDataAndControlOfPermissions(t *testing.T) {
 		})
 	}
 }
+
+func TestFreeBSDReplacementACLIncludesPrincipalAndInheritanceFlags(t *testing.T) {
+	t.Parallel()
+	var source freeBSDACL
+	source.count = 1
+	source.entries[0] = freeBSDACE{tag: 2, identity: 1001, permissions: 8, entryType: freeBSDAllow}
+	staged := source
+	require.True(t, source.sameEntries(&staged))
+	staged.entries[0].identity++
+	require.False(t, source.sameEntries(&staged))
+	staged = source
+	staged.entries[0].flags++
+	require.False(t, source.sameEntries(&staged))
+}

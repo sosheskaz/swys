@@ -32,7 +32,7 @@ func TestExampleAESKeyReadersDetectContainerFormats(t *testing.T) {
 	rawPath := filepath.Join(dir, "key.bin")
 	require.NoError(t, os.WriteFile(jsonPath, append([]byte(" \n\t"), jsonAESFixture(t, keyset)...), 0o600))
 
-	inspection, _, err := testcmd.RunStreams(t, rootcmd.NewCommand(), nil,
+	inspection, _, err := testcmd.RunStreams(t, rootcmd.NewCommandWithoutConfig(), nil,
 		"aes", "key-inspect", "--input", jsonPath, "--format", "json")
 	require.NoError(t, err)
 	var metadata struct {
@@ -42,18 +42,18 @@ func TestExampleAESKeyReadersDetectContainerFormats(t *testing.T) {
 	require.Equal(t, uint32(101), metadata.PrimaryKeyID)
 	require.NotContains(t, string(inspection), string(raw))
 
-	_, _, err = testcmd.RunStreams(t, rootcmd.NewCommand(), nil,
+	_, _, err = testcmd.RunStreams(t, rootcmd.NewCommandWithoutConfig(), nil,
 		"aes", "key-convert", "--to", "tink-binary", "--input", jsonPath, "--output", binaryPath)
 	require.NoError(t, err)
 	require.True(t, proto.Equal(keyset, nativeAESKeysetMaterial(t, binaryPath, "tink-binary")))
 
-	inspection, _, err = testcmd.RunStreams(t, rootcmd.NewCommand(), nil,
+	inspection, _, err = testcmd.RunStreams(t, rootcmd.NewCommandWithoutConfig(), nil,
 		"aes", "key-inspect", "--key-format", "auto", "--input", binaryPath, "--format", "json")
 	require.NoError(t, err)
 	require.NoError(t, json.Unmarshal(inspection, &metadata))
 	require.Equal(t, uint32(101), metadata.PrimaryKeyID)
 
-	_, _, err = testcmd.RunStreams(t, rootcmd.NewCommand(), nil,
+	_, _, err = testcmd.RunStreams(t, rootcmd.NewCommandWithoutConfig(), nil,
 		"aes", "key-convert", "--from", "auto", "--to", "raw", "--input", binaryPath, "--output", rawPath)
 	require.NoError(t, err)
 	got, err := os.ReadFile(rawPath)
@@ -66,12 +66,12 @@ func TestExampleAESKeyInspectionEncodesCompleteStdout(t *testing.T) {
 	input := filepath.Join(t.TempDir(), "raw.key")
 	require.NoError(t, os.WriteFile(input, bytes.Repeat([]byte{0x42}, 16), 0o600))
 
-	plain, stderr, err := testcmd.RunStreams(t, rootcmd.NewCommand(), nil,
+	plain, stderr, err := testcmd.RunStreams(t, rootcmd.NewCommandWithoutConfig(), nil,
 		"aes", "key-inspect", "--input", input)
 	require.NoError(t, err, "unencoded inspection: stderr %q", stderr)
 	require.Equal(t, []byte("AES Key Metadata\n    Format  raw\n    Bits    128\n"), plain)
 
-	encoded, stderr, err := testcmd.RunStreams(t, rootcmd.NewCommand(), nil,
+	encoded, stderr, err := testcmd.RunStreams(t, rootcmd.NewCommandWithoutConfig(), nil,
 		"aes", "key-inspect", "--input", input, "-e", "base64")
 	require.NoError(t, err, "encoded inspection: stderr %q", stderr)
 	require.Equal(t, base64.StdEncoding.EncodeToString(plain), string(encoded))
@@ -83,26 +83,26 @@ func TestAESAutoKeyReadersPreferRawLengthAndRespectExplicitFormat(t *testing.T) 
 	path := filepath.Join(t.TempDir(), "key")
 	require.NoError(t, os.WriteFile(path, raw, 0o600))
 
-	inspection, _, err := testcmd.RunStreams(t, rootcmd.NewCommand(), nil,
+	inspection, _, err := testcmd.RunStreams(t, rootcmd.NewCommandWithoutConfig(), nil,
 		"aes", "key-inspect", "--input", path)
 	require.NoError(t, err)
 	require.Contains(t, string(inspection), "AES Key Metadata\n    Format  raw\n    Bits    128")
 
 	output := filepath.Join(t.TempDir(), "converted")
-	_, _, err = testcmd.RunStreams(t, rootcmd.NewCommand(), nil,
+	_, _, err = testcmd.RunStreams(t, rootcmd.NewCommandWithoutConfig(), nil,
 		"aes", "key-convert", "--to", "raw", "--input", path, "--output", output)
 	require.NoError(t, err)
 	got, err := os.ReadFile(output)
 	require.NoError(t, err)
 	require.Equal(t, raw, got)
 
-	_, _, err = testcmd.RunStreams(t, rootcmd.NewCommand(), nil,
+	_, _, err = testcmd.RunStreams(t, rootcmd.NewCommandWithoutConfig(), nil,
 		"aes", "key-inspect", "--key-format", "tink-json", "--input", path)
 	require.Error(t, err)
 	require.NotContains(t, err.Error(), string(raw))
 
 	require.NoError(t, os.WriteFile(output, []byte("preserve"), 0o600))
-	_, _, err = testcmd.RunStreams(t, rootcmd.NewCommand(), nil,
+	_, _, err = testcmd.RunStreams(t, rootcmd.NewCommandWithoutConfig(), nil,
 		"aes", "key-convert", "--from", "tink-json", "--to", "raw", "--input", path, "--output", output)
 	require.Error(t, err)
 	require.NotContains(t, err.Error(), string(raw))
@@ -116,12 +116,12 @@ func TestAESKeyReadersAcceptExplicitAuto(t *testing.T) {
 	raw := bytes.Repeat([]byte{0x42}, 16)
 	input := filepath.Join(t.TempDir(), "raw.key")
 	require.NoError(t, os.WriteFile(input, raw, 0o600))
-	inspection, _, err := testcmd.RunStreams(t, rootcmd.NewCommand(), nil,
+	inspection, _, err := testcmd.RunStreams(t, rootcmd.NewCommandWithoutConfig(), nil,
 		"aes", "key-inspect", "--key-format", "auto", "--input", input)
 	require.NoError(t, err)
 	require.Contains(t, string(inspection), "AES Key Metadata\n    Format  raw\n    Bits    128")
 
-	output, _, err := testcmd.RunStreams(t, rootcmd.NewCommand(), nil,
+	output, _, err := testcmd.RunStreams(t, rootcmd.NewCommandWithoutConfig(), nil,
 		"aes", "key-convert", "--from", "auto", "--to", "raw", "--input", input)
 	require.NoError(t, err)
 	require.Equal(t, raw, output)
@@ -132,12 +132,12 @@ func TestAESAutoKeyReadersPrefer32ByteRawWithJSONPrefix(t *testing.T) {
 	raw := append([]byte("{raw-key}"), bytes.Repeat([]byte{'x'}, 32-len("{raw-key}"))...)
 	input := filepath.Join(t.TempDir(), "raw.key")
 	require.NoError(t, os.WriteFile(input, raw, 0o600))
-	inspection, _, err := testcmd.RunStreams(t, rootcmd.NewCommand(), nil,
+	inspection, _, err := testcmd.RunStreams(t, rootcmd.NewCommandWithoutConfig(), nil,
 		"aes", "key-inspect", "--input", input)
 	require.NoError(t, err)
 	require.Contains(t, string(inspection), "AES Key Metadata\n    Format  raw\n    Bits    256")
 
-	output, _, err := testcmd.RunStreams(t, rootcmd.NewCommand(), nil,
+	output, _, err := testcmd.RunStreams(t, rootcmd.NewCommandWithoutConfig(), nil,
 		"aes", "key-convert", "--to", "raw", "--input", input)
 	require.NoError(t, err)
 	require.Equal(t, raw, output)
@@ -174,7 +174,7 @@ func TestAESAutoKeyConversionAppliesDetectedSourceConstraintsBeforeOutput(t *tes
 			require.NoError(t, os.WriteFile(output, []byte("preserve"), 0o600))
 			args := []string{"aes", "key-convert", "--to", tc.to, "--input", tc.input, "--output", output}
 			args = append(args, tc.flags...)
-			_, _, err := testcmd.RunStreams(t, rootcmd.NewCommand(), nil, args...)
+			_, _, err := testcmd.RunStreams(t, rootcmd.NewCommandWithoutConfig(), nil, args...)
 			require.Error(t, err)
 			require.ErrorContains(t, err, tc.want)
 			got, readErr := os.ReadFile(output)
@@ -184,7 +184,7 @@ func TestAESAutoKeyConversionAppliesDetectedSourceConstraintsBeforeOutput(t *tes
 	}
 
 	output := filepath.Join(dir, "imported.bin")
-	_, _, err := testcmd.RunStreams(t, rootcmd.NewCommand(), nil,
+	_, _, err := testcmd.RunStreams(t, rootcmd.NewCommandWithoutConfig(), nil,
 		"aes", "key-convert", "--to", "tink-binary", "--input", rawPath, "--output", output,
 		"--chunk-size", "64", "--hkdf-hash", "sha512", "--derived-key-bits", "128")
 	require.NoError(t, err)
@@ -202,7 +202,7 @@ func TestAESAutoKeyConversionBoundsContainerAndExplicitRawInputs(t *testing.T) {
 	input := writeAESKeysetFixture(t, keyset)
 	output := filepath.Join(t.TempDir(), "output")
 	require.NoError(t, os.WriteFile(output, []byte("preserve"), 0o600))
-	_, _, err := testcmd.RunStreams(t, rootcmd.NewCommand(), nil,
+	_, _, err := testcmd.RunStreams(t, rootcmd.NewCommandWithoutConfig(), nil,
 		"aes", "key-convert", "--from", "raw", "--to", "tink-binary", "--input", input, "--output", output)
 	require.ErrorIs(t, err, artifact.ErrTooLarge)
 	got, err := os.ReadFile(output)
@@ -227,7 +227,7 @@ func TestAESAutoKeyReadersRejectOversizedInputBeforeOutput(t *testing.T) {
 			require.NoError(t, os.WriteFile(output, []byte("preserve"), 0o600))
 			args := append([]string{"aes", tc.command}, tc.flags...)
 			args = append(args, "--input", input, "--output", output)
-			_, _, err := testcmd.RunStreams(t, rootcmd.NewCommand(), nil, args...)
+			_, _, err := testcmd.RunStreams(t, rootcmd.NewCommandWithoutConfig(), nil, args...)
 			require.ErrorIs(t, err, artifact.ErrTooLarge)
 			got, readErr := os.ReadFile(output)
 			require.NoError(t, readErr)
@@ -240,7 +240,7 @@ func TestAESAutoKeyConversionPreservesStdinAndEncoding(t *testing.T) {
 	t.Parallel()
 	raw := bytes.Repeat([]byte{0x6b}, 16)
 	encoded := base64.StdEncoding.EncodeToString(raw)
-	output, _, err := testcmd.RunStreams(t, rootcmd.NewCommand(), bytes.NewBufferString(encoded),
+	output, _, err := testcmd.RunStreams(t, rootcmd.NewCommandWithoutConfig(), bytes.NewBufferString(encoded),
 		"aes", "key-convert", "--to", "raw", "--input-encoding", "base64", "--encoding", "base64")
 	require.NoError(t, err)
 	got, err := base64.StdEncoding.DecodeString(string(output))
@@ -262,14 +262,14 @@ func TestAESAutoKeyConversionKeepsRawExportSelection(t *testing.T) {
 	input := writeAESKeysetFixture(t, keyset)
 	output := filepath.Join(t.TempDir(), "raw.key")
 	testcmd.WriteOwnerOnlyFixture(t, output, "preserve")
-	_, _, err := testcmd.RunStreams(t, rootcmd.NewCommand(), nil,
+	_, _, err := testcmd.RunStreams(t, rootcmd.NewCommandWithoutConfig(), nil,
 		"aes", "key-convert", "--to", "raw", "--input", input, "--output", output)
 	require.Error(t, err)
 	got, readErr := os.ReadFile(output)
 	require.NoError(t, readErr)
 	require.Equal(t, []byte("preserve"), got)
 
-	_, _, err = testcmd.RunStreams(t, rootcmd.NewCommand(), nil,
+	_, _, err = testcmd.RunStreams(t, rootcmd.NewCommandWithoutConfig(), nil,
 		"aes", "key-convert", "--to", "raw", "--key-id", "202", "--input", input, "--output", output)
 	require.NoError(t, err)
 	got, readErr = os.ReadFile(output)

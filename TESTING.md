@@ -194,6 +194,28 @@ A package must carry benchmarks when any of these hold:
   smoke test: benchmarks are code and rot like code; they must at least
   compile and run.
 
+### CLI startup
+
+```fish
+mise run bench -- --package ./cmd --bench '^BenchmarkStartup$' --count 10
+```
+
+`CommandTree` builds a fresh Cobra tree. `Execute` includes construction and
+execution of a 4 KiB SHA-256 command. Both report Go allocations in process.
+`Process` builds one temporary, stripped, CGO-disabled binary outside the timed
+loops, runs one untimed version command to absorb first-launch OS checks,
+and launches it afresh for each version or hash operation. Compare
+`ns/op` (wall time including process creation, I/O and exit) and
+`child-cpu-ns/op` (child user plus system CPU time). Process allocation
+figures cover only the Go benchmark harness. The filesystem cache may be warm.
+
+The hash cases use isolated user directories with no file, configuration
+disabled, an environment override, a typical file and a larger multi-family
+file. All check the raw digest, including cases where the only way to select
+raw output is through the configuration under test. Compare repeated samples
+on a quiet host using `benchstat`. Investigate meaningful regressions with the
+in-process profiles below. CI uses a single iteration as a smoke test.
+
 ### Tasks and profiles
 
 `bench`, `bench:cpu`, and `bench:mem` accept `--package` (default `./...`),

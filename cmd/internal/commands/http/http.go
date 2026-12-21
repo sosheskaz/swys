@@ -29,6 +29,7 @@ const (
 	httpVersion2         = "2"
 	httpVersion3         = "3"
 	httpFormatText       = "text"
+	httpFormatPlain      = "plain"
 	httpFormatRaw        = "raw"
 	httpFormatJSON       = "json"
 	httpSelectBody       = "body"
@@ -141,6 +142,7 @@ Accept-Encoding value disables automatic negotiation and decompression.`,
 	})
 	addHTTPCommandShape(command)
 	registerHTTPFlags(command, options)
+	registerHTTPSettings(lifecycle.Settings, command, options)
 	lifecycle.RegisterCompletion(prepareHTTPCompletion)
 	if err := help.RegisterGuides(command, httpGuideFiles); err != nil {
 		panic(err)

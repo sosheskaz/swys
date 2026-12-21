@@ -28,7 +28,7 @@ var (
 	errUnknownKeyFormat           = cert.ErrUnknownKeyFormat
 )
 
-func newRootCmd() *cobra.Command { return rootcmd.NewCommand() }
+func newRootCmd() *cobra.Command { return rootcmd.NewCommandWithoutConfig() }
 
 func certCommand(t *testing.T, path ...string) *cobra.Command {
 	t.Helper()
@@ -39,7 +39,7 @@ func certCommand(t *testing.T, path ...string) *cobra.Command {
 
 func executeRootStreams(t *testing.T, args ...string) (string, string, error) {
 	t.Helper()
-	stdout, stderr, err := testcmd.RunStreams(t, rootcmd.NewCommand(), nil, args...)
+	stdout, stderr, err := testcmd.RunStreams(t, rootcmd.NewCommandWithoutConfig(), nil, args...)
 	return string(stdout), string(stderr), err
 }
 
@@ -51,7 +51,7 @@ func executeRoot(t *testing.T, args ...string) (string, error) {
 
 func executeRootStreamsWithInput(t *testing.T, input io.Reader, args ...string) (string, string, error) {
 	t.Helper()
-	stdout, stderr, err := testcmd.RunStreams(t, rootcmd.NewCommand(), input, args...)
+	stdout, stderr, err := testcmd.RunStreams(t, rootcmd.NewCommandWithoutConfig(), input, args...)
 	return string(stdout), string(stderr), err
 }
 

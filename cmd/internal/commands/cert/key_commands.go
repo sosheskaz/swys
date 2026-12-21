@@ -14,6 +14,7 @@ import (
 	"github.com/sosheskaz/swys/cmd/internal/cli/artifact"
 	"github.com/sosheskaz/swys/cmd/internal/cli/commandio"
 	"github.com/sosheskaz/swys/cmd/internal/cli/presentation"
+	"github.com/sosheskaz/swys/cmd/internal/cli/settings"
 	"github.com/sosheskaz/swys/internal/asym"
 )
 
@@ -65,6 +66,7 @@ or one unencrypted OpenSSH private key or authorized_keys public entry.`,
 	commandio.RegisterFlagCompletion(keyPublicCmd, "to", keyPublicFormatCompletions)
 	commandio.AddShape(keyPublicCmd, "key-public")
 	keyPublicCmd.ValidArgsFunction = cobra.NoFileCompletions
+	lifecycle.Settings.Register(keyPublicCmd, settings.Rule{Name: "to", Choices: keyPublicFormatNames()})
 	return keyPublicCmd
 }
 
@@ -87,6 +89,7 @@ or one unencrypted OpenSSH private key or authorized_keys public entry.`,
 	}, keyFormatNames))
 	commandio.AddOutputEncodingFlag(keyInspectCmd)
 	keyInspectCmd.ValidArgsFunction = cobra.NoFileCompletions
+	lifecycle.Settings.Register(keyInspectCmd, settings.Rule{Name: commandio.FormatFlagName, Choices: keyFormatNames()})
 	return keyInspectCmd
 }
 
@@ -121,6 +124,7 @@ or one unencrypted OpenSSH private key or authorized_keys public entry.`,
 	commandio.RegisterFlagCompletion(keyConvertCmd, "to", keyConversionTargetCompletions)
 	commandio.AddShape(keyConvertCmd, "key-convert")
 	keyConvertCmd.ValidArgsFunction = cobra.NoFileCompletions
+	lifecycle.Settings.Explicit(keyConvertCmd, "to")
 	return keyConvertCmd
 }
 

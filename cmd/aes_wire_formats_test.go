@@ -39,29 +39,29 @@ func TestAESOpenPGPSelectsNamedKeysetEntry(t *testing.T) {
 	keyPath := writeAESKeysetFixture(t, fixture)
 	plaintext := []byte("selected OpenPGP session key")
 	baseArgs := []string{"aes", "encrypt", "--wire-format", "openpgp", "--key", keyPath, "--key-format", "tink-json"}
-	primaryWire, _, err := testcmd.RunStreams(t, rootcmd.NewCommand(), bytes.NewReader(plaintext), baseArgs...)
+	primaryWire, _, err := testcmd.RunStreams(t, rootcmd.NewCommandWithoutConfig(), bytes.NewReader(plaintext), baseArgs...)
 	require.NoError(t, err, "OpenPGP defaults to the enabled primary key")
-	primaryOpened, _, err := testcmd.RunStreams(t, rootcmd.NewCommand(), bytes.NewReader(primaryWire),
+	primaryOpened, _, err := testcmd.RunStreams(t, rootcmd.NewCommandWithoutConfig(), bytes.NewReader(primaryWire),
 		"aes", "decrypt", "--key-base64", base64.StdEncoding.EncodeToString(first))
 	require.NoError(t, err)
 	require.Equal(t, plaintext, primaryOpened)
-	primaryOpened, _, err = testcmd.RunStreams(t, rootcmd.NewCommand(), bytes.NewReader(primaryWire),
+	primaryOpened, _, err = testcmd.RunStreams(t, rootcmd.NewCommandWithoutConfig(), bytes.NewReader(primaryWire),
 		"aes", "decrypt", "--key", keyPath, "--key-format", "tink-json")
 	require.NoError(t, err)
 	require.Equal(t, plaintext, primaryOpened)
 
-	wire, _, err := testcmd.RunStreams(t, rootcmd.NewCommand(), bytes.NewReader(plaintext),
+	wire, _, err := testcmd.RunStreams(t, rootcmd.NewCommandWithoutConfig(), bytes.NewReader(plaintext),
 		append(slices.Clone(baseArgs), "--key-id", "202")...)
 	require.NoError(t, err)
-	opened, _, err := testcmd.RunStreams(t, rootcmd.NewCommand(), bytes.NewReader(wire),
+	opened, _, err := testcmd.RunStreams(t, rootcmd.NewCommandWithoutConfig(), bytes.NewReader(wire),
 		"aes", "decrypt", "--wire-format", "openpgp", "--key-base64", base64.StdEncoding.EncodeToString(selected))
 	require.NoError(t, err)
 	require.Equal(t, plaintext, opened)
-	opened, _, err = testcmd.RunStreams(t, rootcmd.NewCommand(), bytes.NewReader(wire),
+	opened, _, err = testcmd.RunStreams(t, rootcmd.NewCommandWithoutConfig(), bytes.NewReader(wire),
 		"aes", "decrypt", "--key", keyPath, "--key-format", "tink-json")
 	require.Error(t, err, "old ciphertext needs the older key ID after rotation")
 	require.Empty(t, opened)
-	opened, _, err = testcmd.RunStreams(t, rootcmd.NewCommand(), bytes.NewReader(wire),
+	opened, _, err = testcmd.RunStreams(t, rootcmd.NewCommandWithoutConfig(), bytes.NewReader(wire),
 		"aes", "decrypt", "--key", keyPath, "--key-format", "tink-json", "--key-id", "202")
 	require.NoError(t, err)
 	require.Equal(t, plaintext, opened)
@@ -84,10 +84,10 @@ func TestAESAutoKeyfilePreservesValidRawKeys(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "looks-like-json")
 			require.NoError(t, os.WriteFile(path, key, 0o600))
 			plaintext := []byte("raw key precedence")
-			wire, _, err := testcmd.RunStreams(t, rootcmd.NewCommand(), bytes.NewReader(plaintext),
+			wire, _, err := testcmd.RunStreams(t, rootcmd.NewCommandWithoutConfig(), bytes.NewReader(plaintext),
 				"aes", "encrypt", "--key", path)
 			require.NoError(t, err)
-			opened, _, err := testcmd.RunStreams(t, rootcmd.NewCommand(), bytes.NewReader(wire),
+			opened, _, err := testcmd.RunStreams(t, rootcmd.NewCommandWithoutConfig(), bytes.NewReader(wire),
 				"aes", "decrypt", "--key", path)
 			require.NoError(t, err)
 			require.Equal(t, plaintext, opened)
@@ -126,7 +126,7 @@ func TestAESAutoKeyfileRejectsInvalidSelectionsBeforeOutput(t *testing.T) {
 			require.NoError(t, os.WriteFile(keyfile, tc.data, 0o600))
 			require.NoError(t, os.WriteFile(output, []byte("preserve"), 0o600))
 			args := append([]string{"aes", "encrypt", "--key", keyfile, "--output", output}, tc.flags...)
-			_, _, err := testcmd.RunStreams(t, rootcmd.NewCommand(), bytes.NewReader([]byte("payload")), args...)
+			_, _, err := testcmd.RunStreams(t, rootcmd.NewCommandWithoutConfig(), bytes.NewReader([]byte("payload")), args...)
 			require.Error(t, err)
 			require.NotContains(t, err.Error(), "KEY_MATERIAL_SENTINEL")
 			contents, readErr := os.ReadFile(output)
@@ -159,7 +159,7 @@ func TestAESTinkKeysetUsesNativePrimaryAndParameters(t *testing.T) {
 	plaintext := []byte("Tink keyset stream\x00")
 	aad := []byte("context")
 
-	wire, _, err := testcmd.RunStreams(t, rootcmd.NewCommand(), bytes.NewReader(plaintext),
+	wire, _, err := testcmd.RunStreams(t, rootcmd.NewCommandWithoutConfig(), bytes.NewReader(plaintext),
 		"aes", "encrypt", "--wire-format", "tink", "--key", keyPath,
 		"--aad", string(aad))
 	require.NoError(t, err)
@@ -181,7 +181,7 @@ func TestAESTinkKeysetUsesNativePrimaryAndParameters(t *testing.T) {
 	_, err = writer.Write(plaintext)
 	require.NoError(t, err)
 	require.NoError(t, writer.Close())
-	opened, _, err = testcmd.RunStreams(t, rootcmd.NewCommand(), bytes.NewReader(nativeWire.Bytes()),
+	opened, _, err = testcmd.RunStreams(t, rootcmd.NewCommandWithoutConfig(), bytes.NewReader(nativeWire.Bytes()),
 		"aes", "decrypt", "--wire-format", "tink", "--key", keyPath,
 		"--aad", string(aad))
 	require.NoError(t, err)
@@ -213,7 +213,7 @@ func TestAESTinkKeysetUsesNativePrimaryAndParameters(t *testing.T) {
 			want := []byte("preserve")
 			require.NoError(t, os.WriteFile(output, want, 0o600))
 			args := []string{"aes", "decrypt", "--wire-format", "tink", "--key", tc.path, "--aad", string(aad), "--output", output}
-			_, _, err := testcmd.RunStreams(t, rootcmd.NewCommand(), bytes.NewReader(nativeWire.Bytes()), append(args, tc.flags...)...)
+			_, _, err := testcmd.RunStreams(t, rootcmd.NewCommandWithoutConfig(), bytes.NewReader(nativeWire.Bytes()), append(args, tc.flags...)...)
 			if tc.valid {
 				require.NoError(t, err)
 				want = plaintext
@@ -226,7 +226,7 @@ func TestAESTinkKeysetUsesNativePrimaryAndParameters(t *testing.T) {
 		})
 	}
 
-	_, _, err = testcmd.RunStreams(t, rootcmd.NewCommand(), bytes.NewReader(plaintext),
+	_, _, err = testcmd.RunStreams(t, rootcmd.NewCommandWithoutConfig(), bytes.NewReader(plaintext),
 		"aes", "encrypt", "--wire-format", "tink", "--key", keyPath,
 		"--key-format", "tink-json", "--chunk-size", "64")
 	require.Error(t, err, "explicit parameters must agree with the keyset")
@@ -241,7 +241,7 @@ func TestAESTinkKeysetMatchesKeyBeforeOutput(t *testing.T) {
 	keyArgs := []string{"--wire-format", "tink", "--key", writeAESKeysetFixture(t, fixture), "--key-format", "tink-json"}
 	output := filepath.Join(t.TempDir(), "plaintext")
 	require.NoError(t, os.WriteFile(output, []byte("preserve"), 0o600))
-	_, _, err := testcmd.RunStreams(t, rootcmd.NewCommand(), bytes.NewReader([]byte("not a Tink header")),
+	_, _, err := testcmd.RunStreams(t, rootcmd.NewCommandWithoutConfig(), bytes.NewReader([]byte("not a Tink header")),
 		append([]string{"aes", "decrypt", "--output", output}, keyArgs...)...)
 	require.ErrorContains(t, err, "decrypt Tink stream")
 	contents, err := os.ReadFile(output)
@@ -252,11 +252,11 @@ func TestAESTinkKeysetMatchesKeyBeforeOutput(t *testing.T) {
 	long := make([]byte, 1<<20+777)
 	_, _ = rand.New(rand.NewSource(53)).Read(long)
 	for _, plaintext := range [][]byte{{}, long} {
-		wire, _, err := testcmd.RunStreams(t, rootcmd.NewCommand(), bytes.NewReader(plaintext),
+		wire, _, err := testcmd.RunStreams(t, rootcmd.NewCommandWithoutConfig(), bytes.NewReader(plaintext),
 			append([]string{"aes", "encrypt"}, keyArgs...)...)
 		require.NoError(t, err)
 		require.NoError(t, os.WriteFile(output, []byte("preserve"), 0o600))
-		_, _, err = testcmd.RunStreams(t, rootcmd.NewCommand(), bytes.NewReader(wire),
+		_, _, err = testcmd.RunStreams(t, rootcmd.NewCommandWithoutConfig(), bytes.NewReader(wire),
 			append([]string{"aes", "decrypt", "--output", output}, keyArgs...)...)
 		require.NoError(t, err)
 		opened, err := os.ReadFile(output)
@@ -298,7 +298,7 @@ func TestAESTinkRejectsUnauthenticatedSegments(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
-			opened, _, err := testcmd.RunStreams(t, rootcmd.NewCommand(), bytes.NewReader(test.wire),
+			opened, _, err := testcmd.RunStreams(t, rootcmd.NewCommandWithoutConfig(), bytes.NewReader(test.wire),
 				"aes", "decrypt", "--wire-format", "tink", "--key-base64", base64.StdEncoding.EncodeToString(test.key),
 				"--chunk-size", "64", "--aad", test.aad)
 			require.Error(t, err)
@@ -367,7 +367,7 @@ func TestAESOpenPGPPreparesCompressedInputBeforeOutput(t *testing.T) {
 			t.Parallel()
 			output := filepath.Join(t.TempDir(), "plaintext")
 			require.NoError(t, os.WriteFile(output, []byte("preserve"), 0o600))
-			_, _, err := testcmd.RunStreams(t, rootcmd.NewCommand(), bytes.NewReader(test.wire),
+			_, _, err := testcmd.RunStreams(t, rootcmd.NewCommandWithoutConfig(), bytes.NewReader(test.wire),
 				"aes", "decrypt", "--key-base64", base64.StdEncoding.EncodeToString(key), "--output", output)
 			if test.wantErr == "" {
 				require.NoError(t, err)
@@ -410,7 +410,7 @@ func TestAESWireValidationPreservesOutput(t *testing.T) {
 			if test.decrypt {
 				input = readSequoiaFixture(t, "sequoia-aes256-gcm.pgp")
 			}
-			_, _, err := testcmd.RunStreams(t, rootcmd.NewCommand(), bytes.NewReader(input), args...)
+			_, _, err := testcmd.RunStreams(t, rootcmd.NewCommandWithoutConfig(), bytes.NewReader(input), args...)
 			require.Error(t, err)
 			contents, readErr := os.ReadFile(output)
 			require.NoError(t, readErr)

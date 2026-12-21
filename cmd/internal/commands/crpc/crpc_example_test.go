@@ -165,7 +165,7 @@ func newRootForArgs(args []string) *cobra.Command {
 	if flagcompletion.IsRequest(args) {
 		return cmd.NewCommandWithCompletions()
 	}
-	return cmd.NewCommand()
+	return cmd.NewCommandWithoutConfig()
 }
 
 func run(t *testing.T, input io.Reader, args ...string) (string, string, error) {

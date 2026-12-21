@@ -77,7 +77,7 @@ Check that the issued certificate also belongs to the intended key:
 swys cert match --cert chain.pem --key server-key.pem --format json
 ```
 
-To check the leaf identity, pass a DNS name or IP address with **--hostname**. An empty hostname is rejected. Use **--purpose client** for a client certificate or **--purpose any** to accept any extended key usage. Use **--at** with an RFC 3339 timestamp for reproducible checks.
+To check the leaf identity, pass a DNS name or IP address with **--hostname**. An empty hostname is rejected. SwYS checks server authentication by default. Only an explicit **--purpose** flag can change that check. Use **--purpose client** for a client certificate or **--purpose any** to accept any extended key usage. Use **--at** with an RFC 3339 timestamp for reproducible checks.
 
 With a client certificate in client.pem and its untrusted issuer in issuer.pem:
 

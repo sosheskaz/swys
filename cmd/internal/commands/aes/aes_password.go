@@ -85,7 +85,7 @@ func validateAESPasswordFlags(cmd *cobra.Command) error {
 	if wire != wireOpenPGP {
 		return fmt.Errorf("%w: passwords require --wire-format %s", errPasswordFlag, wireOpenPGP)
 	}
-	for _, name := range []string{"key-format", "key-id", flagAAD, flagHKDFHash, flagDerivedBits} {
+	for _, name := range []string{keyFormatFlagName, "key-id", flagAAD, flagHKDFHash, flagDerivedBits} {
 		if cmd.Flags().Changed(name) {
 			return fmt.Errorf("%w: --%s cannot be used with a password; passwords use OpenPGP AES-256", errPasswordFlag, name)
 		}
@@ -102,15 +102,27 @@ func aesPasswordParameters(cmd *cobra.Command) (crypter.Argon2Parameters, error)
 	if err != nil {
 		return crypter.Argon2Parameters{}, err
 	}
+	passes, err := getAESString(cmd, kdfPassesFlag)
+	if err != nil {
+		return crypter.Argon2Parameters{}, err
+	}
+	lanes, err := getAESString(cmd, kdfParallelismFlag)
+	if err != nil {
+		return crypter.Argon2Parameters{}, err
+	}
+	return parsePasswordParameters(memory, passes, lanes)
+}
+
+func parsePasswordParameters(memory, passText, laneText string) (crypter.Argon2Parameters, error) {
 	memoryKiB, err := parseKDFMemory(memory)
 	if err != nil {
 		return crypter.Argon2Parameters{}, err
 	}
-	passes, err := parseKDFCount(cmd, kdfPassesFlag, errKDFPasses)
+	passes, err := parseKDFCount(passText, errKDFPasses)
 	if err != nil {
 		return crypter.Argon2Parameters{}, err
 	}
-	lanes, err := parseKDFCount(cmd, kdfParallelismFlag, errKDFParallelism)
+	lanes, err := parseKDFCount(laneText, errKDFParallelism)
 	if err != nil {
 		return crypter.Argon2Parameters{}, err
 	}
@@ -149,11 +161,7 @@ func parseKDFMemory(value string) (uint32, error) {
 	return uint32(size.Num().Uint64()), nil //nolint:gosec // bounded by the memory limit above
 }
 
-func parseKDFCount(cmd *cobra.Command, name string, invalid error) (uint32, error) {
-	text, err := getAESString(cmd, name)
-	if err != nil {
-		return 0, err
-	}
+func parseKDFCount(text string, invalid error) (uint32, error) {
 	count, err := strconv.ParseUint(text, 10, 32)
 	if err != nil {
 		return 0, fmt.Errorf("%w %q", invalid, text)

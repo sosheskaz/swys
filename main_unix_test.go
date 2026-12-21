@@ -22,7 +22,7 @@ const runAsSwYSEnvironment = "SWYS_TEST_RUN_AS_SWYS"
 // command, so real signals exercise the real main.
 func TestMain(m *testing.M) {
 	if arguments, ok := os.LookupEnv(runAsSwYSEnvironment); ok {
-		os.Args = append([]string{"swys"}, strings.Fields(arguments)...)
+		os.Args = append([]string{"swys", "--no-config"}, strings.Fields(arguments)...)
 		main()
 		return
 	}

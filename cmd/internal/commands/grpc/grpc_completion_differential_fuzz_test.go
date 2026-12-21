@@ -185,7 +185,7 @@ func FuzzGRPCCompletionStaysWithinExecution(f *testing.F) {
 		f.Fatal("a fuzz vocabulary outgrew its codes")
 	}
 	// Only the client certificate and key are used; servers present their own leaf.
-	identity := testcmd.CreateNetworkIdentity(f, cmd.NewCommand)
+	identity := testcmd.CreateNetworkIdentity(f, cmd.NewCommandWithoutConfig)
 	add := func(endpoint uint8, slot string, prefix uint8, elements ...string) {
 		f.Add(endpoint, grpcFuzzSlotIndex(f, slot), prefix, grpcFuzzElementIndexes(f, elements...))
 	}

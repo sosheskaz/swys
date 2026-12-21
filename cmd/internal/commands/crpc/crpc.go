@@ -54,6 +54,8 @@ const (
 	stdinAuto             = "auto"
 	stdinNever            = "never"
 	stdinAlways           = "always"
+	formatText            = "text"
+	formatPlain           = "plain"
 	formatJSON            = "json"
 	formatJSONL           = "jsonl"
 	streamBidi            = "bidi"
@@ -173,6 +175,7 @@ func newCommand(lifecycle *commandio.Lifecycle) (*cobra.Command, *options) {
 		}
 	}
 	tlsconfig.AddArtifactEncodingFlags(command, tlsApplicable)
+	registerCRPCSettings(lifecycle.Settings, command, settings)
 	tlsconfig.RegisterArtifactEncodingCompletion(lifecycle, func() *cobra.Command { return NewCommand(commandio.NewLifecycle()) }, tlsApplicable)
 	registerCompletion(command, settings, lifecycle)
 	if err := help.RegisterGuides(command, guides); err != nil {
@@ -220,14 +223,14 @@ func validate(cmd *cobra.Command, settings *options, secure, payloadStdin bool) 
 }
 
 func validateFormat(settings *options) error {
-	if settings.discovery && settings.template == "" {
-		if settings.format != "" && settings.format != "text" && settings.format != "plain" && settings.format != formatJSON {
-			return fmt.Errorf("%w: discovery format must be text, plain, or json", ErrInvalidFlags)
-		}
-	} else if settings.format != "" && settings.format != formatJSON && settings.format != formatJSONL {
-		return fmt.Errorf("%w: output format for calls and templates must be json or jsonl", ErrInvalidFlags)
+	discovery := settings.discovery && settings.template == ""
+	if settings.format == "" || validCRPCFormat(discovery, settings.format) {
+		return nil
 	}
-	return nil
+	if discovery {
+		return fmt.Errorf("%w: discovery format must be text, plain, or json", ErrInvalidFlags)
+	}
+	return fmt.Errorf("%w: output format for calls and templates must be json or jsonl", ErrInvalidFlags)
 }
 
 func validateRequestSources(cmd *cobra.Command, settings *options) error {

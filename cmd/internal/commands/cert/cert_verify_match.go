@@ -21,6 +21,7 @@ import (
 	"github.com/sosheskaz/swys/cmd/internal/cli/certinput"
 	"github.com/sosheskaz/swys/cmd/internal/cli/commandio"
 	"github.com/sosheskaz/swys/cmd/internal/cli/presentation"
+	"github.com/sosheskaz/swys/cmd/internal/cli/settings"
 	"github.com/sosheskaz/swys/cmd/internal/cli/tlsconfig"
 	"github.com/sosheskaz/swys/internal/asym"
 	"github.com/sosheskaz/swys/internal/pemstrict"
@@ -83,7 +84,7 @@ func newCertVerifyCmd(lifecycle *commandio.Lifecycle) *cobra.Command {
 	}, certificateReportFormatNames)
 	commandio.AddInputEncodingFlag(command)
 	commandio.AddOutputEncodingFlag(command)
-	addCertificateCAFlags(command)
+	addCertificateCAFlags(lifecycle, command)
 	command.Flags().String(certIntermediatesFlagName, "", "PEM untrusted intermediate certificates path, or - for stdin")
 	command.Flags().String("purpose", certPurposeServer, "verification purpose (server, client, any)")
 	command.Flags().String("hostname", "", "DNS name or IP address to verify")
@@ -101,7 +102,10 @@ func newCertVerifyCmd(lifecycle *commandio.Lifecycle) *cobra.Command {
 	for _, name := range []string{"at", "hostname"} {
 		mustRegisterCertificateCompletion(command, name, cobra.NoFileCompletions)
 	}
-	addCertificateArtifactEncodingFlags(command, certIntermediatesFlagName)
+	addCertificateArtifactEncodingFlags(lifecycle, command, certIntermediatesFlagName)
+	lifecycle.Settings.Register(command, settings.Rule{Name: commandio.FormatFlagName, Choices: certificateReportFormatNames()})
+	// --purpose any drops the extended key usage requirement.
+	lifecycle.Settings.Explicit(command, certIntermediatesFlagName, "purpose", "hostname", "at")
 	mustRegisterCertificateCompletion(command, certIntermediatesFlagName, completeCertificateArtifact(certIntermediatesFlagName))
 	command.ValidArgsFunction = cobra.NoFileCompletions
 	return command
@@ -126,7 +130,9 @@ func newCertMatchCmd(lifecycle *commandio.Lifecycle) *cobra.Command {
 			panic(err)
 		}
 	}
-	addCertificateArtifactEncodingFlags(command, tlsconfig.CertFlagName, tlsconfig.KeyFlagName, csrFlagName)
+	lifecycle.Settings.Register(command, settings.Rule{Name: commandio.FormatFlagName, Choices: certificateReportFormatNames()})
+	lifecycle.Settings.Explicit(command, tlsconfig.CertFlagName, tlsconfig.KeyFlagName, csrFlagName)
+	addCertificateArtifactEncodingFlags(lifecycle, command, tlsconfig.CertFlagName, tlsconfig.KeyFlagName, csrFlagName)
 	return command
 }
 

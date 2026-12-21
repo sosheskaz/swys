@@ -52,6 +52,8 @@ swys cert match --cert server.pem.b64 --cert-encoding base64 --key server-key.he
 
 For an operand selected with **-**, choose either its companion codec or **--input-encoding**. Explicitly setting both is rejected, even with raw or identical codecs. A companion codec requires a nonempty source. Invalid selections fail before artifact reads or output mutation.
 
+For an operand read from **-**, an explicit encoding flag overrides configured defaults. When both defaults are present, the artifact's own encoding takes precedence over the general input encoding. SwYS decodes the stream once.
+
 A completed mismatch produces a report with **match: false** and a nonzero exit status. Reports contain public fingerprints and never private key material.
 
 ## Reference

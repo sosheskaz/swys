@@ -34,9 +34,9 @@ func newAESKeygenCmd(lifecycle *commandio.Lifecycle) *cobra.Command {
 		},
 	}, false)
 	cmd.Flags().IntP("bits", "b", 256, "AES key size in bits (128 or 256)")
-	cmd.Flags().String("key-format", "raw", "key format ("+strings.Join(keyFormatNames(), ", ")+")")
+	cmd.Flags().String(keyFormatFlagName, "raw", "key format ("+strings.Join(keyFormatNames(), ", ")+")")
 	addTinkParameterFlags(cmd)
-	registerAESValueCompletion(cmd, "key-format", keyFormatNames)
+	registerAESValueCompletion(cmd, keyFormatFlagName, keyFormatNames)
 	registerAESValueCompletion(cmd, "bits", func() []string { return []string{"128", "256"} })
 	cmd.ValidArgsFunction = cobra.NoFileCompletions
 	return cmd
@@ -50,7 +50,7 @@ func validateAESKeygenFlags(cmd *cobra.Command) error {
 	if err := validateAESKeySize(bits); err != nil {
 		return err
 	}
-	format, err := keyFormatFlag(cmd, "key-format")
+	format, err := keyFormatFlag(cmd, keyFormatFlagName)
 	if err != nil {
 		return err
 	}

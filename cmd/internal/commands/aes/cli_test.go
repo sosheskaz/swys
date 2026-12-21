@@ -9,7 +9,7 @@ import (
 
 func executeRootStreams(t *testing.T, args ...string) (string, string, error) {
 	t.Helper()
-	stdout, stderr, err := testcmd.RunStreams(t, rootcmd.NewCommand(), nil, args...)
+	stdout, stderr, err := testcmd.RunStreams(t, rootcmd.NewCommandWithoutConfig(), nil, args...)
 	return string(stdout), string(stderr), err
 }
 

@@ -23,7 +23,7 @@ type dnsJSONDocument struct {
 	Values  []string          `json:"values"`
 }
 
-func newRootCmd() *cobra.Command { return rootcmd.NewCommand() }
+func newRootCmd() *cobra.Command { return rootcmd.NewCommandWithoutConfig() }
 func newRootCmdWithDNSDependencies(deps dnsquery.Dependencies) *cobra.Command {
 	return testcmd.NewDNSRoot(deps)
 }
@@ -37,7 +37,7 @@ func directDNSRecordTypes() []string                { return dnscommand.DirectRe
 
 func executeRootStreams(t *testing.T, args ...string) (string, string, error) {
 	t.Helper()
-	stdout, stderr, err := testcmd.RunStreams(t, rootcmd.NewCommand(), nil, args...)
+	stdout, stderr, err := testcmd.RunStreams(t, rootcmd.NewCommandWithoutConfig(), nil, args...)
 	return string(stdout), string(stderr), err
 }
 

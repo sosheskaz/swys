@@ -2,6 +2,8 @@
 
 Generate an Ed25519 private key by default. Use --algorithm for P-256, P-384, or RSA.
 
+Use **swys config set cert.keygen.algorithm p256** to change the default. The **cert.keygen.public-format** setting applies only when you request a public key with **--public-out**.
+
 Use --output to save the generated key and --mode to select file permissions. Key generation rejects --input because it has no payload to read.
 
 On Unix, a named pipe used for the private key must belong to the effective user and grant no group or other access. On macOS it must also be free of extended ACL entries. On FreeBSD, NFSv4 ACLs may grant data access or control over the pipe only to its owner entry. Use --mode only with regular files.

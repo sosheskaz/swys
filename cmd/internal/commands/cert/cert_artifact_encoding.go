@@ -10,9 +10,10 @@ import (
 	"github.com/sosheskaz/swys/cmd/internal/cli/artifact"
 	"github.com/sosheskaz/swys/cmd/internal/cli/commandio"
 	"github.com/sosheskaz/swys/cmd/internal/cli/encoding"
+	"github.com/sosheskaz/swys/cmd/internal/cli/settings"
 )
 
-func addCertificateArtifactEncodingFlags(cmd *cobra.Command, sources ...string) {
+func addCertificateArtifactEncodingFlags(lifecycle *commandio.Lifecycle, cmd *cobra.Command, sources ...string) {
 	for _, name := range sources {
 		flag := name + "-encoding"
 		source := "--" + name
@@ -20,6 +21,9 @@ func addCertificateArtifactEncodingFlags(cmd *cobra.Command, sources ...string) 
 			source += " or --ca-data"
 		}
 		cmd.Flags().String(flag, encoding.Raw, "outer encoding of "+source+" ("+strings.Join(encoding.Names(), ", ")+")")
+		lifecycle.Settings.Register(cmd, settings.Rule{Name: flag, Applicable: func(c *cobra.Command) bool {
+			return certificateArtifactEncodingApplicable(c, name)
+		}})
 		mustRegisterCertificateCompletion(cmd, flag, func(command *cobra.Command, _ []string, prefix string) ([]string, cobra.ShellCompDirective) {
 			if !certificateArtifactEncodingApplicable(command, name) {
 				return nil, cobra.ShellCompDirectiveNoFileComp
@@ -27,6 +31,19 @@ func addCertificateArtifactEncodingFlags(cmd *cobra.Command, sources ...string) 
 			values := commandio.CompletionsWithDescriptions(encoding.Names(), commandio.ByteEncodingDescriptions)
 			return completionPrefixMatches(values, prefix), cobra.ShellCompDirectiveNoFileComp
 		})
+	}
+	if cmd.Name() != certVerifyCommandName && cmd.Flags().Lookup(commandio.InputEncodingFlagName) != nil {
+		// An artifact read from "-" also owns the main input stream. Prefer the
+		// narrower decoder and apply at most one configured encoding to the bytes.
+		lifecycle.Settings.Register(cmd, settings.Rule{Name: commandio.InputEncodingFlagName, Applicable: func(c *cobra.Command) bool {
+			for _, source := range sources {
+				if c.Flags().Lookup(source).Value.String() == "-" {
+					flag := source + "-encoding"
+					return !c.Flags().Changed(flag) && !settings.Configured(c, flag)
+				}
+			}
+			return false
+		}})
 	}
 }
 

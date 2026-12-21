@@ -33,6 +33,7 @@ const (
 	flagChunkSize       = "chunk-size"
 	flagDerivedBits     = "derived-key-bits"
 	keyFlagName         = "key"
+	keyFormatFlagName   = "key-format"
 	keyBase64FlagName   = "key-base64"
 	flagHKDFHash        = "hkdf-hash"
 	flagAAD             = "aad"
@@ -72,6 +73,7 @@ func NewCommand(lifecycle *commandio.Lifecycle) *cobra.Command {
 	encrypt, decrypt := newEncryptCmd(lifecycle), newDecryptCmd(lifecycle)
 	keygen, convert, inspect := newAESKeygenCmd(lifecycle), newAESKeyConvertCmd(lifecycle), newAESKeyInspectCmd(lifecycle)
 	aesCmd.AddCommand(encrypt, decrypt, keygen, convert, inspect)
+	registerKeySettings(lifecycle, keygen, convert, inspect)
 	lifecycle.Register(keygen, commandio.Behavior{
 		SupportsOutput: true, Validate: validateAESKeygenFlags, Prepare: prepareAESKeygenOutput,
 	})
@@ -84,6 +86,7 @@ func NewCommand(lifecycle *commandio.Lifecycle) *cobra.Command {
 		Validate: validateAESKeyInspectFlags, Prepare: prepareAESKeyInspection,
 	})
 	for _, command := range []*cobra.Command{encrypt, decrypt} {
+		registerOperationSettings(lifecycle, command)
 		lifecycle.Register(command, commandio.Behavior{
 			SupportsInput: true, SupportsOutput: true, Validate: validateAESFlagsBeforeIO, PrepareInput: prepareAESOperation,
 			UsesStdin: func(cmd *cobra.Command) bool {
@@ -102,7 +105,7 @@ func NewCommand(lifecycle *commandio.Lifecycle) *cobra.Command {
 func addKeyFlags(cmd *cobra.Command) {
 	cmd.Flags().String(keyBase64FlagName, "", "raw AES key as base64")
 	cmd.Flags().StringP(keyFlagName, "k", "", "read the AES key or Tink keyset from this file")
-	cmd.Flags().String("key-format", keyFormatAuto, "key file format (auto, raw, tink-json, tink-binary)")
+	cmd.Flags().String(keyFormatFlagName, keyFormatAuto, "key file format (auto, raw, tink-json, tink-binary)")
 	cmd.Flags().String("key-id", "", "decimal Tink key ID for OpenPGP")
 	if err := cmd.MarkFlagFilename(keyFlagName); err != nil {
 		panic(err)
@@ -110,7 +113,7 @@ func addKeyFlags(cmd *cobra.Command) {
 	addPasswordFlags(cmd)
 	cmd.MarkFlagsMutuallyExclusive(keyBase64FlagName, keyFlagName, passwordFlagName, "password-command", "password-env")
 	cmd.MarkFlagsOneRequired(keyBase64FlagName, keyFlagName, passwordFlagName, "password-command", "password-env")
-	registerAESValueCompletion(cmd, "key-format", func() []string { return append([]string{keyFormatAuto}, keyFormatNames()...) })
+	registerAESValueCompletion(cmd, keyFormatFlagName, func() []string { return append([]string{keyFormatAuto}, keyFormatNames()...) })
 }
 
 func addAESWireFlags(cmd *cobra.Command) {
@@ -145,7 +148,7 @@ func getAESInt(cmd *cobra.Command, name string) (int, error) {
 }
 
 func operationKeyFormat(cmd *cobra.Command) (string, error) {
-	return readerKeyFormatFlag(cmd, "key-format")
+	return readerKeyFormatFlag(cmd, keyFormatFlagName)
 }
 
 func validateAESFlagsBeforeIO(cmd *cobra.Command) error {
@@ -178,7 +181,7 @@ func validateAESFlagsBeforeIO(cmd *cobra.Command) error {
 }
 
 func validateAESFormatFlags(cmd *cobra.Command, wire, format string) error {
-	if cmd.Flags().Changed(keyBase64FlagName) && cmd.Flags().Changed("key-format") && format != keyFormatRaw {
+	if cmd.Flags().Changed(keyBase64FlagName) && cmd.Flags().Changed(keyFormatFlagName) && format != keyFormatRaw {
 		return fmt.Errorf("%w: --key-base64 is always raw; --key-format applies to --key", errAESWireFlag)
 	}
 	if cmd.Flags().Changed("key-id") && (cmd.Flags().Changed(keyBase64FlagName) || format == keyFormatRaw) {
@@ -206,6 +209,10 @@ func validateAESChunkFlag(cmd *cobra.Command, wire string) error {
 	if err != nil {
 		return err
 	}
+	return validateChunkSize(wire, value)
+}
+
+func validateChunkSize(wire, value string) error {
 	chunk, err := parseAESChunkSize(value)
 	if err != nil {
 		return err
