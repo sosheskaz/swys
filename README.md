@@ -9,7 +9,7 @@ resolve a name, exchange bytes, or prepare a local test identity.
 | Task                                                                | Command family           |
 | ------------------------------------------------------------------- | ------------------------ |
 | Connect or listen over TCP, TLS, or UDP                             | `swys net`               |
-| Resolve DNS, including DNS over TLS or HTTPS                        | `swys dns`               |
+| Resolve DNS, including DNS over TLS, HTTPS or QUIC                  | `swys dns`               |
 | Make HTTP requests or discover and call unary gRPC methods          | `swys http`, `swys grpc` |
 | Inspect, create, and verify certificates; work with asymmetric keys | `swys cert`              |
 | Encrypt/decrypt OpenPGP or Tink streams; manage AES keys            | `swys aes`               |
@@ -411,7 +411,19 @@ swys dns @1.1.1.1 example.com MX --select values
 ```
 
 The first lookup uses the system resolver. The second queries the named server
-directly; its address can also use `@tls://` or `@https://` for encrypted DNS.
+directly. The endpoint scheme selects the DNS protocol.
+
+| Endpoint and flags | Protocol | Default connection |
+|---|---|---|
+| `@tls://resolver.example` | DNS over TLS | TLS over TCP 853 |
+| `@https://resolver.example/dns-query --http 2` | DNS over HTTPS | HTTP/2 over TCP 443 |
+| `@https://resolver.example/dns-query --http 3` | DNS over HTTPS | HTTP/3 over QUIC on UDP 443 |
+| `@quic://resolver.example` | DNS over QUIC | Native QUIC on UDP 853 |
+
+Native DNS over QUIC uses ALPN `doq` and a dedicated stream for the DNS
+message. HTTP/3 uses ALPN `h3` and sends an HTTP POST to the provider's path.
+A server may support either or both. `--http fullauto` always keeps an HTTPS
+resolver on HTTPS. It never switches to native DNS over QUIC.
 
 For DNS over HTTPS, use `--http` to choose a version. For example, with a
 resolver that supports HTTP/3, replace the hostname and path below.

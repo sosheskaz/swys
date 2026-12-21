@@ -1,4 +1,4 @@
-// Package dnsquery resolves DNS queries through system, plaintext, TLS, and HTTPS transports.
+// Package dnsquery resolves DNS queries through system, plaintext, TLS, QUIC, and HTTPS transports.
 package dnsquery
 
 import (
@@ -41,6 +41,7 @@ const (
 	TransportUDP        Transport = "udp"
 	TransportTCP        Transport = "tcp"
 	TransportTLS        Transport = "tls"
+	TransportQUIC       Transport = "quic"
 	TransportHTTPS      Transport = "https"
 	dnsMessageMediaType           = "application/dns-message"
 )
@@ -163,7 +164,7 @@ func ParseEndpointWithDefaultPort(raw string, explicitPort *uint16, defaultPort 
 	if defaultPort == 0 {
 		defaultPort = 53
 	}
-	if transport == TransportTLS {
+	if transport == TransportTLS || transport == TransportQUIC {
 		defaultPort = 853
 	}
 	if transport == TransportHTTPS {
@@ -172,6 +173,10 @@ func ParseEndpointWithDefaultPort(raw string, explicitPort *uint16, defaultPort 
 	address, err := normalizeAddress(host, defaultPort, explicitPort)
 	if err != nil {
 		return Endpoint{}, err
+	}
+	// RFC 9250 §4.1.1 forbids DoQ on the conventional plaintext DNS port.
+	if transport == TransportQUIC && strings.HasSuffix(address, ":53") {
+		return Endpoint{}, fmt.Errorf("%w: DNS over QUIC cannot use port 53", ErrInvalidEndpoint)
 	}
 	if transport != TransportHTTPS {
 		parsed = nil
@@ -207,8 +212,12 @@ func parseEndpointURL(raw string) (Transport, string, *url.URL, error) {
 }
 
 func validTransport(transport Transport) bool {
-	return transport == TransportUDP || transport == TransportTCP ||
-		transport == TransportTLS || transport == TransportHTTPS
+	return transport == TransportUDP || transport == TransportTCP || transport.Encrypted()
+}
+
+// Encrypted reports whether the transport uses a TLS identity and trust policy.
+func (transport Transport) Encrypted() bool {
+	return transport == TransportTLS || transport == TransportHTTPS || transport == TransportQUIC
 }
 
 func validateEndpointURL(endpoint *url.URL, transport Transport) error {
@@ -336,7 +345,7 @@ func validateDirectRequest(r *Request) error {
 			return err
 		}
 	}
-	if r.Endpoint == nil || r.Endpoint.Transport == TransportUDP || r.Endpoint.Transport == TransportTCP {
+	if r.Endpoint == nil || !r.Endpoint.Transport.Encrypted() {
 		if r.TLSConfig != nil {
 			return ErrInvalidRequest
 		}
@@ -417,6 +426,10 @@ func queryDirect(ctx context.Context, r *Request, deps Dependencies) (directRepl
 	if request == nil {
 		return directReply{}, ErrInvalidRequest
 	}
+	if r.Endpoint != nil && r.Endpoint.Transport == TransportQUIC {
+		// The QUIC stream identifies the transaction (RFC 9250 §4.2.1).
+		request.ID = 0
+	}
 	var errs []error
 	for i, candidate := range candidates {
 		if candidate.err != nil {
@@ -485,6 +498,8 @@ func exchange(ctx context.Context, q *externalDNS.Msg, e Endpoint, r *Request, d
 	switch e.Transport {
 	case TransportTLS:
 		reply.message, err = exchangeTLS(ctx, q, e, r.TLSConfig)
+	case TransportQUIC:
+		reply.message, err = exchangeQUIC(ctx, q, e, r.TLSConfig)
 	case TransportHTTPS:
 		reply.message, reply.httpVersion, err = exchangeHTTPS(ctx, q, e, r, deps)
 	case TransportUDP, TransportTCP:
@@ -594,15 +609,10 @@ func exchangeTLS(ctx context.Context, q *externalDNS.Msg, e Endpoint, c *tls.Con
 		return nil, err
 	}
 	defer stopWatching()
-	if err := q.Pack(); err != nil {
-		return nil, fmt.Errorf("pack DNS-over-TLS query: %w", err)
+	frame, err := packDNSFrame(q, "TLS")
+	if err != nil {
+		return nil, err
 	}
-	if len(q.Data) > externalDNS.MaxMsgSize {
-		return nil, ErrInvalidRequest
-	}
-	frame := make([]byte, 2+len(q.Data))
-	binary.BigEndian.PutUint16(frame, uint16(len(q.Data))) //nolint:gosec // Length is bounded by DNS MaxMsgSize.
-	copy(frame[2:], q.Data)
 	if _, err = conn.Write(frame); err != nil {
 		return nil, contextError(ctx, err)
 	}
@@ -619,6 +629,19 @@ func exchangeTLS(ctx context.Context, q *externalDNS.Msg, e Endpoint, c *tls.Con
 		return nil, fmt.Errorf("unpack DNS-over-TLS response: %w", err)
 	}
 	return m, nil
+}
+
+func packDNSFrame(q *externalDNS.Msg, protocol string) ([]byte, error) {
+	if err := q.Pack(); err != nil {
+		return nil, fmt.Errorf("pack DNS-over-%s query: %w", protocol, err)
+	}
+	if len(q.Data) > externalDNS.MaxMsgSize {
+		return nil, ErrInvalidRequest
+	}
+	frame := make([]byte, 2+len(q.Data))
+	binary.BigEndian.PutUint16(frame, uint16(len(q.Data))) //nolint:gosec // Length is bounded by DNS MaxMsgSize.
+	copy(frame[2:], q.Data)
+	return frame, nil
 }
 
 func watchDNSConnectionContext(ctx context.Context, conn net.Conn) (func(), error) {
