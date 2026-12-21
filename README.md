@@ -288,9 +288,14 @@ The `http.http` setting selects the HTTP version for both `swys http` and
 (`"auto"`, `"fullauto"`, `"1.1"`, `"2"` or `"3"`).
 `SWYS_HTTP_HTTP` overrides the file, and `--http` overrides both. The built-in
 `auto` never tries QUIC. Opt in with `--http fullauto` to race HTTP/3 against
-HTTP/2 or HTTP/1.1 on direct HTTPS connections. This mode can query configured
-DNS servers directly for HTTPS records, which may bypass split DNS or VPN policy.
-It skips this extra query for IP addresses, matching `--resolve` rules,
+HTTP/2 or HTTP/1.1 on direct HTTPS connections. Both handshakes start together
+by default.
+
+In `fullauto`, use `--http3-dns-hint` to give QUIC a head start if an HTTPS
+record advertises HTTP/3. Save that preference with
+`swys config set http.http3-dns-hint true` or set `SWYS_HTTP_HTTP3_DNS_HINT=true`.
+This extra query goes directly to configured DNS servers and may bypass split
+DNS or VPN policy. SwYS skips it for IP addresses, matching `--resolve` rules,
 single-label names, and names ending in `.local` or `.localhost`.
 
 Use `global.format` or `SWYS_GLOBAL_FORMAT` to choose `text`, `plain` or

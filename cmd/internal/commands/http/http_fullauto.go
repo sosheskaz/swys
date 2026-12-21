@@ -88,7 +88,7 @@ func (t *fullAutoTransport) route(req *http.Request) (http.RoundTripper, error) 
 		ctx, cancel = context.WithTimeout(ctx, t.options.timeout)
 		defer cancel()
 	}
-	targets, hint, err := resolveFullAuto(ctx, host, port, t.prepared.resolver, dnsquery.DefaultDependencies())
+	targets, hint, err := resolveFullAuto(ctx, host, port, t.prepared.resolver, t.options.http3DNSHint, dnsquery.DefaultDependencies())
 	if err != nil {
 		return nil, err
 	}
@@ -133,34 +133,40 @@ func httpsOrigin(u *url.URL) (string, uint16, error) {
 type http3Hint string
 
 const (
-	hintSkipped http3Hint = "skipped"
-	hintLate    http3Hint = "late"
-	hintFailed  http3Hint = "query failed"
-	hintNone    http3Hint = "no matching h3"
-	hintHTTP3   http3Hint = "h3 (QUIC head start)"
+	hintDisabled http3Hint = "disabled"
+	hintSkipped  http3Hint = "skipped"
+	hintLate     http3Hint = "late"
+	hintFailed   http3Hint = "query failed"
+	hintNone     http3Hint = "no matching h3"
+	hintHTTP3    http3Hint = "h3 (QUIC head start)"
 )
 
-func resolveFullAuto(ctx context.Context, host string, port uint16, overrides httpResolver, deps dnsquery.Dependencies) ([]netip.AddrPort, http3Hint, error) {
+func resolveFullAuto(ctx context.Context, host string, port uint16, overrides httpResolver,
+	enableHint bool, deps dnsquery.Dependencies,
+) ([]netip.AddrPort, http3Hint, error) {
+	hint := hintDisabled
+	if enableHint {
+		hint = hintSkipped
+	}
 	if _, _, ok := overrides.Lookup(net.JoinHostPort(host, strconv.Itoa(int(port)))); ok {
-		return nil, hintSkipped, nil
+		return nil, hint, nil
 	}
 	if _, err := netip.ParseAddr(host); err == nil {
-		return nil, hintSkipped, nil
+		return nil, hint, nil
 	}
 
 	name := strings.TrimSuffix(host, ".")
 	var hints <-chan http3Hint
-	if strings.Contains(name, ".") && !strings.HasSuffix(name, ".localhost") && !strings.HasSuffix(name, ".local") {
+	if enableHint && strings.Contains(name, ".") && !strings.HasSuffix(name, ".localhost") && !strings.HasSuffix(name, ".local") {
 		var cancel context.CancelFunc
 		hints, cancel = lookupHTTP3Hint(ctx, host, port, deps)
 		defer cancel()
 	}
-	ips, err := deps.System.LookupNetIP(ctx, "ip", host)
+	ips, err := deps.System.LookupNetIP(httpLookupContext(ctx), "ip", host)
 	if err != nil {
 		return nil, "", fmt.Errorf("resolve HTTPS host: %w", err)
 	}
 	// Never wait for an optional record once addresses are ready.
-	hint := hintSkipped
 	if hints != nil {
 		select {
 		case hint = <-hints:
@@ -171,21 +177,12 @@ func resolveFullAuto(ctx context.Context, host string, port uint16, overrides ht
 	return httpTargets(ips, port), hint, nil
 }
 
-//nolint:contextcheck // A fresh context isolates resolver sockets from the request trace.
 func lookupHTTP3Hint(ctx context.Context, host string, port uint16, deps dnsquery.Dependencies) (<-chan http3Hint, context.CancelFunc) {
-	// The DNS dial must inherit cancellation and the setup budget, but
-	// inheriting httptrace would list the resolver as an HTTP endpoint.
-	var query context.Context
-	var cancel context.CancelFunc
-	if deadline, ok := ctx.Deadline(); ok {
-		query, cancel = context.WithDeadline(context.Background(), deadline)
-	} else {
-		query, cancel = context.WithCancel(context.Background())
-	}
-	stop := context.AfterFunc(ctx, cancel)
+	// Keep the advisory query out of both origin attempts and address lookup timing.
+	query, cancel := context.WithCancel(ctx)
 	result := make(chan http3Hint, 1)
 	go func() {
-		h3, err := dnsquery.AdvertisesHTTP3(query, host, port, deps)
+		h3, err := dnsquery.AdvertisesHTTP3(dnsLookupContext{query}, host, port, deps) //nolint:contextcheck // The wrapper preserves cancellation and deadlines.
 		switch {
 		case err != nil:
 			result <- hintFailed
@@ -195,7 +192,7 @@ func lookupHTTP3Hint(ctx context.Context, host string, port uint16, deps dnsquer
 			result <- hintNone
 		}
 	}()
-	return result, func() { stop(); cancel() }
+	return result, cancel
 }
 
 type routeDial func(context.Context) (*negotiatedRoute, error)

@@ -114,7 +114,7 @@ func TestFullAutoAdvisoryDNS(t *testing.T) {
 				return reply, nil
 			},
 		}
-		targets, hint, err := resolveFullAuto(t.Context(), "origin.test", 443, nil, deps)
+		targets, hint, err := resolveFullAuto(t.Context(), "origin.test", 443, nil, true, deps)
 		require.NoError(t, err)
 		assert.Equal(t, hintHTTP3, hint)
 		assert.Equal(t, []netip.AddrPort{netip.MustParseAddrPort("192.0.2.1:443")}, targets)
@@ -122,14 +122,14 @@ func TestFullAutoAdvisoryDNS(t *testing.T) {
 		deps.PlaintextExchange = func(_ context.Context, q *externalDNS.Msg, _ dnsquery.Transport, _ string) (*externalDNS.Msg, error) {
 			return dnsutil.SetReply(&externalDNS.Msg{MsgHeader: q.MsgHeader, Question: q.Question}), nil
 		}
-		_, hint, err = resolveFullAuto(t.Context(), "origin.test", 443, nil, deps)
+		_, hint, err = resolveFullAuto(t.Context(), "origin.test", 443, nil, true, deps)
 		require.NoError(t, err)
 		assert.Equal(t, hintNone, hint)
 
 		deps.PlaintextExchange = func(context.Context, *externalDNS.Msg, dnsquery.Transport, string) (*externalDNS.Msg, error) {
 			return nil, syscall.ECONNREFUSED
 		}
-		_, hint, err = resolveFullAuto(t.Context(), "origin.test", 443, nil, deps)
+		_, hint, err = resolveFullAuto(t.Context(), "origin.test", 443, nil, true, deps)
 		require.NoError(t, err)
 		assert.Equal(t, hintFailed, hint)
 
@@ -140,7 +140,7 @@ func TestFullAutoAdvisoryDNS(t *testing.T) {
 			return nil, ctx.Err()
 		}
 		start := time.Now()
-		_, hint, err = resolveFullAuto(t.Context(), "origin.test", 443, nil, deps)
+		_, hint, err = resolveFullAuto(t.Context(), "origin.test", 443, nil, true, deps)
 		require.NoError(t, err)
 		assert.Equal(t, hintLate, hint)
 		assert.Equal(t, time.Millisecond, time.Since(start))
@@ -150,7 +150,7 @@ func TestFullAutoAdvisoryDNS(t *testing.T) {
 		// A matching override must bypass both DNS paths.
 		overrides, err := netconn.ParseResolves([]string{"origin.test:443:192.0.2.1"})
 		require.NoError(t, err)
-		_, hint, err = resolveFullAuto(t.Context(), "origin.test", 443, overrides, dnsquery.Dependencies{})
+		_, hint, err = resolveFullAuto(t.Context(), "origin.test", 443, overrides, true, dnsquery.Dependencies{})
 		require.NoError(t, err)
 		assert.Equal(t, hintSkipped, hint)
 	})
@@ -233,7 +233,7 @@ func TestFullAutoHintDoesNotTraceResolverDial(t *testing.T) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://origin.test", http.NoBody)
 	require.NoError(t, err)
 	resp, err := trace.roundTrip(req, httpRoundTripperFunc(func(req *http.Request) (*http.Response, error) {
-		_, hint, err := resolveFullAuto(req.Context(), "origin.test", 443, nil, deps)
+		_, hint, err := resolveFullAuto(req.Context(), "origin.test", 443, nil, true, deps)
 		traceHTTP3Hint(req.Context(), hint)
 		return &http.Response{Body: http.NoBody}, err
 	}))
@@ -243,19 +243,23 @@ func TestFullAutoHintDoesNotTraceResolverDial(t *testing.T) {
 	require.Empty(t, trace.views()[0].Attempts, "the resolver is not an HTTP endpoint")
 }
 
-func TestFullAutoSkipsLocalNames(t *testing.T) {
+func TestFullAutoSkipsUnrequestedAndLocalHints(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		ips := []netip.Addr{netip.MustParseAddr("127.0.0.1")}
 		deps := dnsquery.Dependencies{
 			System: fullAutoResolver{ips: ips},
 			ConfiguredServers: func() ([]string, error) {
-				t.Error("unexpected direct query for local name")
+				t.Error("unexpected direct HTTPS query")
 				return nil, dnsquery.ErrNoConfiguredServer
 			},
 		}
+		targets, hint, err := resolveFullAuto(t.Context(), "origin.test", 443, nil, false, deps)
+		require.NoError(t, err)
+		assert.Equal(t, hintDisabled, hint)
+		assert.Equal(t, []netip.AddrPort{netip.MustParseAddrPort("127.0.0.1:443")}, targets)
 		for _, host := range []string{"printer", "printer.", "printer.local.", "printer.localhost", "localhost", "127.0.0.1", "::1"} {
-			_, hint, err := resolveFullAuto(t.Context(), host, 443, nil, deps)
+			_, hint, err = resolveFullAuto(t.Context(), host, 443, nil, true, deps)
 			require.NoError(t, err)
 			assert.Equal(t, hintSkipped, hint)
 		}

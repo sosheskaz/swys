@@ -66,16 +66,24 @@ winning connection when possible and races again for each new direct HTTPS
 origin on redirects. A request failure never triggers a retry on the other
 transport.
 
-While resolving a hostname, SwYS may also query the configured DNS servers
-directly for an HTTPS record. This can bypass split DNS or VPN policy. SwYS
+By default, both handshakes start together. Add **--http3-dns-hint** to query
+the configured DNS servers directly for an HTTPS record while resolving the
+hostname. This extra query can bypass split DNS or VPN policy. SwYS
 skips this extra query for IP addresses, matching **--resolve** rules,
 single-label names, and names ending in **.local** or **.localhost**.
 
 If a record advertises **h3** for the same host and port by the time addresses
 are ready, QUIC gets up to 100 ms to connect before TCP starts. A QUIC failure
-starts TCP immediately. Otherwise the handshakes start together. **--trace**
-reports whether the query was skipped, arrived too late, failed, found no
-matching advertisement, or gave QUIC a head start.
+starts TCP immediately. Use **--trace** to see whether SwYS queried DNS for
+a hint and whether QUIC got a head start.
+
+To enable hints whenever you use **fullauto**, save the setting.
+
+```sh
+swys config set http.http3-dns-hint true
+```
+
+Use **--http3-dns-hint=false** to disable the extra query for one invocation.
 
 With **fullauto** or **3**, if DNS returns both IPv6 and IPv4 addresses, SwYS
 tries the preferred family first and starts the other after at most 250 ms
