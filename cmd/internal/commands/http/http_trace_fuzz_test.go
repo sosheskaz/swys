@@ -25,7 +25,7 @@ const forgedFuzzHTTPTraceURL = "https://example.test/\n" +
 // it declares them. Re-derived here so a reordered or renamed field is a
 // failure rather than a silently accepted change.
 var fuzzHTTPTraceFields = []string{
-	"network", "address", "connection", "attempt", "dns", "connect",
+	"network", "address", "connection", "http3 hint", "attempt", "dns", "connect",
 	"first byte", "transfer", "total", "version", "cipher", "alpn", "verified", "handshake", "certificate",
 }
 

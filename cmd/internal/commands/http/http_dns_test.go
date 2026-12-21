@@ -41,14 +41,16 @@ func TestHTTPResolverDialsStayOutOfTrace(t *testing.T) {
 	require.NoError(t, err)
 	// The absolute single-label name avoids search suffixes and extra hint queries.
 	host := net.JoinHostPort("swys-trace-test.", port)
-	body, trace, err := executeRootStreams(t, "http", host, "--http", "3",
-		"--ca", identity.caCert, "--servername", "localhost", "--trace", "--timeout", "5s")
-	require.NoError(t, err, "trace: %s", trace)
-	assert.Equal(t, "HTTP/3.0", body)
-	assert.Regexp(t, `(?m)^\s*dns\s+\S+`, trace)
-	assert.NotContains(t, trace, dns)
-	assert.Contains(t, httpTraceLineContaining(trace, address), "selected")
-	assert.Equal(t, 1, strings.Count(trace, "attempt "), "trace: %s", trace)
+	for _, mode := range []string{"3", "fullauto"} {
+		body, trace, err := executeRootStreams(t, "http", host, "--http", mode,
+			"--ca", identity.caCert, "--servername", "localhost", "--trace", "--timeout", "5s")
+		require.NoError(t, err, "mode %s, trace: %s", mode, trace)
+		assert.Equal(t, "HTTP/3.0", body)
+		assert.Regexp(t, `(?m)^\s*dns\s+\S+`, trace)
+		assert.NotContains(t, trace, dns, "mode %s", mode)
+		assert.Regexp(t, `(?m)^\s*attempt\s+udp .*selected$`, trace)
+		assert.Equal(t, 1, strings.Count(trace, "udp "+address+","), "trace: %s", trace)
+	}
 }
 
 // Answer A queries with loopback and return an empty answer for AAAA.

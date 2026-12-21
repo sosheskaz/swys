@@ -14,6 +14,9 @@ import (
 func registerHTTPSettings(manager *settings.Manager, cmd *cobra.Command, options *httpOptions) {
 	manager.Register(cmd,
 		settings.Rule{Name: "http", Choices: httpVersions},
+		settings.Rule{Name: http3DNSHintFlag, Applicable: func(*cobra.Command) bool {
+			return options.httpVersion == httpVersionFullAuto
+		}},
 		settings.Rule{
 			Name: "stdin", Choices: []string{httpStdinAuto, httpStdinNever, httpStdinAlways},
 			Applicable: func(c *cobra.Command) bool { return !httpHasBodySource(c) },

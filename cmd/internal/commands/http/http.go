@@ -24,7 +24,9 @@ var httpGuideFiles embed.FS
 const (
 	httpRequestShape     = "http-request"
 	httpCommandName      = "http"
+	http3DNSHintFlag     = "http3-dns-hint"
 	httpVersionAuto      = "auto"
+	httpVersionFullAuto  = "fullauto"
 	httpVersion11        = "1.1"
 	httpVersion2         = "2"
 	httpVersion3         = "3"
@@ -45,7 +47,7 @@ const (
 	httpDataFlagName     = "data"
 )
 
-var httpVersions = []string{httpVersionAuto, httpVersion11, httpVersion2, httpVersion3}
+var httpVersions = []string{httpVersionAuto, httpVersionFullAuto, httpVersion11, httpVersion2, httpVersion3}
 
 type httpOptions struct {
 	httpVersion      string
@@ -67,6 +69,7 @@ type httpOptions struct {
 	requestTimeout   time.Duration
 	timeout          time.Duration
 	maxRedirects     int
+	http3DNSHint     bool
 	trace            bool
 	follow           bool
 	fail             bool
@@ -92,7 +95,10 @@ spelling is preserved. Body options include --data, --json, --input, form/file
 fields, and --stdin always.
 URLs without a scheme default to HTTPS. Use http:// for plain HTTP.
 Use --http to require a specific HTTP version on every request, including redirects.
-HTTP/3 is opt-in and requires a direct HTTPS connection over QUIC (UDP).
+For direct HTTPS, --http fullauto races QUIC (HTTP/3) against TCP/TLS
+(HTTP/2 or HTTP/1.1). Add --http3-dns-hint to query configured DNS servers
+for an HTTPS record and give advertised HTTP/3 a head start. The default
+auto uses TCP.
 Use --resolve HOST:PORT:ADDRESS[,ADDRESS] to override direct connection
 addresses without changing the URL host or TLS identity.
 Explicit methods other than GET and HEAD automatically read non-terminal stdin
@@ -165,6 +171,7 @@ func addHTTPCommandShape(cmd *cobra.Command) {
 func registerHTTPFlags(cmd *cobra.Command, options *httpOptions) {
 	flags := cmd.PersistentFlags()
 	flags.StringVar(&options.httpVersion, "http", httpVersionAuto, "HTTP version ("+strings.Join(httpVersions, ", ")+")")
+	flags.BoolVar(&options.http3DNSHint, http3DNSHintFlag, false, "query DNS directly for an HTTPS record to prefer HTTP/3 in fullauto")
 	flags.StringP("method", "X", http.MethodGet, "HTTP request method")
 	mustRegisterHTTPCompletion(cmd, "method", completeHTTPMethod)
 	flags.StringArrayVarP(&options.headers, "header", "H", nil, "request header (Name: value); repeatable")

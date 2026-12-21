@@ -279,6 +279,7 @@ func TestHTTP3ConnectTimeoutDoesNotFallBackToTCP(t *testing.T) {
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 	assert.Empty(t, stdout)
 	assert.Contains(t, httpTraceLineContaining(stderr, address), "udp")
+	assert.Regexp(t, `(?m)^\s*handshake\s+\S+`, stderr)
 	assert.NotContains(t, stderr, "tcp")
 }
 

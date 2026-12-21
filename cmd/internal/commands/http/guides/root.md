@@ -51,6 +51,44 @@ Use **--http 3** to require HTTP/3 over QUIC. This needs a direct HTTPS connecti
 swys rest --http 3 https://example.com --select response --trace
 ```
 
+## Negotiate across QUIC and TCP
+
+Use **--http fullauto** to try HTTP/3 alongside HTTP/2 and HTTP/1.1 on direct
+HTTPS connections. Cleartext and proxied requests keep the **auto** behavior.
+
+```sh
+swys rest --http fullauto https://example.com --select response --trace
+```
+
+SwYS sends the request on the first connection to complete its TLS handshake.
+Each handshake can present a configured client certificate. SwYS reuses the
+winning connection when possible and races again for each new direct HTTPS
+origin on redirects. A request failure never triggers a retry on the other
+transport.
+
+By default, both handshakes start together. Add **--http3-dns-hint** to query
+the configured DNS servers directly for an HTTPS record while resolving the
+hostname. This extra query can bypass split DNS or VPN policy. SwYS
+skips this extra query for IP addresses, matching **--resolve** rules,
+single-label names, and names ending in **.local** or **.localhost**.
+
+If a record advertises **h3** for the same host and port by the time addresses
+are ready, QUIC gets up to 100 ms to connect before TCP starts. A QUIC failure
+starts TCP immediately. Use **--trace** to see whether SwYS queried DNS for
+a hint and whether QUIC got a head start.
+
+To enable hints whenever you use **fullauto**, save the setting.
+
+```sh
+swys config set http.http3-dns-hint true
+```
+
+Use **--http3-dns-hint=false** to disable the extra query for one invocation.
+
+With **fullauto** or **3**, if DNS returns both IPv6 and IPv4 addresses, SwYS
+tries the preferred family first and starts the other after at most 250 ms
+if needed. Explicit **--resolve** addresses are tried in the order given.
+
 ## Send a body
 
 An explicit body implies POST unless --method (-X) selects another method. Body selection includes --data (even an empty value), --json (-j), --input (-i), form/file fields, and --stdin always. The --stdin auto or never policy alone leaves a bare request as GET.

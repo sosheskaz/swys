@@ -72,6 +72,13 @@ func newHTTPRoutes(options *httpOptions, prepared *httpPreparedRequest) (http.Ro
 	transport := newHTTPTransport(options, prepared.tlsConfig, prepared.resolver)
 	transport.DisableCompression = disableCompression
 	routes := netconn.WithEnvironmentProxy(transport)
+	if options.httpVersion == httpVersionFullAuto {
+		full := &fullAutoTransport{
+			fallback: routes, options: options, prepared: prepared, disableCompression: disableCompression,
+			direct: make(map[string]*negotiatedRoute),
+		}
+		return full, full.Close, nil
+	}
 	return routes, func() error {
 		routes.CloseIdleConnections()
 		return nil
