@@ -19,6 +19,7 @@ import (
 	"github.com/sosheskaz/swys/cmd/internal/cli/certinput"
 	"github.com/sosheskaz/swys/cmd/internal/cli/commandio"
 	"github.com/sosheskaz/swys/cmd/internal/cli/help"
+	"github.com/sosheskaz/swys/cmd/internal/cli/httpflags"
 	"github.com/sosheskaz/swys/cmd/internal/cli/tlsconfig"
 )
 
@@ -68,7 +69,7 @@ type options struct {
 	// tlsConfig is the dialed configuration, kept so diagnostics can report tolerated verification failures.
 	tlsConfig                                        *tls.Config
 	stream, protoset, list, describe, template       string
-	data, stdin, format                              string
+	data, stdin, format, httpMode                    string
 	ca, cert, key, serverName                        string
 	headers, resolves                                []string
 	connectTimeout, timeout, wait, reflectionTimeout time.Duration
@@ -139,6 +140,7 @@ func newCommand(lifecycle *commandio.Lifecycle) (*cobra.Command, *options) {
 	commandio.AddShape(command, "network")
 	commandio.AddInputEncodingFlag(command)
 	commandio.AddOutputEncodingFlag(command)
+	httpflags.Register(command, &settings.httpMode)
 	flags := command.Flags()
 	flags.StringVar(&settings.protoset, flagProtoset, "", "binary protobuf FileDescriptorSet path")
 	flags.BoolVar(&settings.reflectSchema, flagReflect, false, "use server reflection to validate the method and request")

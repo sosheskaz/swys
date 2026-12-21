@@ -2,6 +2,7 @@ package config
 
 // CRPC holds defaults for Connect RPC discovery and invocation.
 type CRPC struct {
+	HTTP              *string `toml:"http"`
 	ReflectionTimeout *string `toml:"reflection-timeout"`
 	Wait              *string `toml:"wait"`
 	Stdin             *string `toml:"stdin"`

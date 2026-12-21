@@ -17,8 +17,28 @@ swys crpc https://demo.connectrpc.com connectrpc.eliza.v1.ElizaService/Say -d '{
 ```
 
 Schemeless addresses use HTTPS. Use http:// explicitly for cleartext local
-services. HTTPS negotiates HTTP/2 when available; unary calls also work with
-HTTP/1.1 servers. Server and client streaming also support HTTP/1.1. Redirects are not followed and calls are not retried.
+services. SwYS does not follow redirects or retry calls.
+
+## Select an HTTP version
+
+By default, **--http auto** negotiates HTTP/2 or HTTP/1.1 over HTTPS.
+Cleartext calls use HTTP/1.1 except for bidirectional streaming and reflection,
+which require HTTP/2 or HTTP/3 and use HTTP/2 directly on cleartext connections.
+
+Use **--http 1.1**, **--http 2**, or **--http 3** to require that version for
+both reflection and the call. HTTP/3 requires direct HTTPS over QUIC. For a
+service that accepts cleartext HTTP/2 on localhost, try
+
+```sh
+swys crpc http://localhost:8080/example.v1.EchoService/Echo --http 2 -d '{}'
+```
+
+With **--http fullauto**, direct HTTPS races QUIC and TCP handshakes, then
+sends the RPC over the winner. Both handshakes can present a client certificate.
+Reflection and invocation negotiate separately. A server can accept HTTP/3
+and still reject a particular RPC. SwYS reports the error without replaying
+the call. Proxied requests stay on TCP. Use **network.http** for a shared
+default or **crpc.http** to override it for Connect RPC.
 
 ## Work with files and pipelines
 
@@ -62,9 +82,7 @@ line. Blank input lines are ignored, CRLF is accepted, and the last message
 need not end with a newline. -d supplies exactly one message even when its
 JSON spans lines. An empty client or bidi input sends zero messages.
 
-Bidirectional streaming requires HTTP/2. HTTPS negotiates it; explicit http://
-uses cleartext HTTP/2 automatically for bidi calls. Other cleartext calls use
-HTTP/1.1. Sending finishes at input EOF while responses continue. The server's
+Sending finishes at input EOF while responses continue. The server's
 final status ends the call even if input remains open. Responses already
 written by a server or bidi stream remain on stdout if a later message or
 final status fails; stderr and the exit status report the error. Client streams
@@ -108,8 +126,8 @@ swys crpc demo.connectrpc.com connectrpc.eliza.v1.ElizaService/Say --reflect -d 
 swys crpc http://localhost:8080/example.v1.Events/Watch --protoset api.protoset -d '{"topic":"deployments"}'
 ```
 
-Reflection uses the Connect protocol, like calls, and requires HTTP/2, using
-cleartext HTTP/2 for http://. It queries the standard reflection service v1,
+Reflection uses the Connect protocol, like calls. It queries the standard
+reflection service v1,
 and retries once with v1alpha when v1 reports Unimplemented in the reflection
 reply or the stream status. A symbol lookup fetches the requested symbol and
 its imports. Connect-Go servers accept these requests. For gRPC-only servers,
@@ -159,8 +177,10 @@ also complete schema symbols. See swys help completion for shell setup.
 
 Completion uses --protoset when supplied; otherwise it queries reflection with
 a hard two-second cap and honors shorter connection/reflection timeouts. It
-reuses TLS, header, and address-override flags, but never invokes application
-methods, reads stdin or FIFOs, or writes output files. It suggests schema names
+reuses TLS, header, and address-override flags. Remote completion honors
+--http and the configured HTTP version, so pressing Tab can open a QUIC
+connection. It never invokes application methods, reads stdin or FIFOs, or
+writes output files. It suggests schema names
 or contacts the server only when the command would accept the line with a valid
 value in place of the word being completed. Unavailable reflection returns no
 suggestions. It does not crawl all service schemas or persist them.
@@ -194,7 +214,7 @@ roots. Service trust overrides and client certificates apply only to the service
 The response JSON goes to stdout. Raw C1 and bidirectional formatting
 controls in its strings are written as \u escapes, so the decoded JSON is
 unchanged. -v/--verbose writes RPC status, response metadata, and transport
-details to stderr. RPC and protocol failures exit nonzero. Request validation
+details to stderr separately for reflection and the call. RPC and protocol failures exit nonzero. Request validation
 and unary failures preserve existing output files.
 
 A streaming call opens -o when the first response is ready and writes each

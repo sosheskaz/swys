@@ -30,7 +30,20 @@ import (
 
 func TestCRPCBidiReceivesBeforeInputEOF(t *testing.T) {
 	t.Parallel()
-	server := streamingServer(t, "bidi", false)
+	t.Run("cleartext HTTP/2", func(t *testing.T) {
+		t.Parallel()
+		server := streamingServer(t, "bidi", false)
+		assertBidiBeforeEOF(t, server.URL)
+	})
+	t.Run("HTTP/3", func(t *testing.T) {
+		t.Parallel()
+		url, ca := serveHTTP3(t, streamingHandler(t, "bidi", "HTTP/3.0"))
+		assertBidiBeforeEOF(t, url, "--ca", ca, "--http", "3")
+	})
+}
+
+func assertBidiBeforeEOF(t *testing.T, url string, flags ...string) {
+	t.Helper()
 	input, send := io.Pipe()
 	t.Cleanup(func() { assert.NoError(t, input.Close()); assert.NoError(t, send.Close()) })
 	output := &messageOutput{messages: make(chan string, 1)}
@@ -40,16 +53,23 @@ func TestCRPCBidiReceivesBeforeInputEOF(t *testing.T) {
 	root.SetContext(ctx)
 	finished := make(chan error, 1)
 	go func() {
-		finished <- testcmd.Run(t, root, input, output, io.Discard, "crpc", server.URL+echoMethod, "--stream", "bidi")
+		args := append([]string{"crpc", url + echoMethod, "--stream", "bidi"}, flags...)
+		finished <- testcmd.Run(t, root, input, output, io.Discard, args...)
 	}()
-	_, err := io.WriteString(send, "{\"text\":\"first\"}\n")
-	require.NoError(t, err)
+	written := make(chan error, 1)
+	go func() {
+		_, err := io.WriteString(send, "{\"text\":\"first\"}\n")
+		written <- err
+	}()
 	select {
+	case err := <-finished:
+		t.Fatalf("call finished before input EOF: %v", err)
 	case message := <-output.messages:
 		assert.JSONEq(t, `{"text":"first"}`, message)
 	case <-ctx.Done():
 		t.Fatal("response did not arrive while request input remained open")
 	}
+	require.NoError(t, <-written)
 	require.NoError(t, send.Close())
 	require.NoError(t, <-finished)
 }

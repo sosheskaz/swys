@@ -28,15 +28,15 @@ func safeError(err error) error {
 	return &diagnosticError{cause: err}
 }
 
-func writeDiagnostics(ctx context.Context, output io.Writer, call *connect.CallInfo, callErr error, config *tls.Config) error {
+func writeDiagnostics(ctx context.Context, output io.Writer, operation string, call *connect.CallInfo, callErr error, config *tls.Config) error {
 	var buffer strings.Builder
 	status := "OK"
 	if callErr != nil {
 		status = textdisplay.Escape(callErr.Error())
 	}
-	fmt.Fprintf(&buffer, "Connect status: %s\n", status)
+	fmt.Fprintf(&buffer, "%s status: %s\n", operation, status)
 	if info, exists := connecthttp.ClientInfoForContext(ctx); exists {
-		fmt.Fprintf(&buffer, "Connect transport: %s", textdisplay.Escape(info.ResponseProto()))
+		fmt.Fprintf(&buffer, "%s transport: %s", operation, textdisplay.Escape(info.ResponseProto()))
 		if state := info.TLS(); state != nil {
 			requestURL := info.RequestURL()
 			fmt.Fprintf(&buffer, "; %s; cipher=%s; server name=%s; verified=%s",
@@ -58,7 +58,7 @@ func writeDiagnostics(ctx context.Context, output io.Writer, call *connect.CallI
 		slices.Sort(names)
 		for _, name := range names {
 			for _, value := range section.header.Values(name) {
-				fmt.Fprintf(&buffer, "Connect %s: %s: %s\n", section.name, textdisplay.Escape(name), textdisplay.Escape(value))
+				fmt.Fprintf(&buffer, "%s %s: %s: %s\n", operation, section.name, textdisplay.Escape(name), textdisplay.Escape(value))
 			}
 		}
 	}

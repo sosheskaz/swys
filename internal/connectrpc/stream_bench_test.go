@@ -47,8 +47,15 @@ func BenchmarkStreamJSONLines(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	client := connectrpc.NewClient(endpoint, connectrpc.Options{MaxMessageSize: 8192})
-	b.Cleanup(client.Close)
+	client, err := connectrpc.NewClient(b.Context(), endpoint, connectrpc.Options{MaxMessageSize: 8192})
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.Cleanup(func() {
+		if err := client.Close(); err != nil {
+			b.Error(err)
+		}
+	})
 	line := `{"text":"` + strings.Repeat("x", 4096-len("{\"text\":\"\"}\n")) + "\"}\n"
 	for _, size := range []int{4096, 1 << 20, 64 << 20} {
 		b.Run(fmt.Sprintf("%dKiB", size/1024), func(b *testing.B) {
