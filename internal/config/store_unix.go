@@ -17,27 +17,6 @@ import (
 
 const readFlags = unix.O_NONBLOCK | unix.O_NOCTTY
 
-// The directory inode survives replacement and is shared by symlink aliases.
-func openLock(target string) (*os.File, error) {
-	dir := filepath.Dir(target)
-	f, err := os.OpenFile(dir, os.O_RDONLY|unix.O_DIRECTORY, 0) //nolint:gosec // lock the resolved target's parent
-	if err != nil {
-		return nil, fmt.Errorf("open directory: %w", err)
-	}
-	return f, nil
-}
-
-func tryLock(lock *os.File) (bool, error) {
-	err := unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB)
-	if errors.Is(err, unix.EWOULDBLOCK) || errors.Is(err, unix.EINTR) {
-		return false, nil
-	}
-	if err != nil {
-		return false, fmt.Errorf("lock directory: %w", err)
-	}
-	return true, nil
-}
-
 var (
 	errConfigLinks       = errors.New("cannot replace a configuration with multiple hard links")
 	errConfigPermissions = errors.New("cannot preserve configuration ownership or special permission bits")
@@ -107,7 +86,7 @@ func replaceFile(staged, target string, create bool) (bool, error) {
 	} else if err := os.Rename(staged, target); err != nil {
 		return false, fmt.Errorf("replace configuration: %w", err)
 	}
-	dir, err := openLock(target)
+	dir, err := os.OpenFile(filepath.Dir(target), os.O_RDONLY|unix.O_DIRECTORY, 0)
 	if err != nil {
 		return true, errors.Join(cleanup, err)
 	}

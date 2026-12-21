@@ -13,19 +13,35 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-const readFlags = 0
+const (
+	readFlags    = 0
+	lockFileName = ".swys-config.lock"
+)
+
+func reservedLock(name string) bool {
+	return strings.EqualFold(strings.TrimRight(name, ". "), lockFileName)
+}
 
 // A stable sidecar keeps later writers on the same lock after replacement.
 // Never unlink it, since a waiter may already have opened it.
 func openLock(target string) (*os.File, error) {
-	const lockName = ".swys-config.lock"
-	if strings.EqualFold(strings.TrimRight(filepath.Base(target), ". "), lockName) {
+	if reservedLock(filepath.Base(target)) {
 		return nil, fmt.Errorf("reserved lock path %s: %w", target, fs.ErrInvalid)
 	}
-	dir := filepath.Dir(target)
-	file, err := os.OpenFile(filepath.Join(dir, lockName), os.O_CREATE|os.O_RDWR, 0o600) //nolint:gosec // lock next to the chosen configuration
+	name := filepath.Join(filepath.Dir(target), lockFileName)
+	ptr, err := windows.UTF16PtrFromString(name)
+	if err != nil {
+		return nil, fmt.Errorf("encode lock path: %w", err)
+	}
+	// Keep the directory entry stable and never create a dangling link's target.
+	handle, err := windows.CreateFile(ptr, windows.GENERIC_READ|windows.GENERIC_WRITE,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, nil, windows.OPEN_ALWAYS, windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
 	if err != nil {
 		return nil, fmt.Errorf("open lock file: %w", err)
+	}
+	file := os.NewFile(uintptr(handle), name)
+	if err := checkLock(file); err != nil {
+		return nil, errors.Join(err, file.Close())
 	}
 	return file, nil
 }
@@ -89,4 +105,11 @@ func replaceFile(staged, target string, create bool) (bool, error) {
 		return false, fmt.Errorf("replace configuration: %w", err)
 	}
 	return true, nil
+}
+
+// Windows os.FileInfo does not expose a Unix metadata change time.
+func sameMetadata(_, _ fs.FileInfo) bool { return true }
+
+func privateLock(info fs.FileInfo) bool {
+	return info.Mode().IsRegular() && info.Size() == 0
 }

@@ -99,6 +99,9 @@ func Update(ctx context.Context, path string, create bool, edit func([]byte) ([]
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("begin configuration edit: %w", err)
 	}
+	if reservedLock(filepath.Base(path)) {
+		return fmt.Errorf("reserved lock path %s: %w", path, fs.ErrInvalid)
+	}
 	if create {
 		dir, _ := filepath.Split(path)
 		if dir != "" {
@@ -107,15 +110,15 @@ func Update(ctx context.Context, path string, create bool, edit func([]byte) ([]
 			}
 		}
 	}
-	target, err := resolveTarget(path)
+	target, err := resolveTarget(path, create)
 	if err != nil {
 		return err
 	}
-	lock, err := lockDirectory(ctx, target)
+	lock, err := lockTarget(ctx, target)
 	if err != nil {
 		return fmt.Errorf("lock configuration %s: %w", target, err)
 	}
-	committed, updateErr := updateLocked(ctx, path, target, create, edit)
+	committed, updateErr := updateLocked(ctx, lock, path, target, create, edit)
 	err = errors.Join(updateErr, lock.Close())
 	if err != nil && committed {
 		return errors.Join(ErrCommitted, err)
@@ -123,10 +126,10 @@ func Update(ctx context.Context, path string, create bool, edit func([]byte) ([]
 	return err
 }
 
-func resolveTarget(path string) (string, error) {
+func resolveTarget(path string, create bool) (string, error) {
 	// Check the link itself first. Another writer may install a missing
 	// file before we acquire the lock, so resolve its parent in that case.
-	if _, err := os.Lstat(path); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := os.Lstat(path); !create || !errors.Is(err, fs.ErrNotExist) {
 		if err != nil {
 			return "", fmt.Errorf("inspect configuration: %w", err)
 		}
@@ -147,7 +150,7 @@ func resolveTarget(path string) (string, error) {
 	return filepath.Join(resolved, name), nil
 }
 
-func lockDirectory(ctx context.Context, target string) (*os.File, error) {
+func lockTarget(ctx context.Context, target string) (*os.File, error) {
 	lock, err := openLock(target)
 	if err != nil {
 		return nil, err
@@ -161,6 +164,9 @@ func lockDirectory(ctx context.Context, target string) (*os.File, error) {
 			return nil, errors.Join(lockErr, lock.Close())
 		}
 		if ok {
+			if err := checkLock(lock); err != nil {
+				return nil, errors.Join(err, lock.Close())
+			}
 			return lock, nil
 		}
 		select {
@@ -171,8 +177,8 @@ func lockDirectory(ctx context.Context, target string) (*os.File, error) {
 	}
 }
 
-func updateLocked(ctx context.Context, path, target string, create bool, edit func([]byte) ([]byte, error)) (bool, error) {
-	resolved, err := resolveTarget(path)
+func updateLocked(ctx context.Context, lock *os.File, path, target string, create bool, edit func([]byte) ([]byte, error)) (bool, error) {
+	resolved, err := resolveTarget(path, create)
 	if err != nil || resolved != target {
 		return false, errors.Join(ErrConflict, err)
 	}
@@ -195,19 +201,22 @@ func updateLocked(ctx context.Context, path, target string, create bool, edit fu
 	if err != nil {
 		return false, fmt.Errorf("create staging file: %w", err)
 	}
-	committed, updateErr := writeStage(ctx, tmp, path, target, old, linkInfo, data)
+	committed, updateErr := writeStage(ctx, lock, tmp, path, target, old, linkInfo, data)
 	if !committed {
 		return false, errors.Join(updateErr, os.Remove(tmp.Name()))
 	}
 	return true, updateErr
 }
 
-func writeStage(ctx context.Context, tmp *os.File, path, target string, old snapshot, linkInfo fs.FileInfo, data []byte) (bool, error) {
+func writeStage(ctx context.Context, lock, tmp *os.File, path, target string, old snapshot, linkInfo fs.FileInfo, data []byte) (bool, error) {
 	if err := finishStage(tmp, target, old.info, data); err != nil {
 		return false, fmt.Errorf("finalize configuration permissions and data: %w", err)
 	}
 	if err := old.check(path, target, linkInfo); err != nil {
 		return false, fmt.Errorf("%s: %w", path, err)
+	}
+	if err := checkLock(lock); err != nil {
+		return false, err
 	}
 	if err := ctx.Err(); err != nil {
 		return false, fmt.Errorf("before configuration commit: %w", err)
@@ -224,7 +233,7 @@ func (old snapshot) check(path, target string, linkInfo fs.FileInfo) error {
 			return errors.Join(ErrConflict, err)
 		}
 	}
-	resolved, err := resolveTarget(path)
+	resolved, err := resolveTarget(path, old.info == nil)
 	if err != nil || resolved != target {
 		return errors.Join(ErrConflict, err)
 	}
@@ -239,7 +248,8 @@ func (old snapshot) check(path, target string, linkInfo fs.FileInfo) error {
 }
 
 func unchanged(before, after fs.FileInfo) bool {
-	return os.SameFile(before, after) && before.Mode() == after.Mode() && before.ModTime().Equal(after.ModTime())
+	return os.SameFile(before, after) && before.Mode() == after.Mode() && before.ModTime().Equal(after.ModTime()) &&
+		sameMetadata(before, after)
 }
 
 func writeAndClose(tmp *os.File, data []byte) error {
@@ -248,4 +258,18 @@ func writeAndClose(tmp *os.File, data []byte) error {
 		err = tmp.Sync()
 	}
 	return errors.Join(err, tmp.Close())
+}
+
+// A replacement while waiting or editing would let a second writer bypass
+// the held lock. Reject that transaction without touching the target.
+func checkLock(lock *os.File) error {
+	opened, err := lock.Stat()
+	if err != nil {
+		return fmt.Errorf("inspect open configuration lock: %w", err)
+	}
+	current, err := os.Lstat(lock.Name())
+	if err != nil || !privateLock(opened) || !current.Mode().IsRegular() || !os.SameFile(opened, current) {
+		return fmt.Errorf("configuration lock %s: %w", lock.Name(), errors.Join(ErrConflict, err))
+	}
+	return nil
 }
