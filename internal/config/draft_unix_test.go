@@ -39,18 +39,19 @@ func TestEditDraftRejectsLinksAndPipes(t *testing.T) {
 }
 
 func TestEditDraftTempParentPermissions(t *testing.T) {
-	for _, sticky := range []bool{false, true} {
-		name := "nonsticky"
-		if sticky {
-			name = "sticky"
-		}
-		t.Run(name, func(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		mode  os.FileMode
+		allow bool
+	}{
+		{"private", 0o700, true},
+		{"group writable", 0o775, false},
+		{"world writable", 0o777, false},
+		{"sticky", 0o777 | os.ModeSticky, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			parent := t.TempDir()
-			mode := os.FileMode(0o777)
-			if sticky {
-				mode |= os.ModeSticky
-			}
-			require.NoError(t, os.Chmod(parent, mode))
+			require.NoError(t, os.Chmod(parent, tc.mode))
 			t.Setenv("TMPDIR", parent)
 			path := filepath.Join(t.TempDir(), "config.toml")
 			started := false
@@ -58,11 +59,13 @@ func TestEditDraftTempParentPermissions(t *testing.T) {
 				started = true
 				return nil
 			}, func([]byte) error { return nil })
-			if sticky {
+			if tc.allow {
 				require.NoError(t, err)
 				require.True(t, started)
 			} else {
 				require.ErrorIs(t, err, securefile.ErrNotOwnerOnly)
+				require.ErrorContains(t, err, "TMPDIR")
+				require.ErrorContains(t, err, "0700")
 				require.False(t, started)
 			}
 		})

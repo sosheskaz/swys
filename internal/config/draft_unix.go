@@ -20,8 +20,13 @@ func newDraftDir(parent string) (string, error) {
 	stat, ok := info.Sys().(*syscall.Stat_t)
 	// A writable directory without the sticky bit lets another account
 	// rename our draft directory, even though its contents are private.
-	if !ok || (stat.Uid != 0 && int(stat.Uid) != os.Geteuid()) || (info.Mode()&0o022 != 0 && info.Mode()&os.ModeSticky == 0) {
-		return "", fmt.Errorf("temporary directory %s permits replacing private drafts: %w", parent, securefile.ErrNotOwnerOnly)
+	const remedy = "set TMPDIR to a directory you own with mode 0700"
+	if !ok || (stat.Uid != 0 && int(stat.Uid) != os.Geteuid()) {
+		return "", fmt.Errorf("%w: %s must be owned by you or root, %s", securefile.ErrNotOwnerOnly, parent, remedy)
+	}
+	if info.Mode()&0o022 != 0 && info.Mode()&os.ModeSticky == 0 {
+		return "", fmt.Errorf("%w: %s (mode %04o) is group- or world-writable without the sticky bit, %s",
+			securefile.ErrNotOwnerOnly, parent, info.Mode().Perm(), remedy)
 	}
 	dir, err := os.MkdirTemp(parent, "swys-edit-")
 	if err != nil {

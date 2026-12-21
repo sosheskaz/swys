@@ -15,6 +15,10 @@ swys --config ./demo.toml config edit
 
 ## Save or repair a file
 
+On Unix, if SwYS rejects a group- or world-writable temporary directory
+without the sticky bit (including mode 0775), set **TMPDIR** to a directory
+you own with mode 0700.
+
 A missing file starts with an empty draft. You can also edit a broken file.
 Save the draft and exit the editor. SwYS checks the complete draft without
 applying environment overrides, then atomically replaces the file if it
