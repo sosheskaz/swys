@@ -111,10 +111,12 @@ func Update(ctx context.Context, path string, create bool, edit func([]byte) ([]
 // the resolved target only after a final check for external edits. A dangling
 // symlink is never replaced or used to create a file at an unexpected path.
 func (w Writer) Update(ctx context.Context, path string, create bool, edit func([]byte) ([]byte, error)) error {
-	return w.update(ctx, path, create, true, edit)
+	return w.update(ctx, path, create, true, func(old snapshot) ([]byte, error) {
+		return edit(bytes.Clone(old.data))
+	})
 }
 
-func (w Writer) update(ctx context.Context, path string, create, lockEarly bool, edit func([]byte) ([]byte, error)) error {
+func (w Writer) update(ctx context.Context, path string, create, lockEarly bool, edit func(snapshot) ([]byte, error)) error {
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("begin configuration edit: %w", err)
 	}
@@ -253,7 +255,7 @@ func (w Writer) lockTarget(ctx context.Context, target string) (*os.File, error)
 	}
 }
 
-func (tx *transaction) run(ctx context.Context, edit func([]byte) ([]byte, error)) (bool, error) {
+func (tx *transaction) run(ctx context.Context, edit func(snapshot) ([]byte, error)) (bool, error) {
 	resolved, err := resolveTarget(tx.path, tx.create)
 	if err != nil || resolved != tx.target {
 		return false, errors.Join(ErrConflict, err)
@@ -266,7 +268,7 @@ func (tx *transaction) run(ctx context.Context, edit func([]byte) ([]byte, error
 	if err != nil && (!tx.create || !errors.Is(err, fs.ErrNotExist)) {
 		return false, err
 	}
-	data, err := edit(bytes.Clone(old.data))
+	data, err := edit(old)
 	if err != nil || bytes.Equal(data, old.data) {
 		return false, err
 	}

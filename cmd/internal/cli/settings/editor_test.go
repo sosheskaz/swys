@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sosheskaz/swys/cmd/internal/cli/interrupt"
+	"github.com/sosheskaz/swys/internal/config"
 )
 
 func TestInterruptedEditReportsRecoveryPath(t *testing.T) {
@@ -27,15 +28,16 @@ func TestInterruptedEditReportsRecoveryPath(t *testing.T) {
 	c.Flags().Bool("lock", true, "")
 	require.NoError(t, c.Flags().Set("lock", "true"))
 	var draft string
-	err := NewManager().Edit(c, func(name string) error {
+	err := NewManager().Edit(c, config.Editor{Run: func(name string) error {
 		draft = name
 		t.Cleanup(func() { require.NoError(t, os.RemoveAll(filepath.Dir(name))) })
 		require.NoError(t, os.WriteFile(name, []byte("http.timeout='1s'"), 0o600))
 		cancel(interrupt.NewError(os.Interrupt))
 		return ctx.Err()
-	})
+	}})
 	require.ErrorIs(t, err, context.Canceled)
 	require.NoFileExists(t, target)
 	require.FileExists(t, draft)
 	require.Contains(t, diagnostics.String(), draft)
+	require.Contains(t, diagnostics.String(), "config edit --resume ")
 }
