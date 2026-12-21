@@ -23,20 +23,18 @@ func (function httpRoundTripperFunc) RoundTrip(request *http.Request) (*http.Res
 }
 
 func executeHTTPRequest(cmd *cobra.Command, options *httpOptions, prepared *httpPreparedRequest) error {
-	if prepared == nil || prepared.request == nil {
+	if prepared == nil || prepared.request == nil || prepared.body == nil {
 		return fmt.Errorf("%w: request was not prepared", ErrInvalidFlags)
 	}
 
-	transport := newHTTPTransport(options, prepared.tlsConfig, prepared.resolver)
-
 	request := prepared.request
 	defer prepared.cancel()
-	// An explicitly empty field opts out, while net/http otherwise treats it as absent.
-	transport.DisableCompression = len(request.Header.Values("Accept-Encoding")) != 0
-	routes := netconn.WithEnvironmentProxy(transport)
-	defer routes.CloseIdleConnections()
+	routes, closeRoutes, err := newHTTPRoutes(options, prepared)
+	if err != nil {
+		return errors.Join(err, prepared.body.Close())
+	}
 	stopBodyClose := closeHTTPBodyOnCancellation(request.Context(), prepared.body)
-	roundTripper, trace := httpTracingTransport(routes, transport.TLSClientConfig, options.trace)
+	roundTripper, trace := httpTracingTransport(routes, prepared.tlsConfig, options.trace)
 
 	response, requestErr := doHTTPWithRedirects(request, roundTripper, options)
 	pendingErr := httpPendingError(options, response, requestErr)
@@ -46,11 +44,7 @@ func executeHTTPRequest(cmd *cobra.Command, options *httpOptions, prepared *http
 		responseCloseErr = response.Body.Close()
 	}
 	stopCloseErr := stopBodyClose()
-	var requestCloseErr error
-	if prepared.body != nil {
-		requestCloseErr = prepared.body.Close()
-	}
-	return errors.Join(renderErr, responseCloseErr, stopCloseErr, requestCloseErr)
+	return errors.Join(renderErr, responseCloseErr, stopCloseErr, prepared.body.Close(), closeRoutes())
 }
 
 func closeHTTPBodyOnCancellation(ctx context.Context, body io.Closer) func() error {
@@ -67,6 +61,21 @@ func closeHTTPBodyOnCancellation(ctx context.Context, body io.Closer) func() err
 		}
 		return nil
 	}
+}
+
+func newHTTPRoutes(options *httpOptions, prepared *httpPreparedRequest) (http.RoundTripper, func() error, error) {
+	// An explicitly empty field opts out, while transports otherwise treat it as absent.
+	disableCompression := len(prepared.request.Header.Values("Accept-Encoding")) != 0
+	if options.httpVersion == httpVersion3 {
+		return newHTTP3Routes(prepared, options.timeout, disableCompression)
+	}
+	transport := newHTTPTransport(options, prepared.tlsConfig, prepared.resolver)
+	transport.DisableCompression = disableCompression
+	routes := netconn.WithEnvironmentProxy(transport)
+	return routes, func() error {
+		routes.CloseIdleConnections()
+		return nil
+	}, nil
 }
 
 func newHTTPTransport(options *httpOptions, configuredTLS *tls.Config, resolver httpResolver) *http.Transport {

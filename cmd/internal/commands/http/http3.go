@@ -1,0 +1,154 @@
+package http
+
+import (
+	"context"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"net"
+	"net/http"
+	"net/http/httptrace"
+	"net/netip"
+	"os"
+	"strconv"
+	"time"
+
+	"github.com/quic-go/quic-go"
+	"github.com/quic-go/quic-go/http3"
+
+	"github.com/sosheskaz/swys/internal/netconn"
+)
+
+// quic-go would silently rewrite these custom methods to GET and HEAD.
+func reservedHTTP3Method(method string) bool {
+	return method == http3.MethodGet0RTT || method == http3.MethodHead0RTT
+}
+
+func newHTTP3Routes(prepared *httpPreparedRequest, timeout time.Duration, disableCompression bool) (http.RoundTripper, func() error, error) {
+	// quic-go logs UDP buffer tuning warnings to process stderr, bypassing
+	// Cobra. Its only switch is process-wide, so preserve any explicit value.
+	const warningSetting = "QUIC_GO_DISABLE_RECEIVE_BUFFER_WARNING"
+	if _, set := os.LookupEnv(warningSetting); !set {
+		if err := os.Setenv(warningSetting, "true"); err != nil {
+			return nil, nil, fmt.Errorf("configure QUIC buffer warnings: %w", err)
+		}
+	}
+	socket, err := (&net.ListenConfig{}).ListenPacket(prepared.request.Context(), "udp", ":0")
+	if err != nil {
+		return nil, nil, fmt.Errorf("open HTTP/3 socket: %w", err)
+	}
+	transport := &quic.Transport{Conn: socket}
+	client := &http3.Transport{
+		TLSClientConfig:    prepared.tlsConfig,
+		DisableCompression: disableCompression,
+		Dial: func(ctx context.Context, address string, tlsConfig *tls.Config, config *quic.Config) (*quic.Conn, error) {
+			if timeout > 0 {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, timeout)
+				defer cancel()
+
+				// Preserve HTTP/3 defaults (including keep-alives) and avoid
+				// mutating the config shared by concurrent dials. Let the setup
+				// context expire first so callers receive DeadlineExceeded.
+				config = config.Clone()
+				config.HandshakeIdleTimeout = 2 * min(timeout, math.MaxInt64/4)
+			}
+			return dialHTTP3(ctx, transport, prepared.resolver, address, tlsConfig, config)
+		},
+	}
+	routes := httpRoundTripperFunc(func(request *http.Request) (*http.Response, error) {
+		response, err := client.RoundTrip(request)
+		if err != nil {
+			return nil, fmt.Errorf("perform HTTP/3 request: %w", err)
+		}
+		response.Body = &http3ResponseBody{ReadCloser: response.Body, request: request}
+		return response, nil
+	})
+	// Close pooled sessions and stop any pending dial before releasing its socket.
+	return routes, func() error {
+		return errors.Join(client.Close(), transport.Close(), socket.Close())
+	}, nil
+}
+
+type http3ResponseBody struct {
+	io.ReadCloser
+	request *http.Request
+}
+
+func (body *http3ResponseBody) Read(p []byte) (int, error) {
+	n, err := body.ReadCloser.Read(p)
+	// quic-go reports only the stream reset once headers have arrived.
+	if err != nil && errors.Is(err, &http3.Error{ErrorCode: http3.ErrCodeRequestCanceled}) {
+		return n, errors.Join(context.Cause(body.request.Context()), err)
+	}
+	return n, err //nolint:wrapcheck // Preserve EOF and unrelated stream errors.
+}
+
+func dialHTTP3(ctx context.Context, transport *quic.Transport, resolver httpResolver, address string,
+	tlsConfig *tls.Config, config *quic.Config,
+) (*quic.Conn, error) {
+	addresses, port, ok := resolver.Lookup(address)
+	if !ok {
+		host, service, err := net.SplitHostPort(address)
+		if err != nil {
+			return nil, fmt.Errorf("split HTTP/3 address: %w", err)
+		}
+		number, err := strconv.ParseUint(service, 10, 16)
+		if err != nil {
+			return nil, fmt.Errorf("resolve HTTP/3 port: %w", err)
+		}
+		port = uint16(number)
+		addresses, err = net.DefaultResolver.LookupNetIP(httpLookupContext(ctx), "ip", host)
+		if err != nil {
+			return nil, fmt.Errorf("resolve HTTP/3 host: %w", err)
+		}
+	}
+
+	// Only retry connection setup. HTTP request bytes are sent after Dial succeeds.
+	failures := make([]error, 0, len(addresses))
+	for index, ip := range addresses {
+		if err := ctx.Err(); err != nil {
+			failures = append(failures, err)
+			break
+		}
+		target := net.UDPAddrFromAddrPort(netip.AddrPortFrom(ip.Unmap(), port))
+		attempt, cancel := netconn.ResolveAttemptContext(ctx, len(addresses)-index)
+		conn, err := dialQUIC(attempt, transport, target, tlsConfig, config)
+		cancel()
+		if err == nil {
+			return conn, nil
+		}
+		failures = append(failures, fmt.Errorf("dial %s: %w", target, err))
+	}
+	return nil, fmt.Errorf("connect HTTP/3 to %s: %w", address, errors.Join(failures...))
+}
+
+func dialQUIC(ctx context.Context, transport *quic.Transport, target *net.UDPAddr,
+	tlsConfig *tls.Config, config *quic.Config,
+) (*quic.Conn, error) {
+	// A custom Dial replaces the transport's connect and TLS tracing hooks.
+	trace := httptrace.ContextClientTrace(ctx)
+	if trace != nil && trace.ConnectStart != nil {
+		trace.ConnectStart("udp", target.String())
+	}
+	if trace != nil && trace.TLSHandshakeStart != nil {
+		trace.TLSHandshakeStart()
+	}
+	conn, err := transport.Dial(ctx, target, tlsConfig, config)
+	if trace != nil && trace.TLSHandshakeDone != nil {
+		var state tls.ConnectionState
+		if conn != nil {
+			state = conn.ConnectionState().TLS
+		}
+		trace.TLSHandshakeDone(state, err)
+	}
+	if trace != nil && trace.ConnectDone != nil {
+		trace.ConnectDone("udp", target.String(), err)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("QUIC handshake: %w", err)
+	}
+	return conn, nil
+}

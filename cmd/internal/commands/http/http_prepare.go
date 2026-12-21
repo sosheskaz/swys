@@ -34,7 +34,7 @@ func prepareHTTPRequest(cmd *cobra.Command, args []string, options *httpOptions)
 	if err != nil {
 		return nil, err
 	}
-	if err := validateHTTPOptions(cmd, options); err != nil {
+	if err := validateHTTPOptions(cmd, options, method); err != nil {
 		return nil, err
 	}
 	if err := validateHTTPRoute(options.httpVersion, address); err != nil {
@@ -124,7 +124,10 @@ func defaultHTTPUserAgent() string {
 	return "swys/" + buildVersion
 }
 
-func validateHTTPOptions(cmd *cobra.Command, options *httpOptions) error {
+func validateHTTPOptions(cmd *cobra.Command, options *httpOptions, method string) error {
+	if options.httpVersion == httpVersion3 && reservedHTTP3Method(method) {
+		return fmt.Errorf("%w: %s is reserved by the HTTP/3 transport", ErrInvalidFlags, method)
+	}
 	if !slices.Contains(httpVersions, options.httpVersion) {
 		return fmt.Errorf("%w: --http must be one of %s", ErrInvalidFlags, strings.Join(httpVersions, ", "))
 	}
@@ -140,16 +143,26 @@ func validateHTTPOptions(cmd *cobra.Command, options *httpOptions) error {
 	return validateHTTPTLSOptions(cmd, options)
 }
 
-// A forward proxy would receive an HTTP/1.1 request even with h2c selected.
 func validateHTTPRoute(httpVersion string, address *url.URL) error {
-	if httpVersion != httpVersion2 || address.Scheme != httpCommandName {
+	if httpVersion == httpVersion3 {
+		if address.Scheme != httpsScheme {
+			return errHTTP3Scheme
+		}
+	} else if httpVersion != httpVersion2 || address.Scheme != httpCommandName {
 		return nil
 	}
 	proxy, err := http.ProxyFromEnvironment(&http.Request{URL: address})
 	if err != nil {
 		return fmt.Errorf("select HTTP proxy: %w", err)
 	}
-	if proxy != nil && proxy.Scheme != "socks5" && proxy.Scheme != "socks5h" {
+	if proxy == nil {
+		return nil
+	}
+	if httpVersion == httpVersion3 {
+		return errHTTP3Proxy
+	}
+	// A forward proxy would receive an HTTP/1.1 request even with h2c selected.
+	if proxy.Scheme != "socks5" && proxy.Scheme != "socks5h" {
 		return errHTTP2Proxy
 	}
 	return nil
