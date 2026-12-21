@@ -61,18 +61,25 @@ swys rest --http fullauto https://example.com --select response --trace
 ```
 
 SwYS sends the request on the first connection to complete its TLS handshake.
-Both handshakes can present a configured client certificate. SwYS reuses the
+Each handshake can present a configured client certificate. SwYS reuses the
 winning connection when possible and races again for each new direct HTTPS
 origin on redirects. A request failure never triggers a retry on the other
 transport.
 
 While resolving a hostname, SwYS may also query the configured DNS servers
-directly for an HTTPS record. This can bypass split DNS or VPN policy. IP
-addresses and **--resolve** overrides skip the query. If a record advertises
-**h3** for the same host and port by the time addresses are ready, QUIC gets
-up to 100 ms to connect before TCP starts. A QUIC failure starts TCP immediately.
-Otherwise the handshakes start together. **--trace** shows the hint and the
-selected connection.
+directly for an HTTPS record. This can bypass split DNS or VPN policy. SwYS
+skips this extra query for IP addresses, matching **--resolve** rules,
+single-label names, and names ending in **.local** or **.localhost**.
+
+If a record advertises **h3** for the same host and port by the time addresses
+are ready, QUIC gets up to 100 ms to connect before TCP starts. A QUIC failure
+starts TCP immediately. Otherwise the handshakes start together. **--trace**
+reports whether the query was skipped, arrived too late, failed, found no
+matching advertisement, or gave QUIC a head start.
+
+With **fullauto** or **3**, if DNS returns both IPv6 and IPv4 addresses, SwYS
+tries the preferred family first and starts the other after at most 250 ms
+if needed. Explicit **--resolve** addresses are tried in the order given.
 
 ## Send a body
 

@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -18,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/quic-go/quic-go"
 	"github.com/quic-go/quic-go/http3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -154,7 +156,14 @@ func TestHTTPFullAutoAuthenticatesBeforeUploading(t *testing.T) {
 func TestHTTPFullAutoRedirects(t *testing.T) {
 	t.Parallel()
 
-	address, identity := startHTTP3Server(t, func(w http.ResponseWriter, r *http.Request) {
+	var quicConnections atomic.Int32
+	config := &quic.Config{
+		GetConfigForClient: func(*quic.ClientInfo) (*quic.Config, error) {
+			quicConnections.Add(1)
+			return &quic.Config{}, nil
+		},
+	}
+	address, identity := startHTTP3ServerWithConfig(t, config, func(w http.ResponseWriter, r *http.Request) {
 		writeHTTPTestString(t, w, r.Proto)
 	})
 	cert, err := tls.LoadX509KeyPair(identity.serverCert, identity.serverKey)
@@ -175,6 +184,7 @@ func TestHTTPFullAutoRedirects(t *testing.T) {
 		"--ca", identity.caCert, "--servername", "localhost", "--resolve", authority+":"+host, "--timeout", "5s", "--trace")
 	require.NoError(t, err, "trace: %s", trace)
 	require.Equal(t, "HTTP/3.0", body)
+	assert.Equal(t, int32(1), quicConnections.Load(), "the request must use the winning QUIC connection")
 	assert.Regexp(t, `(?m)^\s*connection\s+reused$`, trace)
 	assert.Regexp(t, `(?m)^\s*alpn\s+h3$`, trace)
 	assert.Regexp(t, `(?m)^\s*verified\s+true$`, trace)
@@ -216,12 +226,16 @@ func TestHTTPFullAutoHonorsHTTPSProxy(t *testing.T) {
 // A TCP port selected by the OS may already be occupied on UDP.
 func fullAutoListeners(t *testing.T, handler http.HandlerFunc) (*httptest.Server, net.PacketConn) {
 	t.Helper()
+	addrInUse := syscall.EADDRINUSE
+	if runtime.GOOS == "windows" {
+		addrInUse = 10048 // Winsock returns WSAEADDRINUSE directly.
+	}
 	for attempt := 0; ; attempt++ {
 		server := httptest.NewUnstartedServer(handler)
 		udp, err := (&net.ListenConfig{}).ListenPacket(t.Context(), "udp", server.Listener.Addr().String())
 		if err != nil {
 			server.Close()
-			if attempt < 4 && errors.Is(err, syscall.EADDRINUSE) {
+			if attempt < 4 && errors.Is(err, addrInUse) {
 				continue
 			}
 			t.Fatalf("listen for QUIC on TCP port: %v", err)

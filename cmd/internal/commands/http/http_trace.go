@@ -33,15 +33,15 @@ type httpTraceHop struct { //nolint:govet // Grouping timestamps makes callback 
 	connectAttempts                       []*httpTraceConnectAttempt
 	method, url, address, network, reused string
 	http3Hint                             string
-	tcpStart, tcpDone                     time.Time
 	start, dnsStart, dnsDone, tlsStart    time.Time
 	tlsDone, firstByte, end               time.Time
 }
 
 type httpTraceConnectAttempt struct {
-	start, end       time.Time
-	network, address string
-	err              string
+	start, end        time.Time
+	tlsStart, tlsDone time.Time
+	network, address  string
+	err               string
 }
 
 type httpTraceTLS struct { //nolint:govet // Grouping TLS labels keeps snapshot construction readable.
@@ -93,24 +93,26 @@ type fullAutoTrace struct {
 	hop   *httpTraceHop
 }
 
-func traceHTTP3Hint(ctx context.Context, hint bool) {
+func traceHTTP3Hint(ctx context.Context, hint http3Hint) {
 	if f, ok := ctx.Value(fullAutoTraceKey{}).(fullAutoTrace); ok {
 		f.trace.mu.Lock()
 		defer f.trace.mu.Unlock()
-		f.hop.http3Hint = "none"
-		if hint {
-			f.hop.http3Hint = "h3 (QUIC head start)"
-		}
+		f.hop.http3Hint = string(hint)
 	}
 }
 
-// net/http traces a second, already completed HandshakeContext at handoff.
-// Keep the actual interval separate until we know which connection won.
-func traceTCPHandshake(ctx context.Context, start, done time.Time) {
+// Keep real handshake intervals on their own attempts. A sibling dial may
+// finish later, and net/http traces an already completed handshake at handoff.
+func traceHandshake(ctx context.Context, network, address string, start time.Time, err error) {
 	if f, ok := ctx.Value(fullAutoTraceKey{}).(fullAutoTrace); ok {
 		f.trace.mu.Lock()
 		defer f.trace.mu.Unlock()
-		f.hop.tcpStart, f.hop.tcpDone = start, done
+		if attempt := connectAttemptForAddress(f.hop.connectAttempts, network, address); attempt != nil {
+			attempt.tlsStart, attempt.tlsDone = start, time.Now()
+			if err != nil {
+				attempt.err = err.Error()
+			}
+		}
 	}
 }
 
@@ -172,12 +174,12 @@ func (trace *httpTrace) roundTrip(request *http.Request, transport http.RoundTri
 			if info.Conn != nil {
 				hop.address = info.Conn.RemoteAddr().String()
 				hop.network = info.Conn.RemoteAddr().Network()
-				if !hop.tcpStart.IsZero() && strings.HasPrefix(hop.network, "tcp") {
-					hop.tlsStart, hop.tlsDone = hop.tcpStart, hop.tcpDone
-				}
 				hop.selectedConnect = connectAttemptForAddress(hop.connectAttempts, hop.network, hop.address)
 				if hop.selectedConnect != nil {
 					hop.network = hop.selectedConnect.network
+					if !hop.selectedConnect.tlsStart.IsZero() {
+						hop.tlsStart, hop.tlsDone = hop.selectedConnect.tlsStart, hop.selectedConnect.tlsDone
+					}
 				}
 			}
 			trace.mu.Unlock()

@@ -290,6 +290,8 @@ The `http.http` setting selects the HTTP version for both `swys http` and
 `auto` never tries QUIC. Opt in with `--http fullauto` to race HTTP/3 against
 HTTP/2 or HTTP/1.1 on direct HTTPS connections. This mode can query configured
 DNS servers directly for HTTPS records, which may bypass split DNS or VPN policy.
+It skips this extra query for IP addresses, matching `--resolve` rules,
+single-label names, and names ending in `.local` or `.localhost`.
 
 Use `global.format` or `SWYS_GLOBAL_FORMAT` to choose `text`, `plain` or
 `json` for structured reports and RPC discovery. For example,

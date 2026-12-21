@@ -88,7 +88,7 @@ func (t *fullAutoTransport) route(req *http.Request) (http.RoundTripper, error) 
 		ctx, cancel = context.WithTimeout(ctx, t.options.timeout)
 		defer cancel()
 	}
-	resolver, hint, err := resolveFullAuto(ctx, host, port, t.prepared.resolver, dnsquery.DefaultDependencies())
+	targets, hint, err := resolveFullAuto(ctx, host, port, t.prepared.resolver, dnsquery.DefaultDependencies())
 	if err != nil {
 		return nil, err
 	}
@@ -96,10 +96,10 @@ func (t *fullAutoTransport) route(req *http.Request) (http.RoundTripper, error) 
 	if config.ServerName == "" {
 		config.ServerName = host
 	}
-	route, err := raceHandshakes(ctx, hint, func(ctx context.Context) (*negotiatedRoute, error) {
-		return t.quicRoute(ctx, address, config.Clone(), resolver)
+	route, err := raceHandshakes(ctx, hint == hintHTTP3, func(ctx context.Context) (*negotiatedRoute, error) {
+		return t.quicRoute(ctx, address, config.Clone(), targets)
 	}, func(ctx context.Context) (*negotiatedRoute, error) {
-		return t.tcpRoute(ctx, address, config.Clone(), resolver)
+		return t.tcpRoute(ctx, address, config.Clone(), targets)
 	})
 	traceHTTP3Hint(ctx, hint)
 	if err != nil {
@@ -130,116 +130,100 @@ func httpsOrigin(u *url.URL) (string, uint16, error) {
 	return host, uint16(port), nil
 }
 
-func resolveFullAuto(ctx context.Context, host string, port uint16, overrides httpResolver, deps dnsquery.Dependencies) (httpResolver, bool, error) {
+type http3Hint string
+
+const (
+	hintSkipped http3Hint = "skipped"
+	hintLate    http3Hint = "late"
+	hintFailed  http3Hint = "query failed"
+	hintNone    http3Hint = "no matching h3"
+	hintHTTP3   http3Hint = "h3 (QUIC head start)"
+)
+
+func resolveFullAuto(ctx context.Context, host string, port uint16, overrides httpResolver, deps dnsquery.Dependencies) ([]netip.AddrPort, http3Hint, error) {
 	if _, _, ok := overrides.Lookup(net.JoinHostPort(host, strconv.Itoa(int(port)))); ok {
-		return overrides, false, nil
+		return nil, hintSkipped, nil
 	}
 	if _, err := netip.ParseAddr(host); err == nil {
-		return nil, false, nil
+		return nil, hintSkipped, nil
 	}
 
-	// Only use the hint if it's already available when addresses are ready.
-	// Keep single-label and local names out of direct DNS queries.
 	name := strings.TrimSuffix(host, ".")
-	hints := make(chan bool, 1)
+	var hints <-chan http3Hint
 	if strings.Contains(name, ".") && !strings.HasSuffix(name, ".localhost") && !strings.HasSuffix(name, ".local") {
-		query, cancel := context.WithCancel(ctx)
+		var cancel context.CancelFunc
+		hints, cancel = lookupHTTP3Hint(ctx, host, port, deps)
 		defer cancel()
-		go func() {
-			h3, err := dnsquery.AdvertisesHTTP3(query, host, port, deps)
-			hints <- err == nil && h3
-		}()
 	}
 	ips, err := deps.System.LookupNetIP(ctx, "ip", host)
 	if err != nil {
-		return nil, false, fmt.Errorf("resolve HTTPS host: %w", err)
+		return nil, "", fmt.Errorf("resolve HTTPS host: %w", err)
 	}
-	var hint bool
-	select {
-	case hint = <-hints:
-	default:
+	// Never wait for an optional record once addresses are ready.
+	hint := hintSkipped
+	if hints != nil {
+		select {
+		case hint = <-hints:
+		default:
+			hint = hintLate
+		}
 	}
-	return netconn.ResolvedHost(host, port, ips), hint, nil
+	return httpTargets(ips, port), hint, nil
+}
+
+//nolint:contextcheck // A fresh context isolates resolver sockets from the request trace.
+func lookupHTTP3Hint(ctx context.Context, host string, port uint16, deps dnsquery.Dependencies) (<-chan http3Hint, context.CancelFunc) {
+	// The DNS dial must inherit cancellation and the setup budget, but
+	// inheriting httptrace would list the resolver as an HTTP endpoint.
+	var query context.Context
+	var cancel context.CancelFunc
+	if deadline, ok := ctx.Deadline(); ok {
+		query, cancel = context.WithDeadline(context.Background(), deadline)
+	} else {
+		query, cancel = context.WithCancel(context.Background())
+	}
+	stop := context.AfterFunc(ctx, cancel)
+	result := make(chan http3Hint, 1)
+	go func() {
+		h3, err := dnsquery.AdvertisesHTTP3(query, host, port, deps)
+		switch {
+		case err != nil:
+			result <- hintFailed
+		case h3:
+			result <- hintHTTP3
+		default:
+			result <- hintNone
+		}
+	}()
+	return result, func() { stop(); cancel() }
 }
 
 type routeDial func(context.Context) (*negotiatedRoute, error)
 
 func raceHandshakes(ctx context.Context, preferQUIC bool, dialQUIC, dialTCP routeDial) (*negotiatedRoute, error) {
-	race, cancel := context.WithCancel(ctx)
-	defer cancel()
-	type result struct {
-		route *negotiatedRoute
-		err   error
-	}
-	results := make(chan result, 2)
-	start := func(dial routeDial) {
-		go func() {
-			route, err := dial(race)
-			results <- result{route, err}
-		}()
-	}
-	start(dialQUIC)
-	pending := 1
-	var timer <-chan time.Time
+	var delay time.Duration
 	if preferQUIC {
-		delay := 100 * time.Millisecond
-		if deadline, ok := ctx.Deadline(); ok {
-			delay = min(delay, time.Until(deadline)/2)
-		}
-		timer = time.After(delay)
-	} else {
-		start(dialTCP)
-		pending++
+		delay = 100 * time.Millisecond
 	}
-
-	var winner *negotiatedRoute
-	var failures error
-	for pending > 0 {
-		select {
-		case <-timer:
-			timer = nil
-			start(dialTCP)
-			pending++
-		case r := <-results:
-			pending--
-			switch {
-			case r.err != nil:
-				failures = errors.Join(failures, r.err)
-				if timer != nil && race.Err() == nil {
-					timer = nil
-					start(dialTCP)
-					pending++
-				}
-			case winner == nil:
-				winner = r.route
-				cancel()
-			default:
-				// Both handshakes can succeed before cancellation propagates.
-				_ = r.route.close() //nolint:errcheck // Unused connection cleanup cannot invalidate the winner.
-			}
-		}
+	route, err := raceDials(ctx, delay, dialQUIC, dialTCP, func(r *negotiatedRoute) error { return r.close() })
+	if err != nil {
+		return nil, fmt.Errorf("negotiate HTTPS: %w", err)
 	}
-	if err := context.Cause(ctx); err != nil {
-		if winner != nil {
-			return nil, errors.Join(err, winner.close())
-		}
-		return nil, errors.Join(err, failures)
-	}
-	if winner == nil {
-		return nil, fmt.Errorf("negotiate HTTPS: %w", failures)
-	}
-	return winner, nil
+	return route, nil
 }
 
-func (t *fullAutoTransport) quicRoute(ctx context.Context, address string, config *tls.Config, resolver httpResolver) (*negotiatedRoute, error) {
+func (t *fullAutoTransport) quicRoute(ctx context.Context, address string, config *tls.Config, targets []netip.AddrPort) (*negotiatedRoute, error) {
 	config.NextProtos = []string{http3.NextProtoH3}
-	route, err := openHTTP3Route(ctx, config, resolver, t.options.timeout, t.disableCompression)
+	route, err := openHTTP3Route(ctx, config, t.prepared.resolver, t.options.timeout, t.disableCompression)
 	if err != nil {
 		return nil, err
 	}
+	route.targets = targets
 	// Match http3.Transport's defaults for the preconnected session.
 	conn, err := route.client.Dial(ctx, address, config, &quic.Config{
-		MaxIncomingStreams: -1, KeepAlivePeriod: 10 * time.Second,
+		Versions:           []quic.Version{quic.SupportedVersions()[0]},
+		MaxIncomingStreams: -1,
+		KeepAlivePeriod:    10 * time.Second,
 	})
 	if err != nil {
 		return nil, errors.Join(err, route.Close())
@@ -248,24 +232,38 @@ func (t *fullAutoTransport) quicRoute(ctx context.Context, address string, confi
 	return &negotiatedRoute{RoundTripper: route, close: route.Close}, nil
 }
 
-func (t *fullAutoTransport) tcpRoute(ctx context.Context, address string, config *tls.Config, resolver httpResolver) (*negotiatedRoute, error) {
+func (t *fullAutoTransport) tcpRoute(ctx context.Context, address string, config *tls.Config, targets []netip.AddrPort) (*negotiatedRoute, error) {
+	resolver := t.prepared.resolver
+	if len(targets) > 0 {
+		// A DNS result must not match an unrelated literal-IP override.
+		resolver = nil
+	}
 	transport := newHTTPTransport(t.options, config, resolver)
 	transport.DisableCompression = t.disableCompression
 	// Clone initializes net/http's supported ALPNs, including builds and
 	// runtime settings that disable HTTP/2. Only offer protocols it can use.
 	config = transport.Clone().TLSClientConfig
-	dial := func(ctx context.Context, network, addr string) (*tls.Conn, error) {
+	dialOne := func(ctx context.Context, network, addr string) (*tls.Conn, error) {
 		raw, err := transport.DialContext(ctx, network, addr)
 		if err != nil {
 			return nil, fmt.Errorf("connect TCP: %w", err)
 		}
 		conn := tls.Client(raw, config)
 		start := time.Now()
-		if err := conn.HandshakeContext(ctx); err != nil {
+		err = conn.HandshakeContext(ctx)
+		traceHandshake(ctx, "tcp", raw.RemoteAddr().String(), start, err)
+		if err != nil {
 			return nil, errors.Join(fmt.Errorf("TCP TLS handshake: %w", err), raw.Close())
 		}
-		traceTCPHandshake(ctx, start, time.Now())
 		return conn, nil
+	}
+	dial := func(ctx context.Context, network, addr string) (*tls.Conn, error) {
+		if len(targets) == 0 {
+			return dialOne(ctx, network, addr)
+		}
+		return dialHTTPFamilies(ctx, targets, func(ctx context.Context, target netip.AddrPort) (*tls.Conn, error) {
+			return dialOne(ctx, network, target.String())
+		}, (*tls.Conn).Close)
 	}
 	conn, err := dial(ctx, "tcp", address)
 	if err != nil {
