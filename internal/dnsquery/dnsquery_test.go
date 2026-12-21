@@ -3,6 +3,7 @@ package dnsquery_test
 import (
 	"context"
 	"crypto/tls"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -374,11 +375,13 @@ func TestResolveRejectsMismatchedResponses(t *testing.T) {
 		}},
 		// An injected exchange can return any Data; it must fail closed, not panic.
 		{name: "partial length prefix", mutate: func(response *externalDNS.Msg) { response.Data = []byte{0} }},
+		// Only the advertised length is wrong; the message after it still parses,
+		// so this fails only if validation enforces the prefix.
 		{name: "inconsistent length prefix", mutate: func(response *externalDNS.Msg) {
 			if err := response.Pack(); err != nil {
 				panic(err)
 			}
-			response.Data = response.Data[externalDNS.MsgPrefixSize:]
+			binary.BigEndian.PutUint16(response.Data, uint16(len(response.Data)-externalDNS.MsgPrefixSize+1))
 		}},
 	}
 	for _, test := range tests {
