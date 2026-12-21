@@ -28,6 +28,16 @@ Over cleartext, **--http 2** sends HTTP/2 immediately (prior knowledge). This ex
 swys http --http 2 http://localhost:8080
 ```
 
+## Try HTTP/3
+
+Use **--http 3** to require HTTP/3 over QUIC. This needs a direct HTTPS connection and UDP access to the destination port. If a proxy applies, SwYS returns an error. Use NO_PROXY for hosts you intend to reach directly. HTTP/3 never falls back to TCP, and auto never probes QUIC.
+
+Setting **--connect-timeout 0** removes the SwYS setup deadline. QUIC still enforces its own handshake and idle timeouts.
+
+```sh
+swys rest --http 3 https://example.com --select response --trace
+```
+
 ## Send a body
 
 An explicit body implies POST unless --method (-X) selects another method. Body selection includes --data (even an empty value), --json (-j), --input (-i), form/file fields, and --stdin always. The --stdin auto or never policy alone leaves a bare request as GET.
