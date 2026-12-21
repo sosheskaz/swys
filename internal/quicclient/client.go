@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"slices"
 	"strconv"
 	"time"
 
@@ -71,8 +72,12 @@ func Dial(ctx context.Context, address string, config *tls.Config, resolver netc
 	}
 
 	dial := func(ctx context.Context, target netip.AddrPort) (*quic.Conn, error) {
-		// Neither inspection nor a DNS query accepts peer-initiated streams.
 		opts := &quic.Config{MaxIncomingStreams: -1, MaxIncomingUniStreams: -1}
+		if slices.Contains(config.NextProtos, "h3") {
+			// HTTP/3 peers need a control stream and both QPACK streams even
+			// when we close after inspecting the certificate (RFC 9114 §6.2).
+			opts.MaxIncomingUniStreams = 3
+		}
 		if deadline, ok := ctx.Deadline(); ok {
 			// Let the caller's setup deadline expire before QUIC's idle timer.
 			opts.HandshakeIdleTimeout = 2 * min(max(time.Until(deadline), time.Nanosecond), math.MaxInt64/4)
