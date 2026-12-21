@@ -1,0 +1,58 @@
+name: Windows
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, labeled]
+
+permissions:
+  contents: read
+
+jobs:
+  select:
+    name: Check for Windows changes
+    # Release PRs already run both Windows architectures through ci.yml.
+    if: >-
+      (github.event.action != 'labeled' || github.event.label.name == 'ci: windows') &&
+      !(github.event.pull_request.head.repo.full_name == github.repository &&
+        github.base_ref == 'main' && github.head_ref == 'release-please--branches--main')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      windows: ${{ steps.select.outputs.windows }}
+    steps:
+      - name: Checkout PR merge and parents
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+
+      - name: Check label and Go filename constraints
+        id: select
+        env:
+          REQUESTED: >-
+            ${{ contains(github.event.pull_request.labels.*.name, 'ci: windows') }}
+        shell: bash
+        run: |
+          # The first parent is the PR base. Check both sides of renames,
+          # including deletions and changes beyond GitHub's path filter limit.
+          if [[ "$REQUESTED" == true ]]; then
+            windows=true
+          elif git diff --quiet --no-renames HEAD^1 HEAD -- ':(glob)**/*_windows'{,_386,_amd64,_arm64}{,_test}.go; then
+            windows=false
+          else
+            status=$?
+            [[ "$status" == 1 ]] || exit "$status"
+            windows=true
+          fi
+          echo "windows=$windows" >> "$GITHUB_OUTPUT"
+
+  windows:
+    name: Windows tests
+    needs: select
+    if: needs.select.outputs.windows == 'true'
+    # Unrelated labels must not cancel an in-flight test run.
+    concurrency:
+      group: windows-pr-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    # Keep ./ until actionlint supports $/ (rhysd/actionlint#711).
+    uses: ./.github/workflows/native-go.yml # zizmor: ignore[self-repository]

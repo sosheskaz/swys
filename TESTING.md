@@ -24,8 +24,14 @@ more assertions, fixtures, or coverage do not automatically mean better tests.
    `mise run lint:platforms` to run `go vet` for the amd64 and arm64 targets
    of Linux, macOS, Windows, and FreeBSD.
 
-   Only same-repository PRs from `release-please--branches--main` into `main`
-   run the native matrix. CI runs `go vet` and shuffled tests on Linux, macOS,
+   Native Windows CI runs automatically when a PR changes a Go file named
+   `*_windows.go` or `*_windows_test.go`, including architecture-specific
+   variants such as `*_windows_arm64_test.go`. For shared code, add the
+   **ci: windows** label to run both Windows architectures immediately and
+   on subsequent pushes. Remove it to stop requesting runs on future pushes.
+
+   Same-repository PRs from `release-please--branches--main` into `main`
+   run the full native matrix once. CI runs `go vet` and shuffled tests on Linux, macOS,
    and Windows runners for amd64 and arm64 and in a FreeBSD amd64 QEMU VM.
    It enables `-race` once per OS (`linux/amd64`, `darwin/arm64`,
    `windows/amd64`, and `freebsd/amd64`).
@@ -252,7 +258,7 @@ never fixture data; generate ephemeral private fixtures during test setup.
 
 | Policy                                | Enforced by                                                                                                         |
 | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| Unit tests and platform checks        | Ubuntu runs shuffled tests and vets eight targets. Release Please PRs add native tests with `-race` once per OS.    |
+| Unit tests and platform checks        | Ubuntu vets eight targets. Windows file changes or `ci: windows` add native Windows tests. Release PRs run all OSes. |
 | Coverage changes investigated         | CI summary and artifact; sticky comment for same-repository PRs; explain meaningful losses                          |
 | Benchmarks don't rot                  | CI benchmark smoke run (`-benchtime=1x`)                                                                            |
 | Runnable fuzz targets mutate          | CI discovery-driven smoke campaign (`-fuzztime=100x` per target); weekly and on-demand `explore` in `fuzz.yml`      |
