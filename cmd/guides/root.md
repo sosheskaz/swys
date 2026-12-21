@@ -18,11 +18,14 @@ Human reports default to **--format text**. **--format plain** uses the same rea
 
 ## Check your defaults
 
-Reference help shows built-in defaults. Check the active file and see which setting controls an HTTP request timeout.
+Run **swys http --help** and find **--connect-timeout**. Under the built-in
+default, **Config** names the TOML key and **Env** names the environment
+variable. Check the effective value and learn how to change it.
 
 ```sh
 swys config path
-swys config get http.timeout --explain
+swys config get http.connect-timeout --explain
+swys help config
 ```
 
 Explicit flags take priority over environment variables, then the file, then built-in defaults. Within each source, command settings take priority over shared settings. For example, SWYS_HTTP_TIMEOUT overrides SWYS_NETWORK_TIMEOUT. Use **swys config list** to find the supported keys and variable names.

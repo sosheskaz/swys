@@ -92,7 +92,6 @@ spelling is preserved. Body options include --data, --json, --input, form/file
 fields, and --stdin always.
 URLs without a scheme default to HTTPS. Use http:// for plain HTTP.
 Use --http to require a specific HTTP version on every request, including redirects.
-Set http.http or SWYS_HTTP_HTTP to choose a default for both http and rest.
 HTTP/3 is opt-in and requires a direct HTTPS connection over QUIC (UDP).
 Use --resolve HOST:PORT:ADDRESS[,ADDRESS] to override direct connection
 addresses without changing the URL host or TLS identity.

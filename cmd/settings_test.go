@@ -1,6 +1,8 @@
 package cmd
 
 import (
+	"bytes"
+	"strings"
 	"testing"
 
 	"github.com/spf13/pflag"
@@ -23,4 +25,25 @@ func TestSettingsRegistry(t *testing.T) {
 			t.Errorf("unclassified root flag --%s", f.Name)
 		}
 	})
+}
+
+func TestReferenceHelpRestoresFlagMetadata(t *testing.T) {
+	t.Parallel()
+	root := NewCommandWithCompletions()
+	command, _, err := root.Find([]string{"http"})
+	require.NoError(t, err)
+	var out bytes.Buffer
+	root.SetOut(&out)
+	follow := command.Flag("follow")
+	style := root.PersistentFlags().Lookup("style")
+	usage, styleUsage := follow.Usage, style.Usage
+	for range 2 {
+		out.Reset()
+		require.NoError(t, command.Help())
+		require.Equal(t, 1, strings.Count(out.String(), "SWYS_HTTP_FOLLOW"))
+		require.Equal(t, usage, follow.Usage)
+		require.Equal(t, "true", follow.DefValue)
+		require.Equal(t, styleUsage, style.Usage)
+		require.Equal(t, "auto", style.DefValue)
+	}
 }

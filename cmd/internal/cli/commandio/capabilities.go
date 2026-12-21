@@ -50,7 +50,7 @@ func (lifecycle *Lifecycle) ReferenceHelp(command *cobra.Command, render func())
 	restore := snapshotIOFlagVisibility(command)
 	defer restore()
 	lifecycle.hideUnsupportedIOFlags(command)
-	render()
+	lifecycle.Settings.ReferenceHelp(command, render)
 }
 
 func (lifecycle *Lifecycle) hideUnsupportedIOFlags(command *cobra.Command) {

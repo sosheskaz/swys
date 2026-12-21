@@ -47,6 +47,7 @@ type commandRules struct {
 	checks   []func(func(string) string) error
 	rules    []Rule
 	explicit []string
+	bound    bool
 }
 
 // Manager is owned by one root command. Bindings are local to that tree.
@@ -113,7 +114,7 @@ func AddFlags(root *cobra.Command) {
 // Bind installs the resolver before the command's original argument validation.
 // Cobra parses flags and handles --help and --version before calling Args.
 func (m *Manager) Bind(cmd *cobra.Command) {
-	m.group(cmd)
+	m.group(cmd).bound = true
 	original := cmd.Args
 	cmd.Args = func(c *cobra.Command, args []string) error {
 		if c.Name() != "http" || len(args) != 0 {

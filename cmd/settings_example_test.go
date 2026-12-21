@@ -112,3 +112,40 @@ encoding = "base64"
 		require.Equal(t, "raw\n", string(run("config", "get", key)))
 	}
 }
+
+func TestExampleConfigurableFlagHelp(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "broken.toml")
+	require.NoError(t, os.WriteFile(file, []byte("[broken"), 0o600))
+	t.Setenv("SWYS_CONFIG", file)
+	t.Setenv("SWYS_HTTP_TIMEOUT", "invalid-ambient-duration")
+	run := func(args ...string) string {
+		t.Helper()
+		out, stderr, err := testcmd.RunStreams(t, cmd.NewCommand(), nil, append(args, "--help")...)
+		require.NoError(t, err)
+		require.Empty(t, stderr)
+		return string(out)
+	}
+
+	http := run("rest")
+	require.Contains(t, http, "Config: http.connect-timeout (inherits network.connect-timeout)")
+	require.Contains(t, http, "SWYS_HTTP_CONNECT_TIMEOUT (inherits SWYS_NETWORK_CONNECT_TIMEOUT)")
+	require.Contains(t, http, "swys config get KEY --explain")
+	require.Contains(t, http, "swys config set KEY VALUE")
+	require.Regexp(t, `--timeout duration[^\n]*\n +Config: http\.timeout \(inherits network\.timeout\)\n`+
+		` +Env: +SWYS_HTTP_TIMEOUT \(inherits SWYS_NETWORK_TIMEOUT\)`, http)
+	require.Regexp(t, `--http string[^\n]*\(default "auto"\)\n +Config: http\.http\n +Env: +SWYS_HTTP_HTTP`, http)
+	require.Contains(t, http, "Config: global.style")
+	require.Contains(t, http, "SWYS_GLOBAL_STYLE")
+	require.NotContains(t, http, "invalid-ambient-duration")
+	require.NotContains(t, http, "SWYS_HTTP_INSECURE")
+	require.NotContains(t, http, "SWYS_REST_")
+
+	aes := run("aes", "encrypt")
+	require.Contains(t, aes, "Config: aes.encrypt.chunk-size")
+	require.Contains(t, aes, "SWYS_AES_ENCRYPT_CHUNK_SIZE")
+	require.NotContains(t, aes, "SWYS_AES_ENCRYPT_KDF_")
+	require.NotContains(t, aes, "SWYS_AES_ENCRYPT_PASSWORD")
+	require.Contains(t, run("hash", "sha256"), "SWYS_HASH_SHA256_ENCODING (inherits SWYS_GLOBAL_ENCODING)")
+	require.Regexp(t, `--lock[^\n]*\(default true\)\n +Config: config\.edit\.lock\n +Env: +SWYS_CONFIG_EDIT_LOCK`, run("config", "edit"))
+	require.NotContains(t, run("config", "list"), "SWYS_CONFIG_LIST_FORMAT")
+}

@@ -30,6 +30,11 @@ By default, SwYS holds the writer lock from the time it takes the snapshot
 until the edit finishes. Other SwYS writers wait. Reads continue to see the
 saved configuration while you edit.
 
+If another writer is waiting, finish the active edit or stop the SwYS
+process holding the lock. The operating system releases the lock when
+the process exits. Leave the lock file in place so all writers continue
+to use the same file. Its presence alone does not mean an edit is active.
+
 Use **--lock=false** to edit without the lock. SwYS still checks for changes
 before saving. To change the default, set **config.edit.lock** in TOML or
 **SWYS_CONFIG_EDIT_LOCK** in the environment. An explicit flag takes priority.
