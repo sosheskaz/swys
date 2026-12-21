@@ -25,6 +25,7 @@ const (
 	httpRequestShape     = "http-request"
 	httpCommandName      = "http"
 	httpVersionAuto      = "auto"
+	httpVersionFullAuto  = "fullauto"
 	httpVersion11        = "1.1"
 	httpVersion2         = "2"
 	httpVersion3         = "3"
@@ -45,7 +46,7 @@ const (
 	httpDataFlagName     = "data"
 )
 
-var httpVersions = []string{httpVersionAuto, httpVersion11, httpVersion2, httpVersion3}
+var httpVersions = []string{httpVersionAuto, httpVersionFullAuto, httpVersion11, httpVersion2, httpVersion3}
 
 type httpOptions struct {
 	httpVersion      string
@@ -92,7 +93,9 @@ spelling is preserved. Body options include --data, --json, --input, form/file
 fields, and --stdin always.
 URLs without a scheme default to HTTPS. Use http:// for plain HTTP.
 Use --http to require a specific HTTP version on every request, including redirects.
-HTTP/3 is opt-in and requires a direct HTTPS connection over QUIC (UDP).
+For direct HTTPS, --http fullauto races QUIC (HTTP/3) against TCP/TLS
+(HTTP/2 or HTTP/1.1). It may query configured DNS servers for an HTTPS
+record to give advertised HTTP/3 a head start. The default auto uses TCP.
 Use --resolve HOST:PORT:ADDRESS[,ADDRESS] to override direct connection
 addresses without changing the URL host or TLS identity.
 Explicit methods other than GET and HEAD automatically read non-terminal stdin

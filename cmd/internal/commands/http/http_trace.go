@@ -2,6 +2,7 @@ package http
 
 import (
 	"bytes"
+	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
@@ -10,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptrace"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -30,6 +32,8 @@ type httpTraceHop struct { //nolint:govet // Grouping timestamps makes callback 
 	selectedConnect                       *httpTraceConnectAttempt
 	connectAttempts                       []*httpTraceConnectAttempt
 	method, url, address, network, reused string
+	http3Hint                             string
+	tcpStart, tcpDone                     time.Time
 	start, dnsStart, dnsDone, tlsStart    time.Time
 	tlsDone, firstByte, end               time.Time
 }
@@ -52,6 +56,7 @@ type httpTraceView struct { //nolint:govet // Field order keeps timing JSON in i
 	Address    string                 `json:"address,omitempty"`
 	Network    string                 `json:"network,omitempty"`
 	Connection string                 `json:"connection,omitempty"`
+	HTTP3Hint  string                 `json:"http3_hint,omitempty"`
 	DNS        string                 `json:"dns,omitempty"`
 	Connect    string                 `json:"connect,omitempty"`
 	Attempts   []httpTraceConnectView `json:"connect_attempts,omitempty"`
@@ -80,6 +85,34 @@ type httpTraceTLSView struct { //nolint:govet // Field order keeps the human-ori
 }
 
 func newHTTPTrace() *httpTrace { return &httpTrace{} }
+
+type fullAutoTraceKey struct{}
+
+type fullAutoTrace struct {
+	trace *httpTrace
+	hop   *httpTraceHop
+}
+
+func traceHTTP3Hint(ctx context.Context, hint bool) {
+	if f, ok := ctx.Value(fullAutoTraceKey{}).(fullAutoTrace); ok {
+		f.trace.mu.Lock()
+		defer f.trace.mu.Unlock()
+		f.hop.http3Hint = "none"
+		if hint {
+			f.hop.http3Hint = "h3 (QUIC head start)"
+		}
+	}
+}
+
+// net/http traces a second, already completed HandshakeContext at handoff.
+// Keep the actual interval separate until we know which connection won.
+func traceTCPHandshake(ctx context.Context, start, done time.Time) {
+	if f, ok := ctx.Value(fullAutoTraceKey{}).(fullAutoTrace); ok {
+		f.trace.mu.Lock()
+		defer f.trace.mu.Unlock()
+		f.hop.tcpStart, f.hop.tcpDone = start, done
+	}
+}
 
 func (trace *httpTrace) roundTrip(request *http.Request, transport http.RoundTripper) (*http.Response, error) {
 	hop := &httpTraceHop{start: time.Now(), method: request.Method, url: request.URL.Redacted()}
@@ -138,7 +171,11 @@ func (trace *httpTrace) roundTrip(request *http.Request, transport http.RoundTri
 			}
 			if info.Conn != nil {
 				hop.address = info.Conn.RemoteAddr().String()
-				hop.selectedConnect = connectAttemptForAddress(hop.connectAttempts, hop.address)
+				hop.network = info.Conn.RemoteAddr().Network()
+				if !hop.tcpStart.IsZero() && strings.HasPrefix(hop.network, "tcp") {
+					hop.tlsStart, hop.tlsDone = hop.tcpStart, hop.tcpDone
+				}
+				hop.selectedConnect = connectAttemptForAddress(hop.connectAttempts, hop.network, hop.address)
 				if hop.selectedConnect != nil {
 					hop.network = hop.selectedConnect.network
 				}
@@ -147,7 +184,8 @@ func (trace *httpTrace) roundTrip(request *http.Request, transport http.RoundTri
 		},
 		GotFirstResponseByte: func() { setTime(&hop.firstByte) },
 	}
-	response, err := transport.RoundTrip(request.WithContext(httptrace.WithClientTrace(request.Context(), clientTrace)))
+	ctx := context.WithValue(request.Context(), fullAutoTraceKey{}, fullAutoTrace{trace, hop})
+	response, err := transport.RoundTrip(request.WithContext(httptrace.WithClientTrace(ctx, clientTrace)))
 	if err != nil {
 		trace.mu.Lock()
 		hop.end = time.Now()
@@ -169,9 +207,9 @@ func unfinishedConnectAttempt(attempts []*httpTraceConnectAttempt, network, addr
 	return nil
 }
 
-func connectAttemptForAddress(attempts []*httpTraceConnectAttempt, address string) *httpTraceConnectAttempt {
+func connectAttemptForAddress(attempts []*httpTraceConnectAttempt, network, address string) *httpTraceConnectAttempt {
 	for i := len(attempts) - 1; i >= 0; i-- {
-		if attempts[i].address == address {
+		if attempts[i].address == address && strings.TrimRight(attempts[i].network, "46") == strings.TrimRight(network, "46") {
 			return attempts[i]
 		}
 	}
@@ -220,7 +258,7 @@ func (trace *httpTrace) views() []httpTraceView {
 	defer trace.mu.Unlock()
 	views := make([]httpTraceView, 0, len(trace.hops))
 	for _, hop := range trace.hops {
-		view := httpTraceView{Method: hop.method, URL: hop.url, Address: hop.address, Network: hop.network, Connection: hop.reused}
+		view := httpTraceView{Method: hop.method, URL: hop.url, Address: hop.address, Network: hop.network, Connection: hop.reused, HTTP3Hint: hop.http3Hint}
 		view.DNS = elapsed(hop.dnsStart, firstNonZero(hop.dnsDone, firstConnectStart(hop.connectAttempts), hop.tlsStart, hop.firstByte, hop.end))
 		selected := hop.selectedConnect
 		if selected == nil {
@@ -318,7 +356,10 @@ func (trace *httpTrace) writeText(output io.Writer, options textdisplay.Options)
 		}
 		printer.Heading(fmt.Sprintf("http trace %d: %s %s", index+1, view.Method, view.URL))
 		connection := []textdisplay.Field{
-			{Label: "network", Value: view.Network}, {Label: "address", Value: view.Address}, {Label: "connection", Value: view.Connection},
+			{Label: "network", Value: view.Network},
+			{Label: "address", Value: view.Address},
+			{Label: "connection", Value: view.Connection},
+			{Label: "http3 hint", Value: view.HTTP3Hint},
 		}
 		for _, attempt := range view.Attempts {
 			value := fmt.Sprintf("%s %s, duration=%s", attempt.Network, attempt.Address, attempt.Duration)

@@ -284,9 +284,12 @@ wait = "15s"
 ```
 
 The `http.http` setting selects the HTTP version for both `swys http` and
-`swys rest`. Use a quoted string in TOML (`"auto"`, `"1.1"`, `"2"` or `"3"`).
+`swys rest`. Use a quoted string in TOML
+(`"auto"`, `"fullauto"`, `"1.1"`, `"2"` or `"3"`).
 `SWYS_HTTP_HTTP` overrides the file, and `--http` overrides both. The built-in
-`auto` never tries QUIC.
+`auto` never tries QUIC. Opt in with `--http fullauto` to race HTTP/3 against
+HTTP/2 or HTTP/1.1 on direct HTTPS connections. This mode can query configured
+DNS servers directly for HTTPS records, which may bypass split DNS or VPN policy.
 
 Use `global.format` or `SWYS_GLOBAL_FORMAT` to choose `text`, `plain` or
 `json` for structured reports and RPC discovery. For example,

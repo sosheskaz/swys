@@ -127,6 +127,11 @@ func parseResolveAddresses(value string) ([]netip.Addr, error) {
 	return addresses, nil
 }
 
+// ResolvedHost pins both transports to the same ordered result of a single lookup.
+func ResolvedHost(host string, port uint16, addresses []netip.Addr) Resolver {
+	return Resolver{resolveKey{host: strings.ToLower(host), port: port}: addresses}
+}
+
 // DialContext preserves the requested host identity while overriding connection addresses.
 func (resolver Resolver) DialContext(
 	dialer *net.Dialer,
@@ -199,7 +204,7 @@ type resolvedDialError struct {
 }
 
 func (err *resolvedDialError) Error() string {
-	return fmt.Sprintf("dial %s using --resolve: %v", err.address, errors.Join(err.attempts...))
+	return fmt.Sprintf("dial %s using resolved addresses: %v", err.address, errors.Join(err.attempts...))
 }
 
 func (err *resolvedDialError) Unwrap() []error {

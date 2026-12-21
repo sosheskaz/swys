@@ -285,7 +285,11 @@ func Resolve(ctx context.Context, request Request, deps Dependencies) (Result, e
 	if request.Resolver == ResolverSystem {
 		return resolveSystem(ctx, &request, deps.System)
 	}
-	return resolveDirect(ctx, &request, deps)
+	reply, err := queryDirect(ctx, &request, deps)
+	if err != nil {
+		return Result{}, err
+	}
+	return makeResult(&request, reply.server, reply.transport, reply.message), nil
 }
 
 func validateRequest(r *Request) error {
@@ -385,14 +389,20 @@ func resolveSystem(ctx context.Context, r *Request, res SystemResolver) (Result,
 	return result, nil
 }
 
-func resolveDirect(ctx context.Context, r *Request, deps Dependencies) (Result, error) {
+type directReply struct {
+	message   *externalDNS.Msg
+	server    string
+	transport Transport
+}
+
+func queryDirect(ctx context.Context, r *Request, deps Dependencies) (directReply, error) {
 	candidates, err := requestEndpoints(r, deps)
 	if err != nil {
-		return Result{}, err
+		return directReply{}, err
 	}
 	request := externalDNS.NewMsg(r.Name, r.Type)
 	if request == nil {
-		return Result{}, ErrInvalidRequest
+		return directReply{}, ErrInvalidRequest
 	}
 	var errs []error
 	for i, candidate := range candidates {
@@ -412,9 +422,9 @@ func resolveDirect(ctx context.Context, r *Request, deps Dependencies) (Result, 
 			errs = append(errs, err)
 			continue
 		}
-		return makeResult(r, e.address, used, response), nil
+		return directReply{message: response, server: e.address, transport: used}, nil
 	}
-	return Result{}, fmt.Errorf("DNS query failed: %w", errors.Join(errs...))
+	return directReply{}, fmt.Errorf("DNS query failed: %w", errors.Join(errs...))
 }
 
 type endpointCandidate struct {

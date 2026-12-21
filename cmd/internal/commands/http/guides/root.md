@@ -51,6 +51,29 @@ Use **--http 3** to require HTTP/3 over QUIC. This needs a direct HTTPS connecti
 swys rest --http 3 https://example.com --select response --trace
 ```
 
+## Negotiate across QUIC and TCP
+
+Use **--http fullauto** to try HTTP/3 alongside HTTP/2 and HTTP/1.1 on direct
+HTTPS connections. Cleartext and proxied requests keep the **auto** behavior.
+
+```sh
+swys rest --http fullauto https://example.com --select response --trace
+```
+
+SwYS sends the request on the first connection to complete its TLS handshake.
+Both handshakes can present a configured client certificate. SwYS reuses the
+winning connection when possible and races again for each new direct HTTPS
+origin on redirects. A request failure never triggers a retry on the other
+transport.
+
+While resolving a hostname, SwYS may also query the configured DNS servers
+directly for an HTTPS record. This can bypass split DNS or VPN policy. IP
+addresses and **--resolve** overrides skip the query. If a record advertises
+**h3** for the same host and port by the time addresses are ready, QUIC gets
+up to 100 ms to connect before TCP starts. A QUIC failure starts TCP immediately.
+Otherwise the handshakes start together. **--trace** shows the hint and the
+selected connection.
+
 ## Send a body
 
 An explicit body implies POST unless --method (-X) selects another method. Body selection includes --data (even an empty value), --json (-j), --input (-i), form/file fields, and --stdin always. The --stdin auto or never policy alone leaves a bare request as GET.
