@@ -1,6 +1,7 @@
 package config_test
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -35,6 +36,52 @@ func TestExampleConfigDefaults(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, string(content), "[network]\n# ")
 	require.NotContains(t, string(content), "2m")
+}
+
+func TestExampleConfigListOverrides(t *testing.T) {
+	list := func(args ...string) []byte {
+		t.Helper()
+		stdout, stderr, err := testcmd.RunStreams(t, cmd.NewCommand(), nil, append([]string{"config", "list"}, args...)...)
+		require.NoError(t, err)
+		require.Empty(t, stderr)
+		return stdout
+	}
+
+	// Isolate the example from any other defaults set in the user's shell.
+	var catalog []struct {
+		Env string `json:"env"`
+	}
+	require.NoError(t, json.Unmarshal(list("--no-config", "-f", "json"), &catalog))
+	for _, setting := range catalog {
+		t.Setenv(setting.Env, "")
+		require.NoError(t, os.Unsetenv(setting.Env))
+	}
+	file := filepath.Join(t.TempDir(), "config.toml")
+	require.NoError(t, os.WriteFile(file, []byte("[http]\nfollow = true\ntimeout = '2m'\n"), 0o600))
+	t.Setenv("SWYS_CONFIG", file)
+	t.Setenv("SWYS_DNS_PORT", "53")
+	t.Setenv("SWYS_NETWORK_TIMEOUT", "30s")
+
+	type row struct {
+		Key    string `json:"key"`
+		Value  string `json:"value"`
+		Source string `json:"source"`
+	}
+	var rows []row
+	require.NoError(t, json.Unmarshal(list("--overrides", "-f", "json"), &rows))
+	require.Equal(t, []row{
+		{"dns.port", "53", "SWYS_DNS_PORT"},
+		{"http.follow", "true", "file http.follow"},
+		{"http.timeout", "30s", "SWYS_NETWORK_TIMEOUT"},
+		{"network.timeout", "30s", "SWYS_NETWORK_TIMEOUT"},
+	}, rows)
+
+	plain := string(list("--overrides", "-f", "plain"))
+	require.Contains(t, plain, "http.timeout = 30s")
+	require.NotContains(t, plain, "dns.timeout =")
+	require.NotContains(t, plain, "\x1b")
+	require.JSONEq(t, "[]", string(list("--no-config", "--overrides", "-f", "json")))
+	require.Empty(t, list("--no-config", "--overrides", "-f", "plain"))
 }
 
 func TestRepairInvalidDefaultsIndividually(t *testing.T) {

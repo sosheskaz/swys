@@ -144,7 +144,8 @@ func newGet(lifecycle *commandio.Lifecycle) *cobra.Command {
 }
 
 func newList(lifecycle *commandio.Lifecycle) *cobra.Command {
-	return commandio.StructuredOutputCommand(&cobra.Command{
+	var overrides bool
+	list := commandio.StructuredOutputCommand(&cobra.Command{
 		Annotations: lifecycle.FlagCompletions.Annotations(),
 		Use:         "list", Short: "Show available defaults, sources and environment names", Args: cobra.NoArgs,
 		ValidArgsFunction: cobra.NoFileCompletions,
@@ -153,7 +154,7 @@ func newList(lifecycle *commandio.Lifecycle) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			entries, err := lifecycle.Settings.List(cmd)
+			entries, err := lifecycle.Settings.List(cmd, overrides)
 			if err != nil {
 				return err
 			}
@@ -163,6 +164,8 @@ func newList(lifecycle *commandio.Lifecycle) *cobra.Command {
 			return writeReport(cmd, format, entries, false)
 		},
 	}, formats)
+	list.Flags().BoolVar(&overrides, "overrides", false, "show only keys set directly in the configuration file or environment")
+	return list
 }
 
 func writeLine(cmd *cobra.Command, value string) error {

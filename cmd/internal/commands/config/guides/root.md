@@ -2,7 +2,8 @@
 
 SwYS reads one user TOML file and recognizes an environment variable for every
 configurable default. Run **config path** to locate the file and **config list**
-to discover the keys. No file is required for normal use.
+to discover the keys. Use **config list --overrides** to see just the keys
+set in the file or environment. No file is required for normal use.
 
 ## Set a shared timeout and an exception
 
@@ -38,7 +39,8 @@ invocation.
 - **global.style** sets the presentation policy. Command-specific keys follow the canonical command name and long flag name.
 
 The file supplies reusable defaults. Keep credentials and payloads out of it.
-Choose output paths and any verification exceptions explicitly for each command.
+Choose output paths, password encryption costs and any verification exceptions
+explicitly for each command.
 Command help shows built-in defaults.
 
 ## Inspect or remove a setting

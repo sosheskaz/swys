@@ -68,18 +68,25 @@ func (m *Manager) Choices(key string) []string {
 	return b.choices()
 }
 
-func (s sources) entry(b binding) (Entry, error) {
+// entry also reports whether any source sets this key directly, even when
+// a shared environment variable takes precedence over its file value.
+func (s sources) entry(b binding) (Entry, bool, error) {
 	e := Entry{Key: b.key, Env: envName(b.key), Description: b.description(), Builtin: b.builtin()}
-	s.visit(b, func(l Layer) bool { e.Layers = append(e.Layers, l); return true })
+	var direct bool
+	s.visit(b, func(l Layer) bool {
+		direct = direct || !l.shared
+		e.Layers = append(e.Layers, l)
+		return true
+	})
 	if len(e.Layers) > 0 {
 		top := e.Layers[0]
 		if _, err := b.parseLayer(top); err != nil {
-			return Entry{}, fmt.Errorf("%s: %w", top.Source, err)
+			return Entry{}, false, fmt.Errorf("%s: %w", top.Source, err)
 		}
 	}
 	e.Layers = append(e.Layers, Layer{Source: "built-in", Value: e.Builtin})
 	e.Source, e.Value = e.Layers[0].Source, e.Layers[0].Value
-	return e, nil
+	return e, direct, nil
 }
 
 // Get reports the sources of a single key in priority order.
@@ -92,11 +99,13 @@ func (m *Manager) Get(cmd *cobra.Command, key string) (Entry, error) {
 	if err != nil {
 		return Entry{}, err
 	}
-	return s.entry(b)
+	e, _, err := s.entry(b)
+	return e, err
 }
 
-// List reports the entire catalog from a single file read.
-func (m *Manager) List(cmd *cobra.Command) ([]Entry, error) {
+// List reports the catalog from a single file read, optionally restricted to
+// keys explicitly set in the file or environment.
+func (m *Manager) List(cmd *cobra.Command, overridesOnly bool) ([]Entry, error) {
 	s, err := m.load(cmd)
 	if err != nil {
 		return nil, err
@@ -108,11 +117,13 @@ func (m *Manager) List(cmd *cobra.Command) ([]Entry, error) {
 		if findErr != nil {
 			return nil, findErr
 		}
-		e, entryErr := s.entry(b)
+		e, direct, entryErr := s.entry(b)
 		if entryErr != nil {
 			return nil, entryErr
 		}
-		out = append(out, e)
+		if !overridesOnly || direct {
+			out = append(out, e)
+		}
 	}
 	return out, nil
 }

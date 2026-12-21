@@ -197,13 +197,17 @@ guide explains the available choices.
 ## Configure defaults
 
 Use `swys config path` to locate the user file and `swys config list` to
-discover settings and their environment variables. Try these commands in a
-fresh directory to see how HTTP inherits a shared timeout. They edit only
-`demo.toml` in that directory.
+discover settings and their environment variables. Run
+`swys config list --overrides` to see just the keys set in the file or
+environment. A shared key appears once, even when many commands inherit it.
+
+Try these commands in a fresh directory to see how HTTP inherits a shared
+timeout.
 
 ```sh
 swys --config ./demo.toml config set network.timeout 30s
 swys --config ./demo.toml config set http.timeout 2m
+swys --config ./demo.toml config list --overrides
 swys --config ./demo.toml config validate
 swys --config ./demo.toml config get http.timeout --explain
 ```
@@ -237,7 +241,8 @@ as its source.
 Updates preserve surrounding comments and formatting. Inserting a key into a
 one-line inline table expands it using TOML 1.1. `unset` removes the setting
 and its unchanged generated description. Edits follow an existing symlink
-to its target and leave the link intact.
+to its target and leave the link intact. Only `set` and `unset` take a lock.
+They leave an empty lock file beside the target to coordinate future edits.
 
 You can also edit the TOML directly. Use the canonical command path as the
 table name and the long flag name as the key.
@@ -312,6 +317,8 @@ Run `swys config validate` to check all settings, including values that an
 individual command may never use. Use `--no-config` to ignore the file and
 generated setting variables for one invocation. Keep credentials, input and
 output paths, password commands and insecure overrides out of the file.
+Password encryption costs (`--kdf-memory`, `--kdf-passes` and
+`--kdf-parallelism`) can only be changed by explicit command-line flags.
 Run `swys help config` for the configuration guide.
 
 ## Useful tasks
