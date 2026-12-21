@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -107,16 +108,33 @@ func echoServer(t *testing.T, secure, http2 bool) *httptest.Server {
 
 func streamingServer(t *testing.T, mode string, secure bool) *httptest.Server {
 	t.Helper()
+	wantProto := "HTTP/1.1"
+	if mode == "bidi" || secure {
+		wantProto = "HTTP/2.0"
+	}
+	server := httptest.NewUnstartedServer(streamingHandler(t, mode, wantProto))
+	server.Config.Protocols = new(http.Protocols)
+	server.Config.Protocols.SetHTTP1(true)
+	server.Config.Protocols.SetUnencryptedHTTP2(true)
+	if secure {
+		server.EnableHTTP2 = true
+		server.Config.Protocols.SetHTTP2(true)
+		server.StartTLS()
+	} else {
+		server.Start()
+	}
+	t.Cleanup(server.Close)
+	return server
+}
+
+func streamingHandler(t *testing.T, mode, wantProto string) http.Handler {
+	t.Helper()
 	types := map[string]connect.StreamType{"server": connect.StreamTypeServer, "client": connect.StreamTypeClient, "bidi": connect.StreamTypeBidi}
 	service := connect.NewServer()
 	service.Register(connect.Method{
 		Spec: connect.Spec{Procedure: echoMethod, StreamType: types[mode]},
 		Handler: func(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
 			info, _ := connecthttp.ServerInfoForContext(ctx)
-			wantProto := "HTTP/1.1"
-			if mode == "bidi" || secure {
-				wantProto = "HTTP/2.0"
-			}
 			assert.Equal(t, wantProto, info.RequestProto())
 			count := 0
 			for {
@@ -146,26 +164,15 @@ func streamingServer(t *testing.T, mode string, secure bool) *httptest.Server {
 	})
 	mux := http.NewServeMux()
 	connecthttp.Mount(mux, service)
-	server := httptest.NewUnstartedServer(mux)
-	server.Config.Protocols = new(http.Protocols)
-	server.Config.Protocols.SetHTTP1(true)
-	server.Config.Protocols.SetUnencryptedHTTP2(true)
-	if secure {
-		server.EnableHTTP2 = true
-		server.Config.Protocols.SetHTTP2(true)
-		server.StartTLS()
-	} else {
-		server.Start()
-	}
-	t.Cleanup(server.Close)
-	return server
+	return mux
 }
 
-func newRootForArgs(args []string) *cobra.Command {
+func newRootForArgs(args []string) (*cobra.Command, []string) {
 	if flagcompletion.IsRequest(args) {
-		return cmd.NewCommandWithCompletions()
+		// Remote reflection honors the user's HTTP mode, even on Tab.
+		return cmd.NewCommandWithCompletions(), slices.Insert(slices.Clone(args), 1, "--no-config")
 	}
-	return cmd.NewCommandWithoutConfig()
+	return cmd.NewCommandWithoutConfig(), args
 }
 
 func run(t *testing.T, input io.Reader, args ...string) (string, string, error) {
@@ -173,7 +180,7 @@ func run(t *testing.T, input io.Reader, args ...string) (string, string, error) 
 	if input == nil {
 		input = strings.NewReader("")
 	}
-	root := newRootForArgs(args)
+	root, args := newRootForArgs(args)
 	root.SetContext(t.Context())
 	output, diagnostics, err := testcmd.RunStreams(t, root, input, args...)
 	return string(output), string(diagnostics), err

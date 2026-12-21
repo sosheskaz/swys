@@ -38,7 +38,7 @@ For example, SWYS_NETWORK_TIMEOUT overrides http.timeout in the file. Use
 **--no-config** to ignore the file and generated environment overrides for an
 invocation.
 
-- **network.http** selects auto, fullauto, 1.1, 2 or 3. Use **http.http** for an exception shared by **http** and **rest**. Use **dns.http** for DNS over HTTPS.
+- **network.http** selects auto, fullauto, 1.1, 2 or 3. Use **http.http** for an exception shared by **http** and **rest**. Use **dns.http** for DNS over HTTPS and **crpc.http** for Connect RPC, including remote completion.
 - **network.timeout** sets the whole-operation timeout for DNS, HTTP, gRPC and Connect RPC.
 - **network.connect-timeout** sets outbound connection setup timeouts for HTTP, Connect RPC, net connect and cert connect.
 - **global.format** selects text, plain or json for structured reports and RPC discovery. HTTP bodies, RPC calls and templates keep their own formats.

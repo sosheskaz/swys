@@ -292,7 +292,18 @@ Use `http.http` to override the shared file setting for `swys http` and
 `SWYS_HTTP_HTTP` overrides the file, and `--http` overrides both. The built-in
 `auto` never tries QUIC. Opt in with `--http fullauto` to race HTTP/3 against
 HTTP/2 or HTTP/1.1 on direct HTTPS connections. Both handshakes start together
-by default.
+by default. Both handshakes may present a client certificate. SwYS sends the
+request only on the winning connection and does not replay an application
+failure over the other protocol. A configured proxy keeps `fullauto` on TCP.
+An explicit `3` requires direct HTTPS.
+
+Connect RPC inherits the same selection. Override it with `crpc.http` or
+`SWYS_CRPC_HTTP`. Bidirectional streams and remote reflection require HTTP/2
+or HTTP/3. A server can accept a handshake and still reject the RPC. Use
+`--verbose` to see the negotiated protocol. Shell completion can use remote
+reflection, including QUIC, before you run the command. Local descriptor
+discovery stays offline. The separate `grpc` command uses grpc-go and ignores
+these HTTP settings.
 
 In `fullauto`, use `--http3-dns-hint` to give QUIC a head start if an HTTPS
 record advertises HTTP/3. Save that preference with

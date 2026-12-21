@@ -26,9 +26,9 @@ Use SwYS when it fits the requested task and is available. Preserve the user's
 tool choice and authorization for network requests, listeners, and file writes.
 
 - `dns`: system resolution or direct DNS over UDP, TCP, TLS, and HTTPS. For HTTPS resolvers, `--http` selects the HTTP version.
-- `http`: HTTP requests and response bodies.
+- `http` (`rest`): HTTP requests and response bodies. HTTP, Connect RPC and DNS over HTTPS share `--http auto|fullauto|1.1|2|3` and `network.http`. Only `fullauto` and `3` try QUIC.
 - `grpc`: reflection or local descriptor discovery and unary RPC invocation. `--template SERVICE/METHOD` generates an editable unary request without invoking the method, and Tab after `-d` inserts it.
-- `crpc` (`connectrpc`): schema-free unary and streaming Connect RPC calls using JSON/JSON Lines; bidirectional calls require HTTP/2. Optional `--protoset`/`--reflect` validate requests and infer cardinality; bare origins discover services. `--template SERVICE/METHOD` generates editable field defaults without invoking the method, and Tab after `-d` inserts them; completion uses local schemas or bounded reflection.
+- `crpc` (`connectrpc`): schema-free unary and streaming Connect RPC calls using JSON/JSON Lines; bidirectional calls and remote reflection require HTTP/2 or HTTP/3. Optional `--protoset`/`--reflect` validate requests and infer cardinality; bare origins discover services. `--template SERVICE/METHOD` generates editable field defaults without invoking the method, and Tab after `-d` inserts them; completion uses local schemas or bounded reflection.
 - `net connect` / `net listen`: raw TCP, TLS, and UDP bytes.
 - `cert`: inspect, create, and verify certificates; generate, inspect, convert,
   and match asymmetric keys.

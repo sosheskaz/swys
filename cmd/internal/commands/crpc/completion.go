@@ -16,8 +16,10 @@ import (
 	"github.com/sosheskaz/swys/cmd/internal/cli/commandio"
 	"github.com/sosheskaz/swys/cmd/internal/cli/flagcompletion"
 	"github.com/sosheskaz/swys/cmd/internal/cli/presentation"
+	clisettings "github.com/sosheskaz/swys/cmd/internal/cli/settings"
 	"github.com/sosheskaz/swys/cmd/internal/cli/tlsconfig"
 	"github.com/sosheskaz/swys/internal/connectrpc"
+	"github.com/sosheskaz/swys/internal/httpclient"
 	"github.com/sosheskaz/swys/internal/protoschema"
 	"github.com/sosheskaz/swys/internal/textdisplay"
 )
@@ -44,31 +46,34 @@ var completionPlaceholders = map[string]string{
 	flagTemplate: "placeholder.Service/Method", flagData: "{}", flagStream: streamUnary, "format": formatJSON,
 }
 
+type completionProbe struct {
+	defaults *clisettings.Manager
+	words    []string
+}
+
 func registerCompletion(command *cobra.Command, settings *options, lifecycle *commandio.Lifecycle) {
-	// words holds the completion request's words, from the command name through
-	// the word being completed, once prepareCompletion has seen them.
-	var words []string
+	probe := &completionProbe{defaults: lifecycle.Settings}
 	command.ValidArgsFunction = func(cmd *cobra.Command, args []string, prefix string) ([]string, cobra.ShellCompDirective) {
 		if len(args) != 1 {
 			return nil, cobra.ShellCompDirectiveNoFileComp
 		}
-		return completeSchema(cmd, words, prefix, "", completeMethod)
+		return probe.completeSchema(cmd, prefix, "", completeMethod)
 	}
 	for name, kind := range map[string]completionKind{flagList: completeService, flagDescribe: completeSymbol, flagTemplate: completeMethod} {
 		register := func(cmd *cobra.Command, _ []string, prefix string) ([]string, cobra.ShellCompDirective) {
-			return completeSchema(cmd, words, prefix, name, kind)
+			return probe.completeSchema(cmd, prefix, name, kind)
 		}
 		mustComplete(command, name, register)
 	}
-	mustComplete(command, "format", formatCompletion(settings, &words))
-	mustComplete(command, flagStream, streamCompletion(settings, &words))
-	mustComplete(command, flagData, dataCompletion(&words))
+	mustComplete(command, "format", probe.formatCompletion(settings))
+	mustComplete(command, flagStream, probe.streamCompletion(settings))
+	mustComplete(command, flagData, probe.dataCompletion())
 	for _, name := range []string{flagHeader, "resolve", flagServerName, flagMaxMessageSize} {
 		mustComplete(command, name, cobra.NoFileCompletions)
 	}
 	lifecycle.RegisterCompletion(func(completionCmd *cobra.Command, args []string) {
 		if prepareCompletion(completionCmd, args, command) {
-			words = slices.Clone(args)
+			probe.words = slices.Clone(args)
 		}
 	})
 }
@@ -77,9 +82,10 @@ func registerCompletion(command *cobra.Command, settings *options, lifecycle *co
 // parse it, with the word being completed filled by a valid placeholder, after
 // it passed execution's checks.
 type completion struct {
+	defaults *clisettings.Manager
 	cmd      *cobra.Command
 	settings *options
-	validatedLine
+	*validatedLine
 }
 
 // completionLine parses and validates the completed line on a probe command.
@@ -90,7 +96,8 @@ type completion struct {
 // candidate only in place of prefix. It assumes the user will supply the
 // request with -d unless the line already selects stdin explicitly, so it never
 // consults stdin's state. Callers bound later work with the probe's context.
-func completionLine(cmd *cobra.Command, words []string, slot, prefix string) (completion, error) {
+func (p *completionProbe) completionLine(cmd *cobra.Command, slot, prefix string) (completion, error) {
+	words := p.words
 	if len(words) == 0 || !strings.HasSuffix(words[len(words)-1], prefix) {
 		return completion{}, ErrInvalidFlags
 	}
@@ -121,14 +128,14 @@ func completionLine(cmd *cobra.Command, words []string, slot, prefix string) (co
 		return completion{}, err
 	}
 	line, err := validateLine(probe, args, settings, func() bool { return false })
-	return completion{cmd: probe, settings: settings, validatedLine: line}, err
+	return completion{cmd: probe, defaults: p.defaults, settings: settings, validatedLine: &line}, err
 }
 
-func formatCompletion(settings *options, words *[]string) cobra.CompletionFunc {
+func (p *completionProbe) formatCompletion(settings *options) cobra.CompletionFunc {
 	return func(cmd *cobra.Command, _ []string, prefix string) ([]string, cobra.ShellCompDirective) {
 		ctx, cancel := context.WithTimeout(cmd.Context(), completionTimeout)
 		defer cancel()
-		line, err := completionLine(cmd, *words, "format", prefix)
+		line, err := p.completionLine(cmd, "format", prefix)
 		if err == nil {
 			line.cmd.SetContext(ctx)
 		}
@@ -155,11 +162,11 @@ func formatCompletion(settings *options, words *[]string) cobra.CompletionFunc {
 	}
 }
 
-func streamCompletion(settings *options, words *[]string) cobra.CompletionFunc {
+func (p *completionProbe) streamCompletion(settings *options) cobra.CompletionFunc {
 	return func(cmd *cobra.Command, _ []string, prefix string) ([]string, cobra.ShellCompDirective) {
 		ctx, cancel := context.WithTimeout(cmd.Context(), completionTimeout)
 		defer cancel()
-		line, err := completionLine(cmd, *words, flagStream, prefix)
+		line, err := p.completionLine(cmd, flagStream, prefix)
 		if err == nil {
 			line.cmd.SetContext(ctx)
 		}
@@ -176,7 +183,10 @@ func streamCompletion(settings *options, words *[]string) cobra.CompletionFunc {
 		}
 		descriptions := map[string]string{
 			streamUnary: "One request and one response", streamServer: "One request and many responses",
-			streamClient: "Many requests and one response", streamBidi: "Messages in both directions; requires HTTP/2",
+			streamClient: "Many requests and one response", streamBidi: "Messages in both directions over HTTP/2 or HTTP/3",
+		}
+		if settings.httpMode == httpclient.HTTP11 {
+			modes = slices.DeleteFunc(modes, func(mode string) bool { return mode == streamBidi })
 		}
 		values := matching(modes, prefix)
 		for i, value := range values {
@@ -267,11 +277,11 @@ func requestValidator(line completion) (func(protoreflect.MethodDescriptor, *pro
 }
 
 // dataCompletion offers the selected method's compact request template.
-func dataCompletion(words *[]string) cobra.CompletionFunc {
+func (p *completionProbe) dataCompletion() cobra.CompletionFunc {
 	return func(cmd *cobra.Command, _ []string, prefix string) ([]string, cobra.ShellCompDirective) {
 		ctx, cancel := context.WithTimeout(cmd.Context(), completionTimeout)
 		defer cancel()
-		line, err := completionLine(cmd, *words, flagData, prefix)
+		line, err := p.completionLine(cmd, flagData, prefix)
 		if err == nil {
 			line.cmd.SetContext(ctx)
 		}
@@ -323,14 +333,14 @@ func mustComplete(command *cobra.Command, name string, fn cobra.CompletionFunc) 
 	}
 }
 
-func completeSchema(cmd *cobra.Command, words []string, prefix, slot string, kind completionKind) ([]string, cobra.ShellCompDirective) {
+func (p *completionProbe) completeSchema(cmd *cobra.Command, prefix, slot string, kind completionKind) ([]string, cobra.ShellCompDirective) {
 	directive := cobra.ShellCompDirectiveNoFileComp
 	if kind == completeMethod && !strings.Contains(prefix, "/") {
 		directive |= cobra.ShellCompDirectiveNoSpace
 	}
 	ctx, cancel := context.WithTimeout(cmd.Context(), completionTimeout)
 	defer cancel()
-	line, err := completionLine(cmd, words, slot, prefix)
+	line, err := p.completionLine(cmd, slot, prefix)
 	if err != nil {
 		return nil, directive
 	}
@@ -441,6 +451,22 @@ func remoteCompletionSchema(line completion, prefix string, kind completionKind)
 	if tlsconfig.UsesStdin(cmd) || auth.UsesStdin(cmd.Flags()) {
 		return nil, ErrInvalidFlags
 	}
+	// Only remote completion needs the saved HTTP mode. Keep the probe's
+	// other settings explicit, including its independent time budget.
+	mode := settings.httpMode
+	if !cmd.Flags().Changed("http") {
+		entry, err := line.defaults.Get(cmd, "crpc.http")
+		if err != nil {
+			return nil, err
+		}
+		mode = entry.Value
+	}
+	if mode == httpclient.HTTP11 {
+		return nil, errDuplexHTTP
+	}
+	if err := httpclient.ValidateRoute(mode, line.target.base); err != nil {
+		return nil, err
+	}
 	if err := applyAuthorization(cmd, line.headers); err != nil {
 		return nil, err
 	}
@@ -451,7 +477,7 @@ func remoteCompletionSchema(line completion, prefix string, kind completionKind)
 	ctx, cancel := commandio.NetworkSetupContext(cmd.Context(), settings.reflectionTimeout)
 	defer cancel()
 	ctx, _ = callContext(ctx, line.headers)
-	connection := connectrpc.Options{TLS: tlsOptions, Resolves: line.resolver, ConnectTimeout: settings.connectTimeout}
+	connection := connectrpc.Options{HTTPMode: mode, TLS: tlsOptions, Resolves: line.resolver, ConnectTimeout: settings.connectTimeout}
 	return reflectCompletion(ctx, line.target.base, connection, prefix, kind)
 }
 
@@ -673,6 +699,9 @@ func hideInapplicableFlags(command, probe *cobra.Command) {
 	}
 	if probe.Flags().Changed(flagProtoset) {
 		hide(flagReflect, flagReflectionTimeout)
+		if hasDiscoveryFlag(probe) {
+			hide("http")
+		}
 	}
 	if probe.Flags().Changed(flagReflect) {
 		hide(flagProtoset)
