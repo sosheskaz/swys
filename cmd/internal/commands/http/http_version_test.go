@@ -179,4 +179,7 @@ func acceptSOCKSConnect(t *testing.T, conn net.Conn) {
 			return
 		}
 	}
+	if err := conn.SetDeadline(time.Time{}); err != nil {
+		t.Errorf("clear SOCKS handshake deadline: %v", err)
+	}
 }
