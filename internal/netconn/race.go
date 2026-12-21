@@ -1,4 +1,4 @@
-package httpclient
+package netconn
 
 import (
 	"context"
@@ -7,11 +7,10 @@ import (
 	"net"
 	"net/netip"
 	"time"
-
-	"github.com/sosheskaz/swys/internal/netconn"
 )
 
-func httpTargets(ips []netip.Addr, port uint16) []netip.AddrPort {
+// Targets pairs the supplied IP addresses with a port, unmapping IPv4.
+func Targets(ips []netip.Addr, port uint16) []netip.AddrPort {
 	targets := make([]netip.AddrPort, len(ips))
 	for i, ip := range ips {
 		targets[i] = netip.AddrPortFrom(ip.Unmap(), port)
@@ -19,9 +18,9 @@ func httpTargets(ips []netip.Addr, port uint16) []netip.AddrPort {
 	return targets
 }
 
-// Follow the system resolver's preferred family and preserve order within
+// DialFamilies follows the system resolver's preferred family and preserves order within
 // each family. A stalled handshake must not block the other family indefinitely.
-func dialHTTPFamilies[T any](ctx context.Context, targets []netip.AddrPort,
+func DialFamilies[T any](ctx context.Context, targets []netip.AddrPort,
 	dial func(context.Context, netip.AddrPort) (*T, error), discard func(*T) error,
 ) (*T, error) {
 	var primary, fallback []netip.AddrPort
@@ -33,16 +32,17 @@ func dialHTTPFamilies[T any](ctx context.Context, targets []netip.AddrPort,
 		}
 	}
 	if len(fallback) == 0 {
-		return dialHTTPSeries(ctx, primary, dial)
+		return DialSeries(ctx, primary, dial)
 	}
-	return raceDials(ctx, 250*time.Millisecond, func(ctx context.Context) (*T, error) {
-		return dialHTTPSeries(ctx, primary, dial)
+	return RaceDials(ctx, 250*time.Millisecond, func(ctx context.Context) (*T, error) {
+		return DialSeries(ctx, primary, dial)
 	}, func(ctx context.Context) (*T, error) {
-		return dialHTTPSeries(ctx, fallback, dial)
+		return DialSeries(ctx, fallback, dial)
 	}, discard)
 }
 
-func dialHTTPSeries[T any](ctx context.Context, targets []netip.AddrPort,
+// DialSeries tries addresses in order within the remaining time budget.
+func DialSeries[T any](ctx context.Context, targets []netip.AddrPort,
 	dial func(context.Context, netip.AddrPort) (*T, error),
 ) (*T, error) {
 	var failures error
@@ -50,7 +50,7 @@ func dialHTTPSeries[T any](ctx context.Context, targets []netip.AddrPort,
 		if err := ctx.Err(); err != nil {
 			return nil, errors.Join(failures, err)
 		}
-		attempt, cancel := netconn.ResolveAttemptContext(ctx, len(targets)-index)
+		attempt, cancel := ResolveAttemptContext(ctx, len(targets)-index)
 		conn, err := dial(attempt, target)
 		cancel()
 		if err == nil {
@@ -64,9 +64,9 @@ func dialHTTPSeries[T any](ctx context.Context, targets []netip.AddrPort,
 	return nil, failures
 }
 
-// raceDials starts at most two candidates. Cancel on first success and
+// RaceDials starts at most two candidates. Cancel on first success and
 // account for every started dial before releasing the caller's resources.
-func raceDials[T any](ctx context.Context, delay time.Duration,
+func RaceDials[T any](ctx context.Context, delay time.Duration,
 	first, second func(context.Context) (*T, error), discard func(*T) error,
 ) (*T, error) {
 	race, cancel := context.WithCancel(ctx)

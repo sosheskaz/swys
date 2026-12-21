@@ -31,7 +31,7 @@ tool choice and authorization for network requests, listeners, and file writes.
 - `crpc` (`connectrpc`): schema-free unary and streaming Connect RPC calls using JSON/JSON Lines; bidirectional calls and remote reflection require HTTP/2 or HTTP/3. Optional `--protoset`/`--reflect` validate requests and infer cardinality; bare origins discover services. `--template SERVICE/METHOD` generates editable field defaults without invoking the method, and Tab after `-d` inserts them; completion uses local schemas or bounded reflection.
 - `net connect` / `net listen`: raw TCP, TLS, and UDP bytes.
 - `cert`: inspect, create, and verify certificates; generate, inspect, convert,
-  and match asymmetric keys.
+  and match asymmetric keys. Use `cert connect --quic` for a QUIC handshake without an application request.
 - `aes`: OpenPGP or Tink streaming encryption and AES key management.
 - `hash`: streaming digests, with SHA-256 as the ordinary default choice.
 

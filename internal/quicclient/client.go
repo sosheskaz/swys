@@ -1,0 +1,99 @@
+// Package quicclient provides QUIC sockets, address resolution and dedicated sessions.
+package quicclient
+
+import (
+	"context"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"math"
+	"net"
+	"net/netip"
+	"os"
+	"strconv"
+	"time"
+
+	"github.com/quic-go/quic-go"
+
+	"github.com/sosheskaz/swys/internal/netconn"
+)
+
+// Open creates a UDP socket owned by the caller and shared across dial attempts.
+func Open(ctx context.Context) (*quic.Transport, error) {
+	// Avoid quic-go writing socket tuning warnings to the process's stderr.
+	const warningSetting = "QUIC_GO_DISABLE_RECEIVE_BUFFER_WARNING"
+	if _, set := os.LookupEnv(warningSetting); !set {
+		if err := os.Setenv(warningSetting, "true"); err != nil {
+			return nil, fmt.Errorf("configure QUIC buffer warnings: %w", err)
+		}
+	}
+	socket, err := (&net.ListenConfig{}).ListenPacket(ctx, "udp", ":0")
+	if err != nil {
+		return nil, fmt.Errorf("open QUIC socket: %w", err)
+	}
+	return &quic.Transport{Conn: socket}, nil
+}
+
+// Resolve preserves ordered overrides and any addresses already resolved
+// for the matching TCP race. The boolean marks an ordered override.
+func Resolve(ctx context.Context, address string, resolver netconn.Resolver, targets []netip.AddrPort) ([]netip.AddrPort, bool, error) {
+	if ips, port, ok := resolver.Lookup(address); ok {
+		return netconn.Targets(ips, port), true, nil
+	}
+	if len(targets) > 0 {
+		return targets, false, nil
+	}
+	host, service, err := net.SplitHostPort(address)
+	if err != nil {
+		return nil, false, fmt.Errorf("split QUIC address: %w", err)
+	}
+	port, err := strconv.ParseUint(service, 10, 16)
+	if err != nil {
+		return nil, false, fmt.Errorf("parse QUIC port: %w", err)
+	}
+	ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+	if err != nil {
+		return nil, false, fmt.Errorf("resolve QUIC host: %w", err)
+	}
+	return netconn.Targets(ips, uint16(port)), false, nil
+}
+
+// Dial opens one TLS-authenticated QUIC session. The caller supplies SNI and
+// ALPN, and must call the returned function to close both session and socket.
+func Dial(ctx context.Context, address string, config *tls.Config, resolver netconn.Resolver) (*quic.Conn, func() error, error) {
+	targets, override, err := Resolve(ctx, address, resolver, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	transport, err := Open(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	dial := func(ctx context.Context, target netip.AddrPort) (*quic.Conn, error) {
+		// Neither inspection nor a DNS query accepts peer-initiated streams.
+		opts := &quic.Config{MaxIncomingStreams: -1, MaxIncomingUniStreams: -1}
+		if deadline, ok := ctx.Deadline(); ok {
+			// Let the caller's setup deadline expire before QUIC's idle timer.
+			opts.HandshakeIdleTimeout = 2 * min(max(time.Until(deadline), time.Nanosecond), math.MaxInt64/4)
+		}
+		session, err := transport.Dial(ctx, net.UDPAddrFromAddrPort(target), config, opts)
+		if err != nil {
+			return nil, fmt.Errorf("QUIC handshake: %w", err)
+		}
+		return session, nil
+	}
+	closeConn := func(conn *quic.Conn) error {
+		return conn.CloseWithError(0, "")
+	}
+	var conn *quic.Conn
+	if override {
+		conn, err = netconn.DialSeries(ctx, targets, dial)
+	} else {
+		conn, err = netconn.DialFamilies(ctx, targets, dial, closeConn)
+	}
+	if err != nil {
+		return nil, nil, errors.Join(fmt.Errorf("connect QUIC to %s: %w", address, err), transport.Close(), transport.Conn.Close())
+	}
+	return conn, func() error { return errors.Join(closeConn(conn), transport.Close(), transport.Conn.Close()) }, nil
+}

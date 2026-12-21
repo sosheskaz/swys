@@ -11,8 +11,6 @@ import (
 	"net/http"
 	"net/http/httptrace"
 	"net/netip"
-	"os"
-	"strconv"
 	"sync/atomic"
 	"time"
 
@@ -20,6 +18,7 @@ import (
 	"github.com/quic-go/quic-go/http3"
 
 	"github.com/sosheskaz/swys/internal/netconn"
+	"github.com/sosheskaz/swys/internal/quicclient"
 )
 
 // ReservedHTTP3Method identifies methods quic-go would silently rewrite.
@@ -36,19 +35,10 @@ type http3Route struct {
 }
 
 func openHTTP3Route(ctx context.Context, tlsConfig *tls.Config, resolver netconn.Resolver, options Options) (*http3Route, error) {
-	// quic-go logs UDP buffer tuning warnings to process stderr, bypassing
-	// Cobra. Its only switch is process-wide, so preserve any explicit value.
-	const warningSetting = "QUIC_GO_DISABLE_RECEIVE_BUFFER_WARNING"
-	if _, set := os.LookupEnv(warningSetting); !set {
-		if err := os.Setenv(warningSetting, "true"); err != nil {
-			return nil, fmt.Errorf("configure QUIC buffer warnings: %w", err)
-		}
-	}
-	socket, err := (&net.ListenConfig{}).ListenPacket(ctx, "udp", ":0")
+	transport, err := quicclient.Open(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("open HTTP/3 socket: %w", err)
+		return nil, err
 	}
-	transport := &quic.Transport{Conn: socket}
 	route := &http3Route{transport: transport}
 	route.client = &http3.Transport{
 		TLSClientConfig:        tlsConfig,
@@ -111,35 +101,18 @@ func (body *http3ResponseBody) Read(p []byte) (int, error) {
 func (r *http3Route) dialHTTP3(ctx context.Context, resolver netconn.Resolver, address string,
 	tlsConfig *tls.Config, config *quic.Config,
 ) (*quic.Conn, error) {
-	targets := r.targets
-	addresses, port, override := resolver.Lookup(address)
-	if override {
-		targets = httpTargets(addresses, port)
-	} else if len(targets) == 0 {
-		host, service, err := net.SplitHostPort(address)
-		if err != nil {
-			return nil, fmt.Errorf("split HTTP/3 address: %w", err)
-		}
-		number, err := strconv.ParseUint(service, 10, 16)
-		if err != nil {
-			return nil, fmt.Errorf("resolve HTTP/3 port: %w", err)
-		}
-		ips, err := net.DefaultResolver.LookupNetIP(httpLookupContext(ctx), "ip", host)
-		if err != nil {
-			return nil, fmt.Errorf("resolve HTTP/3 host: %w", err)
-		}
-		targets = httpTargets(ips, uint16(number))
+	targets, override, err := quicclient.Resolve(httpLookupContext(ctx), address, resolver, r.targets)
+	if err != nil {
+		return nil, err
 	}
-
 	dial := func(ctx context.Context, target netip.AddrPort) (*quic.Conn, error) {
 		return dialQUIC(ctx, r.transport, net.UDPAddrFromAddrPort(target), tlsConfig, config)
 	}
 	var conn *quic.Conn
-	var err error
 	if override {
-		conn, err = dialHTTPSeries(ctx, targets, dial)
+		conn, err = netconn.DialSeries(ctx, targets, dial)
 	} else {
-		conn, err = dialHTTPFamilies(ctx, targets, dial, func(unused *quic.Conn) error {
+		conn, err = netconn.DialFamilies(ctx, targets, dial, func(unused *quic.Conn) error {
 			return unused.CloseWithError(0, "")
 		})
 	}

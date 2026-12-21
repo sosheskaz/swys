@@ -1,6 +1,7 @@
 package cert
 
 import (
+	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"fmt"
@@ -18,11 +19,13 @@ import (
 	"github.com/sosheskaz/swys/cmd/internal/cli/tlsconfig"
 	"github.com/sosheskaz/swys/internal/asym"
 	"github.com/sosheskaz/swys/internal/netconn"
+	"github.com/sosheskaz/swys/internal/quicclient"
 )
 
 const (
 	certNoServerNameFlagName = "no-servername"
 	certResolveFlagName      = "resolve"
+	certQUICFlagName         = "quic"
 	certTLSMinFlagName       = "tls-min"
 	certTLSMaxFlagName       = "tls-max"
 	certTLS12                = "1.2"
@@ -59,11 +62,15 @@ func newConnectCmd(lifecycle *commandio.Lifecycle) *cobra.Command {
 	cmd.Flags().Bool(certNoServerNameFlagName, false, "send no SNI; verification uses the endpoint host")
 	cmd.MarkFlagsMutuallyExclusive(tlsconfig.ServerNameFlagName, certNoServerNameFlagName)
 	mustRegisterCertificateCompletion(cmd, tlsconfig.ServerNameFlagName, cobra.NoFileCompletions)
-	cmd.Flags().String(tlsconfig.ALPNFlagName, "", "comma-separated TLS ALPN protocols to offer (default none)")
-	mustRegisterCertificateCompletion(cmd, tlsconfig.ALPNFlagName, func(_ *cobra.Command, _ []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+	cmd.Flags().Bool(certQUICFlagName, false, "inspect a QUIC handshake over UDP (requires TLS 1.3)")
+	cmd.Flags().String(tlsconfig.ALPNFlagName, "", "comma-separated TLS ALPN protocols to offer (default h3 with --quic, none over TCP)")
+	mustRegisterCertificateCompletion(cmd, tlsconfig.ALPNFlagName, func(c *cobra.Command, _ []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+		if quic, err := c.Flags().GetBool(certQUICFlagName); err == nil && quic {
+			return tlsconfig.CompleteQUICALPN(toComplete)
+		}
 		return tlsconfig.CompleteALPN(toComplete)
 	})
-	cmd.Flags().String(certTLSMinFlagName, "", "minimum TLS version to offer: 1.0, 1.1, 1.2, or 1.3 (default 1.2)")
+	cmd.Flags().String(certTLSMinFlagName, "", "minimum TLS version: 1.0, 1.1, 1.2, or 1.3 (default 1.2 over TCP, always 1.3 with --quic)")
 	cmd.Flags().String(certTLSMaxFlagName, "", "maximum TLS version to offer: 1.0, 1.1, 1.2, or 1.3 (default 1.3)")
 	for _, name := range []string{certTLSMinFlagName, certTLSMaxFlagName} {
 		commandio.RegisterDescribedFlagCompletion(cmd, name, func() []string {
@@ -97,7 +104,8 @@ func newConnectCmd(lifecycle *commandio.Lifecycle) *cobra.Command {
 	lifecycle.Settings.Check(cmd, func(get func(string) string) error {
 		return checkTLSVersionRange(certTLSVersions[get(certTLSMinFlagName)], certTLSVersions[get(certTLSMaxFlagName)])
 	})
-	lifecycle.Settings.Explicit(cmd, tlsconfig.ServerNameFlagName, certNoServerNameFlagName, tlsconfig.CertFlagName, tlsconfig.KeyFlagName, certResolveFlagName)
+	lifecycle.Settings.Explicit(cmd, tlsconfig.ServerNameFlagName, certNoServerNameFlagName, tlsconfig.CertFlagName,
+		tlsconfig.KeyFlagName, certResolveFlagName, certQUICFlagName)
 	cmd.ValidArgsFunction = cobra.NoFileCompletions
 	return cmd
 }
@@ -116,7 +124,7 @@ func validateCertConnectFlags(cmd *cobra.Command) error {
 	if cmd.Flags().Changed(tlsconfig.ServerNameFlagName) && serverName == "" {
 		return fmt.Errorf("%w: --servername requires a name; use --no-servername to omit SNI", errInvalidCertificateFlags)
 	}
-	if _, err := connectHandshakeConfig(cmd); err != nil {
+	if _, err := connectHandshakeFromCommand(cmd); err != nil {
 		return err
 	}
 	if err := validateConnectClientIdentity(cmd); err != nil {
@@ -140,9 +148,38 @@ func connectResolver(cmd *cobra.Command) (netconn.Resolver, error) {
 	return resolver, nil
 }
 
-// connectHandshakeConfig parses the offered protocols and versions; unset
-// versions keep crypto/tls client defaults.
-func connectHandshakeConfig(cmd *cobra.Command) (*tls.Config, error) {
+type connectHandshake struct {
+	config *tls.Config
+	quic   bool
+}
+
+func connectHandshakeFromCommand(cmd *cobra.Command) (*connectHandshake, error) {
+	quic, err := cmd.Flags().GetBool(certQUICFlagName)
+	if err != nil {
+		return nil, fmt.Errorf("read quic flag: %w", err)
+	}
+	config, err := connectTLSConfig(cmd)
+	if err != nil {
+		return nil, err
+	}
+	if !quic {
+		return &connectHandshake{config: config}, nil
+	}
+	if config.MaxVersion != 0 && config.MaxVersion < tls.VersionTLS13 {
+		return nil, fmt.Errorf("%w: --quic requires TLS 1.3, increase --tls-max", errInvalidCertificateFlags)
+	}
+	config.MinVersion = tls.VersionTLS13
+	if len(config.NextProtos) == 0 {
+		if cmd.Flags().Changed(tlsconfig.ALPNFlagName) || settings.Configured(cmd, tlsconfig.ALPNFlagName) {
+			return nil, fmt.Errorf("%w: --quic requires a nonempty --alpn list", errInvalidCertificateFlags)
+		}
+		config.NextProtos = []string{"h3"}
+	}
+	return &connectHandshake{config: config, quic: true}, nil
+}
+
+// Unset versions keep crypto/tls client defaults.
+func connectTLSConfig(cmd *cobra.Command) (*tls.Config, error) {
 	alpn, err := cmd.Flags().GetString(tlsconfig.ALPNFlagName)
 	if err != nil {
 		return nil, fmt.Errorf("read alpn flag: %w", err)
@@ -234,7 +271,7 @@ func prepareConnectedCertificates(cmd *cobra.Command, _ io.Reader) ([]byte, erro
 	if err != nil {
 		return nil, fmt.Errorf("read connect-timeout flag: %w", err)
 	}
-	config, err := connectHandshakeConfig(cmd)
+	handshake, err := connectHandshakeFromCommand(cmd)
 	if err != nil {
 		return nil, err
 	}
@@ -242,6 +279,7 @@ func prepareConnectedCertificates(cmd *cobra.Command, _ io.Reader) ([]byte, erro
 	if err != nil {
 		return nil, err
 	}
+	config := handshake.config
 	config.InsecureSkipVerify = true // #nosec G402 -- cert connect retrieves the peer chain before reporting verification.
 	config.ServerName = sni
 	options := &x509.VerifyOptions{DNSName: verificationName}
@@ -258,17 +296,33 @@ func prepareConnectedCertificates(cmd *cobra.Command, _ io.Reader) ([]byte, erro
 	// Preparation precedes RunE, so its connection needs its own setup deadline.
 	ctx, cancel := commandio.NetworkSetupContext(cmd.Context(), timeout)
 	defer cancel()
-	// Unlike net connect, inspection does not wait for a listener by retrying refusals.
-	connection, err := netconn.Dialer{Resolver: resolver}.DialTLS(ctx, address, config)
+	certs, err := handshake.peerCertificates(ctx, address, resolver)
 	if err != nil {
 		return nil, err
 	}
-	defer connection.Close() //nolint:errcheck // peer certificates are already in memory
-	certs := connection.ConnectionState().PeerCertificates
 	if len(certs) == 0 {
 		return nil, errNoPeerCertificates
 	}
 	return prepareInspection(cmd, certs, options, "peer")
+}
+
+func (h *connectHandshake) peerCertificates(ctx context.Context, address string, resolver netconn.Resolver) ([]*x509.Certificate, error) {
+	if h.quic {
+		connection, closeQUIC, err := quicclient.Dial(ctx, address, h.config, resolver)
+		if err != nil {
+			return nil, err
+		}
+		defer closeQUIC() //nolint:errcheck // peer certificates are already in memory
+		return connection.ConnectionState().TLS.PeerCertificates, nil
+	}
+
+	// Unlike net connect, inspection does not wait for a listener by retrying refusals.
+	connection, err := netconn.Dialer{Resolver: resolver}.DialTLS(ctx, address, h.config)
+	if err != nil {
+		return nil, err
+	}
+	defer connection.Close() //nolint:errcheck // peer certificates are already in memory
+	return connection.ConnectionState().PeerCertificates, nil
 }
 
 // connectServerNames returns the SNI to send and the name to verify; omitting

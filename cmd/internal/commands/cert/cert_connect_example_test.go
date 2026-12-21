@@ -78,6 +78,23 @@ func TestExampleConnectOffersALPN(t *testing.T) {
 	assert.Equal(t, certificateFileDER(t, identity.ServerCert), connectLeafDER(t, output))
 }
 
+func TestExampleConnectInspectsQUICCertificate(t *testing.T) {
+	t.Parallel()
+	identity := testcmd.CreateNetworkIdentityFor(t, rootcmd.NewCommandWithoutConfig, "service.test")
+	address, serverNames := newCertificateQUICServer(t, &identity, "h3")
+	_, port, err := net.SplitHostPort(address)
+	require.NoError(t, err)
+	endpoint := net.JoinHostPort("service.test", port)
+
+	output, _, err := executeRootStreams(t, "cert", "connect", endpoint, "--quic",
+		"--resolve", endpoint+":127.0.0.1", "--ca", identity.CACert, "-f", "json")
+	require.NoError(t, err)
+	assert.Equal(t, certificateFileDER(t, identity.ServerCert), connectLeafDER(t, output))
+	assert.True(t, decodeConnectVerification(t, output).Verified)
+	require.Len(t, serverNames, 1)
+	assert.Equal(t, "service.test", <-serverNames)
+}
+
 func TestExampleConnectPresentsClientCertificate(t *testing.T) {
 	t.Parallel()
 	identity := testcmd.CreateNetworkIdentity(t, rootcmd.NewCommandWithoutConfig)

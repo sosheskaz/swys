@@ -404,6 +404,10 @@ func TestCertificateConnectHandshakeCompletion(t *testing.T) {
 	values, directive = executeCertificateCompletion(t, "cert", "connect", "localhost:443", "--alpn", "h2,")
 	assert.Contains(t, values, "h2,http/1.1\tHTTP/1.1")
 	assert.NotContains(t, values, "h2,h2\tHTTP/2", "listed protocols are not suggested again")
+	assert.NotContains(t, values, "h2,h3\tHTTP/3")
+	assert.NotZero(t, directive&cobra.ShellCompDirectiveNoSpace)
+	values, directive = executeCertificateCompletion(t, "cert", "connect", "localhost:443", "--quic", "--alpn", "")
+	assert.Equal(t, []string{"h3\tHTTP/3", "doq\tDNS over QUIC"}, values)
 	assert.NotZero(t, directive&cobra.ShellCompDirectiveNoSpace)
 }
 

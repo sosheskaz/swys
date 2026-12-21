@@ -9,7 +9,7 @@ Use **swys config list** to discover certificate defaults. Keys follow the canon
 Run swys cert for the operation reference.
 
 - **inspect** reads one or more PEM certificates from stdin or a file.
-- **connect** retrieves certificates presented by a TLS endpoint.
+- **connect** retrieves certificates from a TLS endpoint over TCP or QUIC.
 - **create** makes a self-signed test certificate, a test CA, or a leaf signed by that CA.
 - **csr** creates a PKCS #10 signing request for an existing private key.
 - **verify** validates a leaf-first certificate chain against explicit or system trust roots.
