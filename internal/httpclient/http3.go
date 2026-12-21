@@ -1,4 +1,4 @@
-package http
+package httpclient
 
 import (
 	"context"
@@ -18,19 +18,14 @@ import (
 
 	"github.com/quic-go/quic-go"
 	"github.com/quic-go/quic-go/http3"
+
+	"github.com/sosheskaz/swys/internal/netconn"
 )
 
-// quic-go would silently rewrite these custom methods to GET and HEAD.
-func reservedHTTP3Method(method string) bool {
+// ReservedHTTP3Method identifies methods quic-go would silently rewrite.
+// It converts these custom methods to GET and HEAD.
+func ReservedHTTP3Method(method string) bool {
 	return method == http3.MethodGet0RTT || method == http3.MethodHead0RTT
-}
-
-func newHTTP3Routes(prepared *httpPreparedRequest, timeout time.Duration, disableCompression bool) (http.RoundTripper, func() error, error) {
-	route, err := openHTTP3Route(prepared.request.Context(), prepared.tlsConfig, prepared.resolver, timeout, disableCompression)
-	if err != nil {
-		return nil, nil, err
-	}
-	return route, route.Close, nil
 }
 
 type http3Route struct {
@@ -40,7 +35,7 @@ type http3Route struct {
 	targets   []netip.AddrPort
 }
 
-func openHTTP3Route(ctx context.Context, tlsConfig *tls.Config, resolver httpResolver, timeout time.Duration, disableCompression bool) (*http3Route, error) {
+func openHTTP3Route(ctx context.Context, tlsConfig *tls.Config, resolver netconn.Resolver, options Options) (*http3Route, error) {
 	// quic-go logs UDP buffer tuning warnings to process stderr, bypassing
 	// Cobra. Its only switch is process-wide, so preserve any explicit value.
 	const warningSetting = "QUIC_GO_DISABLE_RECEIVE_BUFFER_WARNING"
@@ -56,13 +51,14 @@ func openHTTP3Route(ctx context.Context, tlsConfig *tls.Config, resolver httpRes
 	transport := &quic.Transport{Conn: socket}
 	route := &http3Route{transport: transport}
 	route.client = &http3.Transport{
-		TLSClientConfig:    tlsConfig,
-		DisableCompression: disableCompression,
+		TLSClientConfig:        tlsConfig,
+		DisableCompression:     options.DisableCompression,
+		MaxResponseHeaderBytes: int(options.MaxResponseHeaderBytes),
 		Dial: func(ctx context.Context, address string, tlsConfig *tls.Config, config *quic.Config) (*quic.Conn, error) {
 			if ready := route.ready.Swap(nil); ready != nil {
 				return ready, nil
 			}
-			if timeout > 0 {
+			if timeout := options.Timeout; timeout > 0 {
 				var cancel context.CancelFunc
 				ctx, cancel = context.WithTimeout(ctx, timeout)
 				defer cancel()
@@ -112,7 +108,7 @@ func (body *http3ResponseBody) Read(p []byte) (int, error) {
 	return n, err //nolint:wrapcheck // Preserve EOF and unrelated stream errors.
 }
 
-func (r *http3Route) dialHTTP3(ctx context.Context, resolver httpResolver, address string,
+func (r *http3Route) dialHTTP3(ctx context.Context, resolver netconn.Resolver, address string,
 	tlsConfig *tls.Config, config *quic.Config,
 ) (*quic.Conn, error) {
 	targets := r.targets
