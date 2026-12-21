@@ -24,11 +24,29 @@ Save the draft and exit the editor. SwYS checks the complete draft without
 applying environment overrides, then atomically replaces the file if it
 changed. An unchanged draft leaves the file alone.
 
-If the editor fails, validation fails or another program changes the original
-file, SwYS keeps your changed draft and reports its path. Open that copy to
-recover your changes. If the editor stopped partway through saving, check
-the reported draft directory for backup or temporary files. Review the
-current file before trying again.
+If validation fails in a terminal, SwYS shows the error and asks
+**Reopen this draft? [Y/n]**. Press Enter to fix the same draft. Type
+**n** to stop and keep your changes for later. SwYS skips the prompt if
+standard input or standard error is redirected.
+
+## Recover an edit
+
+If you stop, the editor fails or another writer saves first, SwYS keeps
+your changed draft. Run the printed command to review a fresh private
+copy. The backup stays in place.
+
+```sh
+swys config edit --resume ./saved-draft.toml
+```
+
+Review the current file first. Saving replaces the whole file, including
+changes made since the earlier session. If you leave a valid recovery
+draft unchanged, SwYS asks before applying it. Press Enter to leave the
+current file alone. Without a terminal, an unchanged recovery draft cannot
+replace a different file.
+
+If the editor stopped partway through saving, check the reported draft
+directory for backup or temporary files.
 
 ## Coordinate writers
 

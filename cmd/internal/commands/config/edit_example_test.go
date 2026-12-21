@@ -81,6 +81,30 @@ func TestExampleConfigEdit(t *testing.T) {
 	require.Equal(t, replacement, string(content))
 }
 
+func TestExampleConfigEditResume(t *testing.T) {
+	const original = "http.timeout = '2s'\n"
+	const draft = "# keep this comment\n[http]\nfake = '7s'\nfollow = true\n"
+	const repaired = "# keep this comment\n[http]\ntimeout = '7s'\nfollow = true\n"
+	dir := t.TempDir()
+	file := filepath.Join(dir, "live.toml")
+	backup := filepath.Join(dir, "saved draft.toml")
+	testcmd.WriteOwnerOnlyFixture(t, file, original)
+	testcmd.WriteOwnerOnlyFixture(t, backup, draft)
+	t.Setenv("VISUAL", editorCommand(t)+" save")
+	stdout, stderr, err := testcmd.RunStreams(t, cmd.NewCommand(), strings.NewReader(repaired),
+		"--config", file, "config", "edit", "--resume", backup)
+	require.NoError(t, err, "%s", stderr)
+	require.Equal(t, draft, string(stderr), "editor must see the whole saved draft")
+	require.NotEqual(t, backup, string(stdout))
+	require.NoDirExists(t, filepath.Dir(string(stdout)))
+	got, err := os.ReadFile(file)
+	require.NoError(t, err)
+	require.Equal(t, repaired, string(got))
+	got, err = os.ReadFile(backup)
+	require.NoError(t, err)
+	require.Equal(t, draft, string(got))
+}
+
 func TestConfigEditKeepsFailedDraft(t *testing.T) {
 	const original = "http.timeout = '2s'\n"
 	for _, tc := range []struct{ name, action, lock, draft, failure string }{
@@ -101,6 +125,10 @@ func TestConfigEditKeepsFailedDraft(t *testing.T) {
 			draft := string(stdout)
 			require.Equal(t, "config.toml", filepath.Base(draft))
 			require.ErrorContains(t, err, draft)
+			require.ErrorContains(t, err, "config edit --resume ")
+			require.ErrorContains(t, err, file)
+			require.ErrorContains(t, err, tc.lock)
+			require.NotContains(t, string(stderr), "Reopen this draft?")
 			content, readErr := os.ReadFile(draft)
 			require.NoError(t, readErr)
 			require.Equal(t, tc.draft, string(content))

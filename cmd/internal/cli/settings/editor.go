@@ -4,6 +4,11 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -14,7 +19,7 @@ import (
 
 // Edit runs editor on a draft of the selected file. Only the proposed file
 // participates in validation, so unrelated environment settings cannot block repairs.
-func (m *Manager) Edit(cmd *cobra.Command, editor func(string) error) error {
+func (m *Manager) Edit(cmd *cobra.Command, editor config.Editor) error {
 	path, err := m.editPath(cmd)
 	if err != nil {
 		return err
@@ -30,12 +35,56 @@ func (m *Manager) Edit(cmd *cobra.Command, editor func(string) error) error {
 		}
 		return m.validate(sources{file: file})
 	})
-	// The root reports only the signal on interruption. Preserve the
-	// recovery location even when that replaces the editor's diagnostic.
-	if saved, ok := errors.AsType[config.RetainedDraftError](err); ok && interrupt.Of(cmd.Context()) != nil {
-		return errors.Join(err, presentation.WriteError(cmd, saved))
+	saved, ok := errors.AsType[config.RetainedDraftError](err)
+	if !ok {
+		return err
 	}
-	return err
+	var hint error
+	if saved.Resumable {
+		command := "swys config edit --resume " + shellPath(saved.Path) + " --config " + shellPath(recoveryTarget(path))
+		if cmd.Flags().Changed("lock") {
+			command += " --lock=" + strconv.FormatBool(lock)
+		}
+		hint = resumeHintError(command)
+	}
+	// The root reports only the signal on interruption. Preserve the
+	// recovery instructions even when that replaces the editor's diagnostic.
+	if interrupt.Of(cmd.Context()) != nil {
+		return errors.Join(err, presentation.WriteError(cmd, errors.Join(saved, hint)))
+	}
+	return errors.Join(err, hint)
+}
+
+type resumeHintError string
+
+func (h resumeHintError) Error() string { return "Resume with " + string(h) }
+
+// Anchor the target even if the user later changes directories or unsets
+// SWYS_CONFIG. On Unix, cleaning link/.. can point to a different file.
+func recoveryTarget(path string) string {
+	if filepath.IsAbs(path) {
+		return path
+	}
+	if runtime.GOOS == "windows" {
+		if absolute, err := filepath.Abs(path); err == nil {
+			return absolute
+		}
+	} else if dir, err := os.Getwd(); err == nil {
+		return dir + "/" + path
+	}
+	return path
+}
+
+// Quote paths for a POSIX shell or PowerShell, including literal apostrophes.
+func shellPath(path string) string {
+	if strings.Trim(path, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_./-") == "" {
+		return path
+	}
+	quote := `'\''`
+	if runtime.GOOS == "windows" {
+		quote = "''"
+	}
+	return "'" + strings.ReplaceAll(path, "'", quote) + "'"
 }
 
 func (m *Manager) editLock(cmd *cobra.Command) (bool, error) {

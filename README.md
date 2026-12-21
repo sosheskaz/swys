@@ -247,8 +247,10 @@ Run `swys config edit` to edit several settings or repair a broken file.
 SwYS opens a private draft using `VISUAL`, then `EDITOR`, falling back to
 `vi` on Unix or `notepad.exe` on Windows. Use a command that waits for you
 to close the document, such as `code --wait`. On exit, SwYS validates the
-draft before replacing the file. If validation fails or the original
-changed, SwYS reports where to recover your edits.
+draft before replacing the file. If validation fails in a terminal, press
+Enter to reopen the same draft. To finish later, answer `n` and use the
+printed `swys config edit --resume PATH` command. It opens a private copy
+and keeps the backup.
 
 Reads never take the writer lock. `set` and `unset` always lock, and `edit`
 holds the lock throughout the editor session by default. An empty lock file

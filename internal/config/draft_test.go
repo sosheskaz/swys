@@ -251,3 +251,93 @@ func TestEditDraftRecoversInterruptedRename(t *testing.T) {
 	require.NoError(t, readErr)
 	require.Equal(t, "a = 1", string(data))
 }
+
+func TestEditDraftRetry(t *testing.T) {
+	t.Parallel()
+	const invalid = "# keep this\nhttp.fake = '5s'\n"
+	const fixed = "# keep this\nhttp.timeout = '5s'\n"
+	for _, scenario := range []string{"repair", "concurrent save", "interrupted rename"} {
+		t.Run(scenario, func(t *testing.T) {
+			t.Parallel()
+			path := filepath.Join(t.TempDir(), "config.toml")
+			var draft string
+			editor := Editor{
+				Run: func(name string) error {
+					if draft == "" {
+						draft = name
+						t.Cleanup(func() { assert.NoError(t, os.RemoveAll(filepath.Dir(name))) })
+						require.NoError(t, os.WriteFile(name, []byte(invalid), 0o600))
+						return nil
+					}
+					require.Equal(t, draft, name)
+					data, err := Read(name)
+					require.NoError(t, err)
+					require.Equal(t, invalid, string(data))
+					if scenario == "interrupted rename" {
+						require.NoError(t, os.Rename(name, name+".old"))
+						return fs.ErrPermission
+					}
+					require.NoError(t, os.WriteFile(name, []byte(fixed), 0o600))
+					return nil
+				},
+				Retry: func(err error) error {
+					require.ErrorContains(t, err, "http.fake")
+					require.NoFileExists(t, path)
+					if scenario == "concurrent save" {
+						require.NoError(t, os.WriteFile(path, []byte("http.follow = true"), 0o600))
+					}
+					return nil
+				},
+			}
+			err := Writer{}.EditDraft(t.Context(), path, scenario != "concurrent save", editor, func(data []byte) error {
+				_, err := Decode(data)
+				return err
+			})
+			switch scenario {
+			case "repair":
+				require.NoError(t, err)
+				require.NoDirExists(t, filepath.Dir(draft))
+				data, readErr := Read(path)
+				require.NoError(t, readErr)
+				require.Equal(t, fixed, string(data))
+			case "concurrent save":
+				require.ErrorIs(t, err, ErrConflict)
+				require.ErrorContains(t, err, draft)
+				data, readErr := Read(path)
+				require.NoError(t, readErr)
+				require.Equal(t, "http.follow = true", string(data))
+			case "interrupted rename":
+				require.ErrorIs(t, err, fs.ErrPermission)
+				var retained RetainedDraftError
+				require.ErrorAs(t, err, &retained)
+				require.Equal(t, filepath.Dir(draft), retained.Path)
+				require.False(t, retained.Resumable)
+				require.FileExists(t, draft+".old")
+				require.NoFileExists(t, path)
+			}
+		})
+	}
+}
+
+func TestResumeUnchangedRequiresApproval(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path, backup := filepath.Join(dir, "config.toml"), filepath.Join(dir, "saved.toml")
+	require.NoError(t, os.WriteFile(path, []byte("a = 1"), 0o600))
+	require.NoError(t, os.WriteFile(backup, []byte("a = 2"), 0o600))
+	editor := Editor{Resume: backup, Run: func(string) error { return nil }}
+	edit := func() error {
+		return Writer{}.EditDraft(t.Context(), path, true, editor, func([]byte) error { return nil })
+	}
+	require.ErrorIs(t, edit(), errUnconfirmed)
+	data, err := Read(path)
+	require.NoError(t, err)
+	require.Equal(t, "a = 1", string(data))
+	editor.ConfirmUnchanged = func() error { return nil }
+	require.NoError(t, edit())
+	data, err = Read(path)
+	require.NoError(t, err)
+	require.Equal(t, "a = 2", string(data))
+	editor.Resume = path
+	require.ErrorIs(t, edit(), fs.ErrInvalid)
+}
