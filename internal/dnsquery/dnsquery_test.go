@@ -130,6 +130,8 @@ func TestParseEndpointPortAgreement(t *testing.T) {
 		{name: "UDP inline agrees with explicit 53", raw: "udp://192.0.2.1:53", explicitPort: &port53, wantAddress: "192.0.2.1:53"},
 		{name: "TCP inline preserved", raw: "tcp://192.0.2.1:5353", wantAddress: "192.0.2.1:5353"},
 		{name: "TLS default", raw: "tls://resolver.example", wantAddress: "resolver.example:853"},
+		{name: "QUIC forbids UDP 53", raw: "quic://resolver.example:53", wantErr: true},
+		{name: "QUIC forbids explicit 53", raw: "quic://resolver.example", explicitPort: &port53, wantErr: true},
 		{name: "HTTPS default", raw: "https://resolver.example/dns-query", wantAddress: "resolver.example:443"},
 		{name: "inline conflicts with explicit", raw: "udp://192.0.2.1:53", explicitPort: &port5353, wantErr: true},
 	}
@@ -154,6 +156,7 @@ func TestPlaintextDefaultPort(t *testing.T) {
 		{"tcp://[2001:db8::1]", "[2001:db8::1]:5353"},
 		{"udp://resolver.example:53", "resolver.example:53"},
 		{"tls://resolver.example", "resolver.example:853"},
+		{"quic://resolver.example", "resolver.example:853"},
 		{"https://resolver.example/dns-query", "resolver.example:443"},
 	} {
 		endpoint, err := dnsquery.ParseEndpointWithDefaultPort(test.endpoint, nil, 5353)

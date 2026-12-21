@@ -75,3 +75,19 @@ func TestExampleDNSOverHTTP3(t *testing.T) {
 	assert.Contains(t, stdout, "HTTP/3.0")
 	assert.Contains(t, stdout, "192.0.2.44")
 }
+
+func TestExampleDNSOverQUIC(t *testing.T) {
+	t.Parallel()
+
+	identity := newEncryptedDNSTestIdentity(t, []string{"resolver.example"}, nil)
+	endpoint := startDoQTestServer(t, &identity, true, standardDoQReply)
+
+	stdout, stderr, err := executeRootStreams(
+		t, "dns", endpoint, "example.test", "A",
+		"--servername", "resolver.example", "--ca", identity.caCertPath,
+		"--cert", identity.clientCertPath, "--key", identity.clientKeyPath, "--select", "values",
+	)
+	require.NoError(t, err, "swys dns @quic://server name A")
+	assert.Equal(t, "192.0.2.44\n", stdout)
+	assert.Empty(t, stderr)
+}

@@ -123,6 +123,7 @@ func TestDNSCompletionFiltersResolverConflicts(t *testing.T) {
 		{endpoint: "@192.0.2.53"},
 		{endpoint: "example.test"},
 		{endpoint: "@tls://resolver.example", wantTLS: true},
+		{endpoint: "@quic://resolver.example", wantTLS: true},
 		{wantTLS: true},
 	} {
 		args := []string{"dns"}

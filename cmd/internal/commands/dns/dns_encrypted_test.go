@@ -79,6 +79,8 @@ func TestEncryptedDNSEndpointValidation(t *testing.T) {
 		{name: "HTTP scheme", endpoint: "@http://resolver.example/dns-query"},
 		{name: "TLS path", endpoint: "@tls://resolver.example/dns-query"},
 		{name: "TLS query", endpoint: "@tls://resolver.example?profile=one"},
+		{name: "QUIC path", endpoint: "@quic://resolver.example/dns-query"},
+		{name: "QUIC query", endpoint: "@quic://resolver.example?profile=one"},
 		{name: "TCP path", endpoint: "@tcp://resolver.example/dns-query"},
 		{name: "UDP query", endpoint: "@udp://resolver.example?profile=one"},
 	}
