@@ -102,33 +102,21 @@ func aesPasswordParameters(cmd *cobra.Command) (crypter.Argon2Parameters, error)
 	if err != nil {
 		return crypter.Argon2Parameters{}, err
 	}
-	passes, err := getAESString(cmd, kdfPassesFlag)
-	if err != nil {
-		return crypter.Argon2Parameters{}, err
-	}
-	lanes, err := getAESString(cmd, kdfParallelismFlag)
-	if err != nil {
-		return crypter.Argon2Parameters{}, err
-	}
-	return parsePasswordParameters(memory, passes, lanes)
-}
-
-func parsePasswordParameters(memory, passText, laneText string) (crypter.Argon2Parameters, error) {
 	memoryKiB, err := parseKDFMemory(memory)
 	if err != nil {
 		return crypter.Argon2Parameters{}, err
 	}
-	passes, err := parseKDFCount(passText, errKDFPasses)
+	passes, err := parseKDFCount(cmd, kdfPassesFlag, errKDFPasses)
 	if err != nil {
 		return crypter.Argon2Parameters{}, err
 	}
-	lanes, err := parseKDFCount(laneText, errKDFParallelism)
+	lanes, err := parseKDFCount(cmd, kdfParallelismFlag, errKDFParallelism)
 	if err != nil {
 		return crypter.Argon2Parameters{}, err
 	}
 	params := crypter.Argon2Parameters{MemoryKiB: memoryKiB, Passes: passes, Parallelism: lanes}
 	if err := params.Validate(); err != nil {
-		return params, fmt.Errorf("invalid Argon2id cost: %w", err)
+		return params, fmt.Errorf("invalid Argon2id cost (memory %q, passes %d, lanes %d): %w", memory, passes, lanes, err)
 	}
 	return params, nil
 }
@@ -144,7 +132,7 @@ func parseKDFMemory(value string) (uint32, error) {
 	}
 	multiplier, ok := multipliers[suffix]
 	if !ok {
-		return 0, fmt.Errorf("%w unit %q", errKDFMemory, suffix)
+		return 0, fmt.Errorf("%w %q: unknown unit %q", errKDFMemory, value, suffix)
 	}
 	size, ok := new(big.Rat).SetString(amount)
 	if !ok {
@@ -161,7 +149,11 @@ func parseKDFMemory(value string) (uint32, error) {
 	return uint32(size.Num().Uint64()), nil //nolint:gosec // bounded by the memory limit above
 }
 
-func parseKDFCount(text string, invalid error) (uint32, error) {
+func parseKDFCount(cmd *cobra.Command, name string, invalid error) (uint32, error) {
+	text, err := getAESString(cmd, name)
+	if err != nil {
+		return 0, err
+	}
 	count, err := strconv.ParseUint(text, 10, 32)
 	if err != nil {
 		return 0, fmt.Errorf("%w %q", invalid, text)

@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -104,3 +105,20 @@ func TestReadCommandsPropagateWriteFailures(t *testing.T) {
 type failingWriter struct{}
 
 func (failingWriter) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
+
+func TestInvalidSettingReportsValueAndConstraint(t *testing.T) {
+	t.Parallel()
+	file := filepath.Join(t.TempDir(), "config.toml")
+	for _, tc := range []struct{ key, value, constraint string }{
+		{"http.timeout", "-13s", "nonnegative duration"},
+		{"dns.port", "65536", "1 to 65535"},
+		{"http.http", "2\ninvalid", "expected one of"},
+		{"rpc.max-message-size", "-1024", "positive"},
+	} {
+		_, _, err := testcmd.RunStreams(t, cmd.NewCommandWithoutConfig(), nil, "--config", file, "config", "set", "--", tc.key, tc.value)
+		require.ErrorContains(t, err, tc.key)
+		require.ErrorContains(t, err, strconv.Quote(tc.value))
+		require.ErrorContains(t, err, tc.constraint)
+	}
+	require.NoFileExists(t, file)
+}

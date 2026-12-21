@@ -9,16 +9,13 @@ type AES struct {
 	KeyInspect AESKeyInspect `toml:"key-inspect"`
 }
 
-// AESEncrypt includes password cost settings only for new messages.
+// AESEncrypt holds stream defaults. Password costs require explicit flags.
 type AESEncrypt struct {
 	WireFormat     *string `toml:"wire-format"`
 	KeyFormat      *string `toml:"key-format"`
 	ChunkSize      *string `toml:"chunk-size"`
 	HKDFHash       *string `toml:"hkdf-hash"`
 	DerivedKeyBits *int    `toml:"derived-key-bits"`
-	KDFMemory      *string `toml:"kdf-memory"`
-	KDFPasses      *int    `toml:"kdf-passes"`
-	KDFParallelism *int    `toml:"kdf-parallelism"`
 	InputEncoding  *string `toml:"input-encoding"`
 	Encoding       *string `toml:"encoding"`
 }

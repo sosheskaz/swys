@@ -218,7 +218,7 @@ func validateChunkSize(wire, value string) error {
 		return err
 	}
 	if wire == wireOpenPGP && (chunk > crypter.MaxOpenPGPChunkSize || chunk&(chunk-1) != 0) {
-		return fmt.Errorf("%w: OpenPGP chunk size must be a power of two from 64B through 4MiB", errAESWireFlag)
+		return fmt.Errorf("%w: OpenPGP chunk size %q must be a power of two from 64B through 4MiB", errAESWireFlag, value)
 	}
 	return nil
 }
@@ -379,7 +379,7 @@ func prepareTinkKeyset(cmd *cobra.Command, op *aesOperation, handle *keyset.Hand
 	if err != nil {
 		return err
 	}
-	handle, err = flags.selectKeys(handle, cmd.Name() == commandDecrypt)
+	handle, err = flags.selectKeys(cmd, handle)
 	if err != nil {
 		return err
 	}
@@ -497,11 +497,11 @@ func (f tinkKeysetFlags) conflict(params symkey.Parameters) string {
 	}
 }
 
-func (f tinkKeysetFlags) selectKeys(handle *keyset.Handle, decrypt bool) (*keyset.Handle, error) {
+func (f tinkKeysetFlags) selectKeys(cmd *cobra.Command, handle *keyset.Handle) (*keyset.Handle, error) {
 	if f == (tinkKeysetFlags{}) {
 		return handle, nil
 	}
-	if decrypt && handle.Len() > 1 {
+	if cmd.Name() == commandDecrypt && handle.Len() > 1 {
 		return symkey.DecryptionKeyset(handle, func(p symkey.Parameters) bool { return f.conflict(p) == "" })
 	}
 	primary, err := symkey.PrimaryParameters(handle)
@@ -509,7 +509,7 @@ func (f tinkKeysetFlags) selectKeys(handle *keyset.Handle, decrypt bool) (*keyse
 		return nil, err
 	}
 	if flag := f.conflict(primary); flag != "" {
-		return nil, fmt.Errorf("%w: --%s conflicts with Tink keyset", errAESWireFlag, flag)
+		return nil, fmt.Errorf("%w: --%s %q conflicts with Tink keyset", errAESWireFlag, flag, cmd.Flag(flag).Value.String())
 	}
 	return handle, nil
 }

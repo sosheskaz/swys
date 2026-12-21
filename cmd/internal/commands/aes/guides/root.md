@@ -33,7 +33,9 @@ swys config set aes.encrypt.wire-format tink
 swys config set aes.decrypt.wire-format tink
 ```
 
-An explicit --wire-format takes precedence. Passwords and --key-id select OpenPGP even when the configured default is Tink. Supply keys, password sources and additional authenticated data explicitly. The aes.encrypt KDF settings apply only to password encryption and obey the same cost limits as command-line flags. Tink keysets retain their stored parameters.
+Passwords, --key-id and --wire-format openpgp select OpenPGP even when the configured default is Tink. Encryption keeps a compatible configured chunk size and falls back to 1 MiB for a Tink-only size. An incompatible explicit --chunk-size is an error.
+
+With --key-id, SwYS detects the keyset format even when the configured input format is raw. Tink keysets retain their stored parameters. Supply keys, password sources, additional authenticated data and any changes to password costs explicitly on the command line.
 
 ## Reference
 

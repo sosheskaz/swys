@@ -137,29 +137,32 @@ func (b binding) parse(value string) (any, error) {
 	case boolKind:
 		v, err := strconv.ParseBool(value)
 		if err != nil {
-			return nil, fmt.Errorf("%w: expected a boolean", errInvalid)
+			return nil, fmt.Errorf("%w: expected a boolean, got %q", errInvalid, value)
 		}
 		result = v
 	case intKind:
 		v, err := strconv.Atoi(value)
 		if err != nil {
-			return nil, fmt.Errorf("%w: expected a decimal integer", errInvalid)
+			return nil, fmt.Errorf("%w: expected a decimal integer, got %q", errInvalid, value)
 		}
 		result = v
 	case durationKind:
 		d, err := time.ParseDuration(value)
 		if err != nil || d < 0 {
-			return nil, fmt.Errorf("%w: expected a nonnegative duration", errInvalid)
+			return nil, fmt.Errorf("%w: expected a nonnegative duration, got %q", errInvalid, value)
 		}
 	}
 	if isEncoding(b.rule.Name) && !encoding.Has(value) {
-		return nil, fmt.Errorf("%w: expected one of %v", errInvalid, encoding.Names())
+		return nil, fmt.Errorf("%w: expected one of %v, got %q", errInvalid, encoding.Names(), value)
 	}
 	if values := b.rule.Choices; len(values) > 0 && !slices.Contains(values, value) {
-		return nil, fmt.Errorf("%w: expected one of %v", errInvalid, values)
+		return nil, fmt.Errorf("%w: expected one of %v, got %q", errInvalid, values, value)
 	}
 	if b.rule.Validate != nil {
 		if err := b.rule.Validate(value); err != nil {
+			if b.kind() == intKind {
+				return nil, fmt.Errorf("%w, got %q", err, value)
+			}
 			return nil, err
 		}
 	}

@@ -113,7 +113,7 @@ func tinkParamsFromCommand(cmd *cobra.Command, target string, bits int) (symkey.
 		return symkey.Parameters{}, err
 	}
 	if segment < 64 || segment > symkey.MaxSegmentSize {
-		return symkey.Parameters{}, fmt.Errorf("%w: chunk-size must be 64B through 64MiB", errAESParameter)
+		return symkey.Parameters{}, fmt.Errorf("%w: chunk-size %q must be 64B through 64MiB", errAESParameter, chunk)
 	}
 	hashName, err := cmd.Flags().GetString("hkdf-hash")
 	if err != nil {
@@ -137,8 +137,11 @@ func tinkParamsFromCommand(cmd *cobra.Command, target string, bits int) (symkey.
 }
 
 func validateTinkDerived(derived, bits int, segment uint32) error {
-	if derived != 128 && derived != 256 || derived > bits || uint64(segment) <= uint64(derived/8+24) { //nolint:gosec // derived is checked before conversion
-		return fmt.Errorf("%w: derived key size or segment size", errAESParameter)
+	if derived != 128 && derived != 256 || derived > bits {
+		return fmt.Errorf("%w: derived-key-bits %d must be 128 or 256 and cannot exceed the %d-bit input key", errAESParameter, derived, bits)
+	}
+	if uint64(segment) <= uint64(derived/8+24) { //nolint:gosec // derived is checked before conversion
+		return fmt.Errorf("%w: chunk-size %dB must exceed %dB for a %d-bit derived key", errAESParameter, segment, derived/8+24, derived)
 	}
 	return nil
 }

@@ -1,6 +1,8 @@
 package aes
 
 import (
+	"fmt"
+
 	"github.com/spf13/cobra"
 
 	"github.com/sosheskaz/swys/cmd/internal/cli/commandio"
@@ -16,13 +18,13 @@ func registerKeySettings(lifecycle *commandio.Lifecycle, keygen, convert, inspec
 	registerSegmentSettings(lifecycle, keygen, tinkKeyOutput, tinkKeyOutput)
 	manager.Check(keygen, func(get func(string) string) error {
 		if get(keyFormatFlagName) != keyFormatRaw && get("bits") == "128" && get(flagDerivedBits) == "256" {
-			return errAESParameter
+			return fmt.Errorf("%w: derived-key-bits 256 exceeds 128-bit input key", errAESParameter)
 		}
 		return nil
 	})
 
 	formats := append([]string{keyFormatAuto}, keyFormatNames()...)
-	manager.Register(convert, settings.Rule{Name: "from", Choices: formats})
+	manager.Register(convert, settings.Rule{Name: "from", Choices: formats, Accept: acceptKeyFormat})
 	manager.Explicit(convert, "to", "key-id")
 	registerSegmentSettings(lifecycle, convert, rawKeyImport, rawKeyImport)
 	manager.Register(inspect,
@@ -46,29 +48,40 @@ func registerOperationSettings(lifecycle *commandio.Lifecycle, cmd *cobra.Comman
 	manager.Explicit(cmd, passwordSources...)
 	manager.Register(cmd,
 		settings.Rule{Name: "wire-format", Choices: []string{wireOpenPGP, wireTink}, Applicable: func(c *cobra.Command) bool {
-			// Passwords and explicit key IDs select OpenPGP.
-			return !passwordSelected(c) && !c.Flags().Changed("key-id")
+			return !requiresOpenPGP(c)
 		}},
-		settings.Rule{Name: keyFormatFlagName, Choices: append([]string{keyFormatAuto}, keyFormatNames()...), Applicable: func(c *cobra.Command) bool {
-			return c.Flags().Changed(keyFlagName)
-		}},
+		settings.Rule{
+			Name: keyFormatFlagName, Choices: append([]string{keyFormatAuto}, keyFormatNames()...),
+			Accept: acceptKeyFormat, Applicable: func(c *cobra.Command) bool { return c.Flags().Changed(keyFlagName) },
+		},
 	)
 	registerSegmentSettings(lifecycle, cmd, chunkApplicable, rawTinkOperation)
 	if cmd.Name() == commandDecrypt {
 		return
 	}
-	manager.Register(cmd,
-		settings.Rule{Name: kdfMemoryFlag, Applicable: passwordSelected},
-		settings.Rule{Name: kdfPassesFlag, Integer: true, Applicable: passwordSelected},
-		settings.Rule{Name: kdfParallelismFlag, Integer: true, Applicable: passwordSelected},
-	)
+	manager.Explicit(cmd, kdfMemoryFlag, kdfPassesFlag, kdfParallelismFlag)
 	manager.Check(cmd, func(get func(string) string) error {
 		return validateChunkSize(get("wire-format"), get(flagChunkSize))
 	})
-	manager.Check(cmd, func(get func(string) string) error {
-		_, err := parsePasswordParameters(get(kdfMemoryFlag), get(kdfPassesFlag), get(kdfParallelismFlag))
-		return err
-	})
+}
+
+func requiresOpenPGP(cmd *cobra.Command) bool {
+	return passwordSelected(cmd) || cmd.Flags().Changed("key-id")
+}
+
+func acceptKeyFormat(cmd *cobra.Command, format string) bool {
+	// A key ID always refers to a keyset. Let auto-detection choose its container.
+	return format != keyFormatRaw || !cmd.Flags().Changed("key-id")
+}
+
+func acceptChunkSize(cmd *cobra.Command, value string) bool {
+	// A CLI selection can switch away from configured Tink. Keep a compatible
+	// chunk, but let OpenPGP use its own default for a Tink-only segment size.
+	wire := cmd.Flag("wire-format")
+	if wire != nil && wire.Value.String() == wireOpenPGP && (wire.Changed || requiresOpenPGP(cmd)) {
+		return validateChunkSize(wireOpenPGP, value) == nil
+	}
+	return true
 }
 
 func rawTinkOperation(cmd *cobra.Command) bool {
@@ -90,7 +103,7 @@ func chunkApplicable(cmd *cobra.Command) bool {
 
 func registerSegmentSettings(lifecycle *commandio.Lifecycle, cmd *cobra.Command, chunk, tink func(*cobra.Command) bool) {
 	lifecycle.Settings.Register(cmd,
-		settings.Rule{Name: flagChunkSize, Applicable: chunk, Validate: func(value string) error {
+		settings.Rule{Name: flagChunkSize, Applicable: chunk, Accept: acceptChunkSize, Validate: func(value string) error {
 			_, err := parseAESChunkSize(value)
 			return err
 		}},

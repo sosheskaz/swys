@@ -41,7 +41,6 @@ type Rule struct {
 	Builtin            string
 	Description        string
 	Choices            []string
-	Integer            bool
 }
 
 type commandRules struct {
@@ -154,9 +153,6 @@ func (b binding) fallback() string {
 }
 
 func (b binding) kind() string {
-	if b.rule.Integer {
-		return intKind
-	}
 	if b.flag == nil {
 		return sharedDefaults[b.key].kind
 	}

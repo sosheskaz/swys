@@ -21,7 +21,7 @@ Choose exactly one of --password (hidden prompt on the controlling terminal), --
 printf 'deploy at 09:00' | swys aes encrypt --password --output message.pgp
 ```
 
-A password produces a standard OpenPGP message: an AES-256 SKESK v6 wrapper using Argon2id, then the SEIPDv2 AES-GCM stream. The default cost is --kdf-memory 64MiB, --kdf-passes 3, and --kdf-parallelism 4. Memory must be a power of two of at least 8 KiB per lane. Costs above 256MiB, 10 passes, or 16 lanes are rejected before the password is requested. Passwords cannot be combined with Tink, keysets, or --aad.
+A password produces a standard OpenPGP message: an AES-256 SKESK v6 wrapper using Argon2id, then the SEIPDv2 AES-GCM stream. The default cost is --kdf-memory 64MiB, --kdf-passes 3, and --kdf-parallelism 4. Only explicit flags can change these costs. Memory must be a power of two of at least 8 KiB per lane. Costs above 256MiB, 10 passes, or 16 lanes are rejected before the password is requested. Passwords cannot be combined with Tink, keysets, or --aad.
 
 On macOS, Linux, and FreeBSD, Ctrl-Z while an interactive password command reads the terminal cancels password acquisition. SwYS ends the supplier process group, restores the terminal, and reports that the command was suspended.
 
