@@ -21,7 +21,7 @@ func registerCRPCSettings(manager *settings.Manager, cmd *cobra.Command, opts *o
 	mode := httpflags.Rule()
 	mode.Applicable = remote
 	manager.Register(cmd,
-		mode,
+		mode, httpflags.HintRule(&opts.httpMode, remote, settings.NetworkHTTP3Hint),
 		settings.Rule{Name: flagReflectionTimeout, Applicable: func(c *cobra.Command) bool {
 			return opts.protoset == "" && (opts.reflectSchema || !invocation(c))
 		}},

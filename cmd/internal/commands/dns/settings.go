@@ -14,12 +14,12 @@ import (
 	"github.com/sosheskaz/swys/internal/dnsquery"
 )
 
-func registerDNSSettings(manager *settings.Manager, command *cobra.Command) {
+func registerDNSSettings(manager *settings.Manager, command *cobra.Command, options *dnsOptions) {
 	mode := httpflags.Rule()
 	mode.Applicable = usesDNSOverHTTPS
 	mode.Description = "HTTP version for DNS over HTTPS. Ignored without an HTTPS resolver."
 	manager.Register(command,
-		mode,
+		mode, httpflags.HintRule(&options.httpMode, usesDNSOverHTTPS, ""),
 		settings.Rule{
 			Name: "resolver", Choices: []string{dnsResolverSystem, dnsResolverDirect},
 			Applicable: func(cmd *cobra.Command) bool { return !dnsDirectSelectorSupplied(cmd, cmd.Flags().Args()) },

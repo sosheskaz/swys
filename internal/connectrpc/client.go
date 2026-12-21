@@ -24,6 +24,7 @@ import (
 type Options struct {
 	TLS            *tls.Config
 	Resolves       netconn.Resolver
+	Hint           httpclient.HintLookup
 	HTTPMode       string
 	ConnectTimeout time.Duration
 	Wait           time.Duration
@@ -65,7 +66,7 @@ func wireReadLimit(limit int) int {
 
 func newHTTPClient(ctx context.Context, endpoint Endpoint, options Options) (*http.Client, *httpclient.Transport, error) {
 	routes, err := httpclient.New(ctx, httpclient.Options{
-		Mode: options.HTTPMode, RequireDuplex: options.RequireDuplex,
+		Mode: options.HTTPMode, Hint: options.Hint, RequireDuplex: options.RequireDuplex,
 		TLSConfig: options.TLS, Resolver: options.Resolves,
 		Timeout: options.ConnectTimeout, MaxResponseHeaderBytes: 1 << 20,
 	})

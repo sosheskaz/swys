@@ -2,6 +2,7 @@ package config
 
 // DNS holds defaults for DNS queries.
 type DNS struct {
+	HTTP3DNSHint *bool   `toml:"http3-dns-hint"`
 	HTTP         *string `toml:"http"`
 	Resolver     *string `toml:"resolver"`
 	Port         *int    `toml:"port"`

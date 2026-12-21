@@ -50,38 +50,40 @@ const (
 )
 
 type dnsOptions struct {
-	resolver   string
-	httpMode   string
-	selectMode string
-	format     string
-	ca         string
-	serverName string
-	cert       string
-	key        string
-	timeout    time.Duration
-	port       int
-	reverse    bool
-	systemCA   bool
-	insecure   bool
-	noVerify   bool
+	resolver     string
+	httpMode     string
+	selectMode   string
+	format       string
+	ca           string
+	serverName   string
+	cert         string
+	key          string
+	timeout      time.Duration
+	port         int
+	reverse      bool
+	systemCA     bool
+	insecure     bool
+	noVerify     bool
+	http3DNSHint bool
 }
 
 type dnsQuery struct {
-	endpoint   *dnsquery.Endpoint
-	tlsConfig  *tls.Config
-	resolver   string
-	httpMode   string
-	server     string
-	lookup     string
-	name       string
-	record     string
-	transport  string
-	selectMode string
-	format     string
-	timeout    time.Duration
-	port       int
-	recordType uint16
-	portSet    bool
+	endpoint     *dnsquery.Endpoint
+	tlsConfig    *tls.Config
+	resolver     string
+	httpMode     string
+	server       string
+	lookup       string
+	name         string
+	record       string
+	transport    string
+	selectMode   string
+	format       string
+	timeout      time.Duration
+	port         int
+	recordType   uint16
+	portSet      bool
+	http3DNSHint bool
 }
 
 type dnsPreparedOutputKey struct{}
@@ -188,7 +190,7 @@ Use --http to select the HTTP version for HTTPS resolvers only.`,
 	commandio.AddShape(command, "structured-output")
 	commandio.AddShape(command, "network")
 	flags := command.Flags()
-	httpflags.Register(command, &options.httpMode)
+	httpflags.Register(command, &options.httpMode, &options.http3DNSHint)
 	flags.StringVar(&options.resolver, "resolver", dnsResolverSystem, "resolver mode (system, dns)")
 	flags.IntVarP(&options.port, "port", "p", 53, "direct DNS server port")
 	flags.BoolVarP(&options.reverse, "reverse", "x", false, "perform a PTR lookup for an IP address")
@@ -222,7 +224,7 @@ Use --http to select the HTTP version for HTTPS resolvers only.`,
 	tlsconfig.AddArtifactEncodingFlags(command, dnsTLSCompletionAllowed)
 	tlsconfig.RegisterArtifactEncodingCompletion(lifecycle,
 		func() *cobra.Command { return NewCommand(commandio.NewLifecycle(), deps) }, dnsTLSCompletionAllowed)
-	registerDNSSettings(lifecycle.Settings, command)
+	registerDNSSettings(lifecycle.Settings, command, options)
 	registerDNSContextCompletions(command)
 	lifecycle.RegisterCompletion(func(completionCmd *cobra.Command, args []string) {
 		prepareDNSCompletion(completionCmd, args, command)
@@ -273,8 +275,10 @@ func prepareDNSCompletion(completionCmd *cobra.Command, args []string, command *
 	if probe.Flags().Changed("resolver") && resolver == dnsResolverSystem {
 		command.Flags().Lookup("port").Hidden = true
 		command.Flags().Lookup("http").Hidden = true
+		command.Flags().Lookup(httpflags.HintFlag).Hidden = true
 	} else if !dnsHTTPCompletionAllowed(probe) {
 		command.Flags().Lookup("http").Hidden = true
+		command.Flags().Lookup(httpflags.HintFlag).Hidden = true
 	}
 	for _, name := range []string{
 		tlsconfig.CAFlagName, tlsconfig.SystemCAFlagName, tlsconfig.ServerNameFlagName,
@@ -464,9 +468,13 @@ func applyDNSHTTPOptions(cmd *cobra.Command, queries []dnsQuery, options *dnsOpt
 		if queries[i].transport == dnsTransportHTTPS {
 			hasHTTPS = true
 			queries[i].httpMode = options.httpMode
+			queries[i].http3DNSHint = options.http3DNSHint
 		}
 	}
 	if !hasHTTPS {
+		if cmd.Flags().Changed(httpflags.HintFlag) {
+			return fmt.Errorf("%w: --http3-dns-hint requires at least one @https:// resolver", ErrInvalidDNSOptions)
+		}
 		if cmd.Flags().Changed("http") {
 			return fmt.Errorf("%w: --http requires at least one @https:// resolver", ErrInvalidDNSOptions)
 		}
@@ -710,13 +718,14 @@ func resolveDNSQueries(ctx context.Context, queries []dnsQuery, deps dnsquery.De
 
 func resolveDNSQuery(ctx context.Context, query *dnsQuery, deps dnsquery.Dependencies) (dnsResult, error) {
 	request := dnsquery.Request{
-		Resolver:  dnsquery.Resolver(query.resolver),
-		Endpoint:  query.endpoint,
-		Lookup:    query.lookup,
-		Name:      query.name,
-		Type:      query.recordType,
-		TLSConfig: query.tlsConfig,
-		HTTPMode:  query.httpMode,
+		Resolver:     dnsquery.Resolver(query.resolver),
+		Endpoint:     query.endpoint,
+		Lookup:       query.lookup,
+		Name:         query.name,
+		Type:         query.recordType,
+		TLSConfig:    query.tlsConfig,
+		HTTPMode:     query.httpMode,
+		HTTP3DNSHint: query.http3DNSHint,
 	}
 	if query.resolver == dnsResolverDirect && query.endpoint == nil {
 		port := uint16(query.port) //nolint:gosec // validateDNSLimitOptions bounds the value.

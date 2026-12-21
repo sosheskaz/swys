@@ -15,6 +15,7 @@ import (
 	"github.com/sosheskaz/swys/cmd/internal/cli/auth"
 	"github.com/sosheskaz/swys/cmd/internal/cli/commandio"
 	"github.com/sosheskaz/swys/cmd/internal/cli/flagcompletion"
+	"github.com/sosheskaz/swys/cmd/internal/cli/httpflags"
 	"github.com/sosheskaz/swys/cmd/internal/cli/presentation"
 	clisettings "github.com/sosheskaz/swys/cmd/internal/cli/settings"
 	"github.com/sosheskaz/swys/cmd/internal/cli/tlsconfig"
@@ -700,7 +701,7 @@ func hideInapplicableFlags(command, probe *cobra.Command) {
 	if probe.Flags().Changed(flagProtoset) {
 		hide(flagReflect, flagReflectionTimeout)
 		if hasDiscoveryFlag(probe) {
-			hide("http")
+			hide("http", httpflags.HintFlag)
 		}
 	}
 	if probe.Flags().Changed(flagReflect) {

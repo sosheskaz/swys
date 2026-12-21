@@ -29,12 +29,18 @@ func TestExampleHTTPFullAuto(t *testing.T) {
 	require.Regexp(t, `(?m)^\s*http3 hint\s+disabled$`, trace)
 
 	// A literal IP skips the query even when the setting is enabled.
-	_, _, err = executeRootStreams(t, "--config", file, "config", "set", "http.http3-dns-hint", "true")
+	_, _, err = executeRootStreams(t, "--config", file, "config", "set", "network.http3-dns-hint", "true")
 	require.NoError(t, err)
 	_, trace, err = executeRootStreams(t, args...)
 	require.NoError(t, err)
 	require.Regexp(t, `(?m)^\s*http3 hint\s+skipped$`, trace)
 	_, trace, err = executeRootStreams(t, append(args, "--http3-dns-hint=false")...)
+	require.NoError(t, err)
+	require.Regexp(t, `(?m)^\s*http3 hint\s+disabled$`, trace)
+
+	_, _, err = executeRootStreams(t, "--config", file, "config", "set", "http.http3-dns-hint", "false")
+	require.NoError(t, err)
+	_, trace, err = executeRootStreams(t, args...)
 	require.NoError(t, err)
 	require.Regexp(t, `(?m)^\s*http3 hint\s+disabled$`, trace)
 

@@ -69,11 +69,7 @@ func newHTTPRoutes(options *httpOptions, prepared *httpPreparedRequest) (*httpcl
 		// An explicitly empty field opts out, while transports otherwise treat it as absent.
 		DisableCompression: len(prepared.request.Header.Values("Accept-Encoding")) != 0,
 	}
-	if options.http3DNSHint {
-		opts.Hint = func(ctx context.Context, host string, port uint16) (bool, error) {
-			return dnsquery.AdvertisesHTTP3(ctx, host, port, dnsquery.DefaultDependencies())
-		}
-	}
+	opts.Hint = dnsquery.HTTP3Hint(options.http3DNSHint, dnsquery.DefaultDependencies())
 	return httpclient.New(prepared.request.Context(), opts)
 }
 

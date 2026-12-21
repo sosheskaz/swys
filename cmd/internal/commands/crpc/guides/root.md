@@ -40,6 +40,12 @@ and still reject a particular RPC. SwYS reports the error without replaying
 the call. Proxied requests stay on TCP. Use **network.http** for a shared
 default or **crpc.http** to override it for Connect RPC.
 
+For **fullauto**, opt in to **--http3-dns-hint** to give QUIC up to 100 ms
+to connect first when a DNS HTTPS record advertises h3. This extra query
+goes directly to configured DNS servers and may bypass split DNS or VPN policy.
+Set **crpc.http3-dns-hint** to override **network.http3-dns-hint**.
+Pass **--http3-dns-hint=false** to suppress the lookup once.
+
 ## Work with files and pipelines
 
 The last example requires jq.
@@ -179,7 +185,7 @@ Completion uses --protoset when supplied; otherwise it queries reflection with
 a hard two-second cap and honors shorter connection/reflection timeouts. It
 reuses TLS, header, and address-override flags. Remote completion honors
 --http and the configured HTTP version, so pressing Tab can open a QUIC
-connection. It never invokes application methods, reads stdin or FIFOs, or
+connection. Completion skips DNS hints even when requested. It never invokes application methods, reads stdin or FIFOs, or
 writes output files. It suggests schema names
 or contacts the server only when the command would accept the line with a valid
 value in place of the word being completed. Unavailable reflection returns no
