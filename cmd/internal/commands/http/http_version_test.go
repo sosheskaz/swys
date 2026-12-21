@@ -2,6 +2,8 @@ package http_test
 
 import (
 	"crypto/tls"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -11,6 +13,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -95,22 +98,85 @@ func TestHTTPVersionRejectsCleartextHTTP2ForwardProxy(t *testing.T) {
 	})
 }
 
+func TestHTTPVersionUsesCleartextHTTP2ThroughSOCKS(t *testing.T) {
+	t.Parallel()
+
+	for _, scheme := range []string{"socks5", "socks5h"} {
+		t.Run(scheme, func(t *testing.T) {
+			t.Parallel()
+
+			runHTTPProxySchemeTest(t, scheme, func() {
+				stdout, _, err := executeRootStreams(t, "http", "http://origin.test", "--http", "2", "--timeout", "5s")
+				require.NoError(t, err)
+				assert.Equal(t, "HTTP/2.0", stdout)
+			})
+		})
+	}
+}
+
+func runHTTPProxyTest(t *testing.T, check func()) {
+	t.Helper()
+	runHTTPProxySchemeTest(t, "http", check)
+}
+
 // net/http caches environment proxy settings on first use. A fresh test process
 // isolates these settings from other requests in the package.
-func runHTTPProxyTest(t *testing.T, check func()) {
+func runHTTPProxySchemeTest(t *testing.T, scheme string, check func()) {
 	t.Helper()
 	if os.Getenv("SWYS_HTTP_PROXY_TEST") == t.Name() {
 		check()
 		return
 	}
-	proxy := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-		t.Errorf("unexpected %s request to proxy", r.Method)
+	proxy := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if scheme == "http" {
+			t.Errorf("unexpected %s request to proxy", r.Method)
+			return
+		}
+		writeHTTPTestString(t, w, r.Proto)
 	}))
+	if scheme != "http" {
+		proxy.Config.Protocols = new(http.Protocols)
+		proxy.Config.Protocols.SetUnencryptedHTTP2(true)
+		proxy.Config.ConnState = func(conn net.Conn, state http.ConnState) {
+			if state == http.StateNew {
+				acceptSOCKSConnect(t, conn)
+			}
+		}
+	}
+	proxy.Start()
 	t.Cleanup(proxy.Close)
+	proxyURL := scheme + "://" + proxy.Listener.Addr().String()
 	child := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^"+t.Name()+"$", "-test.count=1")
 	child.Env = append(os.Environ(), "SWYS_HTTP_PROXY_TEST="+t.Name(),
-		"HTTP_PROXY="+proxy.URL, "http_proxy="+proxy.URL, "HTTPS_PROXY="+proxy.URL, "https_proxy="+proxy.URL,
+		"HTTP_PROXY="+proxyURL, "http_proxy="+proxyURL, "HTTPS_PROXY="+proxyURL, "https_proxy="+proxyURL,
 		"NO_PROXY=no-proxy.test", "no_proxy=no-proxy.test", "REQUEST_METHOD=")
 	output, err := child.CombinedOutput()
 	require.NoError(t, err, "proxy subprocess: %s", output)
+}
+
+// Answer the SOCKS5 greeting and CONNECT for origin.test:80, then let the
+// HTTP/2 server act as the destination on the same connection.
+func acceptSOCKSConnect(t *testing.T, conn net.Conn) {
+	t.Helper()
+	if err := conn.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Errorf("set SOCKS handshake deadline: %v", err)
+		return
+	}
+	for _, step := range []struct{ request, reply string }{
+		{"\x05\x01\x00", "\x05\x00"},
+		{"\x05\x01\x00\x03\x0borigin.test\x00\x50", "\x05\x00\x00\x01\x7f\x00\x00\x01\x00\x50"},
+	} {
+		got := make([]byte, len(step.request))
+		if _, err := io.ReadFull(conn, got); err != nil {
+			t.Errorf("read SOCKS request: %v", err)
+			return
+		}
+		if !assert.Equal(t, step.request, string(got)) {
+			return
+		}
+		if _, err := io.WriteString(conn, step.reply); err != nil {
+			t.Errorf("send SOCKS reply: %v", err)
+			return
+		}
+	}
 }
