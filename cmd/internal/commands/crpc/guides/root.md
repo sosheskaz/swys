@@ -43,7 +43,9 @@ default or **crpc.http** to override it for Connect RPC.
 For **fullauto**, opt in to **--http3-dns-hint** to give QUIC up to 100 ms
 to connect first when a DNS HTTPS record advertises h3. This extra query
 goes directly to configured DNS servers and may bypass split DNS or VPN policy.
-Set **crpc.http3-dns-hint** to override **network.http3-dns-hint**.
+In the config file, **crpc.http3-dns-hint** overrides **network.http3-dns-hint**.
+**SWYS_NETWORK_HTTP3_DNS_HINT** takes precedence over both file settings.
+Set **SWYS_CRPC_HTTP3_DNS_HINT=false** to opt out for Connect RPC.
 Pass **--http3-dns-hint=false** to suppress the lookup once.
 
 ## Work with files and pipelines

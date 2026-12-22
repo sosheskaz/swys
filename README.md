@@ -306,10 +306,15 @@ discovery stays offline. The separate `grpc` command uses grpc-go and ignores
 these HTTP settings.
 
 In `fullauto`, use `--http3-dns-hint` to give QUIC a head start if an HTTPS
-record advertises HTTP/3. Set `network.http3-dns-hint` for HTTP and Connect RPC,
-or use `http.http3-dns-hint` and `crpc.http3-dns-hint` separately. DNS over HTTPS
-requires its own opt-in with `dns.http3-dns-hint` or the flag. It queries only
-the resolver hostname and port. Remote completion never issues hints.
+record advertises HTTP/3. In the config file, `http.http3-dns-hint` and
+`crpc.http3-dns-hint` override `network.http3-dns-hint` for their respective
+commands. `SWYS_NETWORK_HTTP3_DNS_HINT` takes precedence over all three file
+settings. If it enables hints, set `SWYS_HTTP_HTTP3_DNS_HINT=false` or
+`SWYS_CRPC_HTTP3_DNS_HINT=false` to opt out for that command.
+
+DNS over HTTPS requires its own opt-in with `dns.http3-dns-hint` or the flag.
+It queries only the resolver hostname and port. Remote completion never
+issues hints.
 This extra query goes directly to configured DNS servers and may bypass split
 DNS or VPN policy. SwYS skips it for IP addresses, matching `--resolve` rules,
 single-label names, and names ending in `.local` or `.localhost`.
