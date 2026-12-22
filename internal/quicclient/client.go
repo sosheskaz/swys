@@ -11,7 +11,6 @@ import (
 	"net/netip"
 	"os"
 	"slices"
-	"strconv"
 	"time"
 
 	"github.com/quic-go/quic-go"
@@ -48,15 +47,29 @@ func Resolve(ctx context.Context, address string, resolver netconn.Resolver, tar
 	if err != nil {
 		return nil, false, fmt.Errorf("split QUIC address: %w", err)
 	}
-	port, err := strconv.ParseUint(service, 10, 16)
+	port, err := net.DefaultResolver.LookupPort(ctx, "udp", service)
 	if err != nil {
-		return nil, false, fmt.Errorf("parse QUIC port: %w", err)
+		return nil, false, fmt.Errorf("resolve QUIC port: %w", err)
 	}
 	ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
 	if err != nil {
 		return nil, false, fmt.Errorf("resolve QUIC host: %w", err)
 	}
-	return netconn.Targets(ips, uint16(port)), false, nil
+	return netconn.Targets(ips, uint16(port)), false, nil //nolint:gosec // LookupPort checks the 0-65535 range.
+}
+
+// HandshakeConfig gives the setup context precedence over quic-go's idle timer.
+// The HTTP/3 transport can share its base configuration across concurrent dials.
+func HandshakeConfig(ctx context.Context, base *quic.Config) *quic.Config {
+	opts := base.Clone()
+	// Zero selects quic-go's five-second default. Leave room for doubling
+	// the idle interval and adding it to the monotonic clock without overflow.
+	const maxIdle time.Duration = math.MaxInt64 / 4
+	opts.HandshakeIdleTimeout = maxIdle
+	if deadline, ok := ctx.Deadline(); ok {
+		opts.HandshakeIdleTimeout = 2 * min(max(time.Until(deadline), time.Nanosecond), maxIdle/2)
+	}
+	return opts
 }
 
 // Dial opens one TLS-authenticated QUIC session. The caller supplies SNI and
@@ -78,11 +91,7 @@ func Dial(ctx context.Context, address string, config *tls.Config, resolver netc
 			// when we close after inspecting the certificate (RFC 9114 §6.2).
 			opts.MaxIncomingUniStreams = 3
 		}
-		if deadline, ok := ctx.Deadline(); ok {
-			// Let the caller's setup deadline expire before QUIC's idle timer.
-			opts.HandshakeIdleTimeout = 2 * min(max(time.Until(deadline), time.Nanosecond), math.MaxInt64/4)
-		}
-		session, err := transport.Dial(ctx, net.UDPAddrFromAddrPort(target), config, opts)
+		session, err := transport.Dial(ctx, net.UDPAddrFromAddrPort(target), config, HandshakeConfig(ctx, opts))
 		if err != nil {
 			return nil, fmt.Errorf("QUIC handshake: %w", err)
 		}

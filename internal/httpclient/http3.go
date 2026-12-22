@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math"
 	"net"
 	"net/http"
 	"net/http/httptrace"
@@ -52,14 +51,8 @@ func openHTTP3Route(ctx context.Context, tlsConfig *tls.Config, resolver netconn
 				var cancel context.CancelFunc
 				ctx, cancel = context.WithTimeout(ctx, timeout)
 				defer cancel()
-
-				// Preserve HTTP/3 defaults (including keep-alives) and avoid
-				// mutating the config shared by concurrent dials. Let the setup
-				// context expire first so callers receive DeadlineExceeded.
-				config = config.Clone()
-				config.HandshakeIdleTimeout = 2 * min(timeout, math.MaxInt64/4)
 			}
-			return route.dialHTTP3(ctx, resolver, address, tlsConfig, config)
+			return route.dialHTTP3(ctx, resolver, address, tlsConfig, quicclient.HandshakeConfig(ctx, config))
 		},
 	}
 	return route, nil

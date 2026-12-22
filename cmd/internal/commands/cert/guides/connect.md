@@ -13,13 +13,14 @@ The endpoint must be reachable and speak TLS. Replace example.com:443 with your 
 swys cert connect example.com:443
 ```
 
-The --connect-timeout (-c) option bounds connection setup, including the TLS handshake over TCP or QUIC. Its built-in default is ten seconds. Zero disables the setup deadline. QUIC handshake idle limits still apply. Use **cert.connect.connect-timeout** for this command or **network.connect-timeout** for outbound connections in general.
+The --connect-timeout (-c) option bounds connection setup, including the TLS handshake over TCP or QUIC. Its built-in default is ten seconds. Zero disables the setup deadline. Use **cert.connect.connect-timeout** for this command or **network.connect-timeout** for outbound connections in general.
 
 ## Inspect a QUIC endpoint
 
 **--quic** uses UDP and TLS 1.3. SwYS offers the HTTP/3 protocol **h3** by
 default and closes the connection after the handshake without sending an
-application request. A failed QUIC handshake ends the inspection.
+application request. The saved **cert.connect.alpn** setting applies only to
+TCP. A failed QUIC handshake ends the inspection.
 
 Replace example.com:443 with a reachable HTTP/3 server.
 

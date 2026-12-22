@@ -183,7 +183,7 @@ func registerHTTPFlags(cmd *cobra.Command, options *httpOptions) {
 	flags.BoolVar(&options.fail, "fail", true, "return an error for HTTP 4xx/5xx, preserving the response body")
 	flags.IntVar(&options.maxRedirects, "max-redirects", 10, "maximum number of redirects to follow")
 	flags.DurationVarP(&options.timeout, commandio.ConnectTimeoutFlagName, "c", commandio.DefaultNetworkTimeout,
-		"connection setup and TLS handshake timeout (0 disables the SwYS deadline, QUIC limits still apply)")
+		"connection setup and TLS handshake timeout (0 disables)")
 	flags.DurationVarP(&options.requestTimeout, "timeout", "t", 0, "whole request timeout, including upload and response (0 disables)")
 	flags.StringVar(&options.cert, tlsconfig.CertFlagName, "", "client certificate chain PEM path")
 	flags.StringVarP(&options.key, tlsconfig.KeyFlagName, "k", "", "client private key path")

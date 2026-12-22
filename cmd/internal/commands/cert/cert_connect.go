@@ -92,7 +92,10 @@ func newConnectCmd(lifecycle *commandio.Lifecycle) *cobra.Command {
 	versions := slices.Sorted(maps.Keys(certTLSVersions))
 	lifecycle.Settings.Register(cmd,
 		settings.Rule{Name: commandio.ConnectTimeoutFlagName, Fallback: "network.connect-timeout"},
-		settings.Rule{Name: tlsconfig.ALPNFlagName, Validate: func(value string) error {
+		settings.Rule{Name: tlsconfig.ALPNFlagName, Applicable: func(c *cobra.Command) bool {
+			quic, err := c.Flags().GetBool(certQUICFlagName)
+			return err == nil && !quic
+		}, Validate: func(value string) error {
 			if _, err := tlsconfig.ParseALPN(value, errInvalidCertificateFlags); err != nil {
 				return fmt.Errorf("parse ALPN: %w", err)
 			}
@@ -170,7 +173,7 @@ func connectHandshakeFromCommand(cmd *cobra.Command) (*connectHandshake, error) 
 	}
 	config.MinVersion = tls.VersionTLS13
 	if len(config.NextProtos) == 0 {
-		if cmd.Flags().Changed(tlsconfig.ALPNFlagName) || settings.Configured(cmd, tlsconfig.ALPNFlagName) {
+		if cmd.Flags().Changed(tlsconfig.ALPNFlagName) {
 			return nil, fmt.Errorf("%w: --quic requires a nonempty --alpn list", errInvalidCertificateFlags)
 		}
 		config.NextProtos = []string{"h3"}

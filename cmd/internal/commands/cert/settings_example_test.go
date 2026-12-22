@@ -75,6 +75,30 @@ ca-encoding = "base64"
 	assertCertBooleanReport(t, string(report), "verified", true)
 }
 
+func TestCertConnectQUICIgnoresConfiguredTCPALPN(t *testing.T) {
+	t.Parallel()
+	identity := testcmd.CreateNetworkIdentity(t, rootcmd.NewCommandWithoutConfig)
+	address, _ := newCertificateQUICServer(t, &identity, "h3")
+	for _, test := range []struct {
+		name, alpn string
+		protocols  []string
+	}{
+		{"empty", "", nil},
+		{"TCP protocols", "h2,http/1.1", []string{"h2", "http/1.1"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			file := writeCertTestFile(t, t.TempDir(), "config.toml", []byte("[cert.connect]\nalpn = '"+test.alpn+"'\n"))
+			tcp, hellos := newClientHelloRecordingTLSServer(t)
+			runConfiguredCert(t, file, nil, "connect", tcp)
+			require.Len(t, hellos, 1)
+			require.Equal(t, test.protocols, (<-hellos).SupportedProtos)
+			output := runConfiguredCert(t, file, nil, "connect", address, "--quic", "--format", "json")
+			require.Equal(t, certificateFileDER(t, identity.ServerCert), connectLeafDER(t, string(output)))
+		})
+	}
+}
+
 func TestCertConfiguredTLSBoundsCheckedTogether(t *testing.T) {
 	t.Parallel()
 	file := writeCertTestFile(t, t.TempDir(), "config.toml", []byte(`

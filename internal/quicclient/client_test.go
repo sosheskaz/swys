@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"testing"
 	"time"
 
@@ -12,6 +13,24 @@ import (
 
 	"github.com/sosheskaz/swys/internal/quicclient"
 )
+
+func TestResolveNamedUDPService(t *testing.T) {
+	t.Parallel()
+	targets, override, err := quicclient.Resolve(t.Context(), "127.0.0.1:domain", nil, nil)
+	require.NoError(t, err)
+	require.False(t, override)
+	require.Equal(t, []netip.AddrPort{netip.MustParseAddrPort("127.0.0.1:53")}, targets)
+}
+
+func TestQUICHandshakeWithoutDeadline(t *testing.T) {
+	t.Parallel()
+	base := &quic.Config{KeepAlivePeriod: 10 * time.Second}
+	opts := quicclient.HandshakeConfig(t.Context(), base)
+	require.Greater(t, opts.HandshakeIdleTimeout, 365*24*time.Hour)
+	require.Greater(t, 2*opts.HandshakeIdleTimeout, opts.HandshakeIdleTimeout)
+	require.Equal(t, base.KeepAlivePeriod, opts.KeepAlivePeriod)
+	require.Zero(t, base.HandshakeIdleTimeout)
+}
 
 func TestPeerStreamLimits(t *testing.T) {
 	t.Parallel()
