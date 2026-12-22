@@ -45,15 +45,17 @@ TLS, so `net connect --quic` keeps its own `swys-raw/1` default.
 
 ## Release changes
 
-Use the usual Conventional Commit types so experimental changes appear in the
-release notes: `feat` for new or changed behavior and `fix` for behavior that
-departs from the documented contract. An incompatible change to an
-experimental feature is not a breaking change, so do not mark it with `!` or a
-`BREAKING CHANGE` footer. Instead, name the feature as experimental in the pull
-request, whose title and body become the squash commit, and say what users
-must change.
+Pull request titles drive the [release process](releasing.md), so use the
+usual Conventional Commit types and experimental changes appear in the release
+notes. Use `fix` only to restore documented behavior. Any change to the
+documented contract is a `feat`, including an incompatible one, so it never
+ships in a patch release. Do not mark an incompatible experimental change with
+`!` or a `BREAKING CHANGE` footer. Instead, name the feature as experimental in
+the pull request, whose title and body become the squash commit, and say what
+users must change.
 
 Graduate a feature with a `feat` change that removes every label, once its
 semantics have held without incompatible changes across releases and it has
 been exercised against an independent peer implementation, where one exists.
-After graduation, the normal breaking-change rules apply.
+After graduation, mark incompatible changes as breaking under Conventional
+Commits.

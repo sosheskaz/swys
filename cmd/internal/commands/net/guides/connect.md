@@ -92,7 +92,7 @@ TLS setting **net.connect.alpn** does not apply. SwYS adds no framing and
 never falls back to TCP.
 
 As an experimental feature, **--quic** may change incompatibly in any
-release. Certificate verification and output protections match TLS.
+release.
 
 **--connect-timeout** covers resolution, handshake and stream setup. Input
 EOF ends sending, then **--wait** limits how long SwYS waits for response
