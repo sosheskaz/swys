@@ -17,7 +17,8 @@ const HintFlag = "http3-dns-hint"
 // Register installs the command's HTTP mode and its offline completion.
 func Register(cmd *cobra.Command, mode *string, hint *bool) {
 	cmd.PersistentFlags().BoolVar(hint, HintFlag, false, "query DNS directly for an HTTPS record to prefer HTTP/3 in fullauto")
-	cmd.PersistentFlags().StringVar(mode, "http", httpclient.Auto, "HTTP version ("+strings.Join(httpclient.Modes(), ", ")+")")
+	cmd.PersistentFlags().StringVar(mode, "http", httpclient.Auto, "HTTP version ("+strings.Join(httpclient.Modes(), ", ")+"). "+
+		"On direct HTTPS, fullauto races QUIC and TCP handshakes and sends the request only over the winner")
 	if err := flagcompletion.Register(cmd, "http", func(_ *cobra.Command, _ []string, prefix string) ([]string, cobra.ShellCompDirective) {
 		var matches []string
 		for _, m := range httpclient.Modes() {
