@@ -1,4 +1,4 @@
-package http
+package httpclient
 
 import (
 	"context"
@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -18,18 +19,15 @@ import (
 	"github.com/quic-go/quic-go/http3"
 	"golang.org/x/net/http/httpguts"
 
-	"github.com/sosheskaz/swys/internal/dnsquery"
 	"github.com/sosheskaz/swys/internal/netconn"
 )
 
-// One command follows redirects serially. Each direct HTTPS origin owns a
-// separate pool so a redirect cannot consume another origin's winning dial.
+// Each direct HTTPS origin owns its own pool. No network I/O runs under mu.
 type fullAutoTransport struct {
-	fallback           *netconn.HTTPTransport
-	options            *httpOptions
-	prepared           *httpPreparedRequest
-	direct             map[string]*negotiatedRoute
-	disableCompression bool
+	fallback *netconn.HTTPTransport
+	direct   map[string]*negotiatedRoute
+	options  Options
+	mu       sync.Mutex
 }
 
 type negotiatedRoute struct {
@@ -39,9 +37,14 @@ type negotiatedRoute struct {
 
 // Close releases the origin pools and their UDP sockets after the last response.
 func (t *fullAutoTransport) Close() error {
+	t.mu.Lock()
+	routes := t.direct
+	t.direct = nil // A negotiation still in flight must discard its result.
+	t.mu.Unlock()
+
 	t.fallback.CloseIdleConnections()
 	var err error
-	for _, route := range t.direct {
+	for _, route := range routes {
 		err = errors.Join(err, route.close())
 	}
 	return err
@@ -62,7 +65,13 @@ func (t *fullAutoTransport) RoundTrip(req *http.Request) (*http.Response, error)
 }
 
 func (t *fullAutoTransport) route(req *http.Request) (http.RoundTripper, error) {
-	if req.URL.Scheme != "https" || reservedHTTP3Method(req.Method) || req.Header.Get("Upgrade") != "" {
+	t.mu.Lock()
+	closed := t.direct == nil
+	t.mu.Unlock()
+	if closed {
+		return nil, net.ErrClosed
+	}
+	if req.URL.Scheme != "https" || ReservedHTTP3Method(req.Method) || req.Header.Get("Upgrade") != "" {
 		return t.fallback, nil
 	}
 	proxy, err := http.ProxyFromEnvironment(req)
@@ -78,21 +87,24 @@ func (t *fullAutoTransport) route(req *http.Request) (http.RoundTripper, error) 
 		return nil, err
 	}
 	address := net.JoinHostPort(host, strconv.Itoa(int(port)))
-	if route := t.direct[address]; route != nil {
-		return route, nil
+	t.mu.Lock()
+	existing := t.direct[address]
+	t.mu.Unlock()
+	if existing != nil {
+		return existing, nil
 	}
 
 	ctx := req.Context()
-	if t.options.timeout > 0 {
+	if t.options.Timeout > 0 {
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, t.options.timeout)
+		ctx, cancel = context.WithTimeout(ctx, t.options.Timeout)
 		defer cancel()
 	}
-	targets, hint, err := resolveFullAuto(ctx, host, port, t.prepared.resolver, t.options.http3DNSHint, dnsquery.DefaultDependencies())
+	targets, hint, err := resolveFullAuto(ctx, host, port, t.options.Resolver, t.options.Hint, net.DefaultResolver.LookupNetIP)
 	if err != nil {
 		return nil, err
 	}
-	config := t.prepared.tlsConfig.Clone()
+	config := t.options.TLSConfig.Clone()
 	if config.ServerName == "" {
 		config.ServerName = host
 	}
@@ -105,8 +117,25 @@ func (t *fullAutoTransport) route(req *http.Request) (http.RoundTripper, error) 
 	if err != nil {
 		return nil, err
 	}
-	t.direct[address] = route
-	return route, nil
+	return t.installRoute(address, route)
+}
+
+func (t *fullAutoTransport) installRoute(address string, route *negotiatedRoute) (http.RoundTripper, error) {
+	t.mu.Lock()
+	existing := t.direct[address]
+	if existing == nil && t.direct != nil {
+		t.direct[address] = route
+		t.mu.Unlock()
+		return route, nil
+	}
+	t.mu.Unlock()
+
+	// Another request or Close won the race. Release the unused route outside the lock.
+	_ = route.close() //nolint:errcheck // Cleanup cannot invalidate the winner.
+	if existing == nil {
+		return nil, net.ErrClosed
+	}
+	return existing, nil
 }
 
 func httpsOrigin(u *url.URL) (string, uint16, error) {
@@ -125,7 +154,7 @@ func httpsOrigin(u *url.URL) (string, uint16, error) {
 	}
 	port, err := strconv.ParseUint(u.Port(), 10, 16)
 	if err != nil || port == 0 {
-		return "", 0, fmt.Errorf("%w: invalid HTTPS port %q", ErrInvalidFlags, u.Port())
+		return "", 0, fmt.Errorf("%w: invalid HTTPS port %q", errInvalidOptions, u.Port())
 	}
 	return host, uint16(port), nil
 }
@@ -141,11 +170,11 @@ const (
 	hintHTTP3    http3Hint = "h3 (QUIC head start)"
 )
 
-func resolveFullAuto(ctx context.Context, host string, port uint16, overrides httpResolver,
-	enableHint bool, deps dnsquery.Dependencies,
+func resolveFullAuto(ctx context.Context, host string, port uint16, overrides netconn.Resolver,
+	lookupHint HintLookup, lookupIP func(context.Context, string, string) ([]netip.Addr, error),
 ) ([]netip.AddrPort, http3Hint, error) {
 	hint := hintDisabled
-	if enableHint {
+	if lookupHint != nil {
 		hint = hintSkipped
 	}
 	if _, _, ok := overrides.Lookup(net.JoinHostPort(host, strconv.Itoa(int(port)))); ok {
@@ -157,12 +186,12 @@ func resolveFullAuto(ctx context.Context, host string, port uint16, overrides ht
 
 	name := strings.TrimSuffix(host, ".")
 	var hints <-chan http3Hint
-	if enableHint && strings.Contains(name, ".") && !strings.HasSuffix(name, ".localhost") && !strings.HasSuffix(name, ".local") {
+	if lookupHint != nil && strings.Contains(name, ".") && !strings.HasSuffix(name, ".localhost") && !strings.HasSuffix(name, ".local") {
 		var cancel context.CancelFunc
-		hints, cancel = lookupHTTP3Hint(ctx, host, port, deps)
+		hints, cancel = lookupHTTP3Hint(ctx, host, port, lookupHint)
 		defer cancel()
 	}
-	ips, err := deps.System.LookupNetIP(httpLookupContext(ctx), "ip", host)
+	ips, err := lookupIP(httpLookupContext(ctx), "ip", host)
 	if err != nil {
 		return nil, "", fmt.Errorf("resolve HTTPS host: %w", err)
 	}
@@ -177,12 +206,12 @@ func resolveFullAuto(ctx context.Context, host string, port uint16, overrides ht
 	return httpTargets(ips, port), hint, nil
 }
 
-func lookupHTTP3Hint(ctx context.Context, host string, port uint16, deps dnsquery.Dependencies) (<-chan http3Hint, context.CancelFunc) {
+func lookupHTTP3Hint(ctx context.Context, host string, port uint16, lookupHint HintLookup) (<-chan http3Hint, context.CancelFunc) {
 	// Keep the advisory query out of both origin attempts and address lookup timing.
 	query, cancel := context.WithCancel(ctx)
 	result := make(chan http3Hint, 1)
 	go func() {
-		h3, err := dnsquery.AdvertisesHTTP3(dnsLookupContext{query}, host, port, deps) //nolint:contextcheck // The wrapper preserves cancellation and deadlines.
+		h3, err := lookupHint(dnsLookupContext{query}, host, port) //nolint:contextcheck // The wrapper preserves cancellation and deadlines.
 		switch {
 		case err != nil:
 			result <- hintFailed
@@ -211,7 +240,7 @@ func raceHandshakes(ctx context.Context, preferQUIC bool, dialQUIC, dialTCP rout
 
 func (t *fullAutoTransport) quicRoute(ctx context.Context, address string, config *tls.Config, targets []netip.AddrPort) (*negotiatedRoute, error) {
 	config.NextProtos = []string{http3.NextProtoH3}
-	route, err := openHTTP3Route(ctx, config, t.prepared.resolver, t.options.timeout, t.disableCompression)
+	route, err := openHTTP3Route(ctx, config, t.options.Resolver, t.options)
 	if err != nil {
 		return nil, err
 	}
@@ -230,13 +259,13 @@ func (t *fullAutoTransport) quicRoute(ctx context.Context, address string, confi
 }
 
 func (t *fullAutoTransport) tcpRoute(ctx context.Context, address string, config *tls.Config, targets []netip.AddrPort) (*negotiatedRoute, error) {
-	resolver := t.prepared.resolver
+	resolver := t.options.Resolver
 	if len(targets) > 0 {
 		// A DNS result must not match an unrelated literal-IP override.
 		resolver = nil
 	}
 	transport := newHTTPTransport(t.options, config, resolver)
-	transport.DisableCompression = t.disableCompression
+
 	// Clone initializes net/http's supported ALPNs, including builds and
 	// runtime settings that disable HTTP/2. Only offer protocols it can use.
 	config = transport.Clone().TLSClientConfig
@@ -274,9 +303,9 @@ func (t *fullAutoTransport) tcpRoute(ctx context.Context, address string, config
 			return first, nil
 		}
 		// A server may close a pooled connection between redirects.
-		if t.options.timeout > 0 {
+		if t.options.Timeout > 0 {
 			var cancel context.CancelFunc
-			ctx, cancel = context.WithTimeout(ctx, t.options.timeout)
+			ctx, cancel = context.WithTimeout(ctx, t.options.Timeout)
 			defer cancel()
 		}
 		next, err := dial(ctx, network, addr)

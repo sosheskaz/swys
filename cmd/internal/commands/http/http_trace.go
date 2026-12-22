@@ -2,7 +2,6 @@ package http
 
 import (
 	"bytes"
-	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
@@ -17,6 +16,7 @@ import (
 
 	"github.com/sosheskaz/swys/cmd/internal/cli/tlsconfig"
 	"github.com/sosheskaz/swys/internal/asym"
+	"github.com/sosheskaz/swys/internal/httpclient"
 	"github.com/sosheskaz/swys/internal/textdisplay"
 )
 
@@ -86,33 +86,25 @@ type httpTraceTLSView struct { //nolint:govet // Field order keeps the human-ori
 
 func newHTTPTrace() *httpTrace { return &httpTrace{} }
 
-type fullAutoTraceKey struct{}
-
-type fullAutoTrace struct {
-	trace *httpTrace
-	hop   *httpTraceHop
-}
-
-func traceHTTP3Hint(ctx context.Context, hint http3Hint) {
-	if f, ok := ctx.Value(fullAutoTraceKey{}).(fullAutoTrace); ok {
-		f.trace.mu.Lock()
-		defer f.trace.mu.Unlock()
-		f.hop.http3Hint = string(hint)
-	}
-}
-
-// Keep real handshake intervals on their own attempts. A sibling dial may
-// finish later, and net/http traces an already completed handshake at handoff.
-func traceHandshake(ctx context.Context, network, address string, start time.Time, err error) {
-	if f, ok := ctx.Value(fullAutoTraceKey{}).(fullAutoTrace); ok {
-		f.trace.mu.Lock()
-		defer f.trace.mu.Unlock()
-		if attempt := connectAttemptForAddress(f.hop.connectAttempts, network, address); attempt != nil {
-			attempt.tlsStart, attempt.tlsDone = start, time.Now()
-			if err != nil {
-				attempt.err = err.Error()
+func (trace *httpTrace) hooks(hop *httpTraceHop) httpclient.Hooks {
+	return httpclient.Hooks{
+		Hint: func(hint string) {
+			trace.mu.Lock()
+			defer trace.mu.Unlock()
+			hop.http3Hint = hint
+		},
+		// A sibling dial may finish later, and net/http traces an already
+		// completed handshake at handoff. Keep each interval on its own attempt.
+		Handshake: func(network, address string, start time.Time, err error) {
+			trace.mu.Lock()
+			defer trace.mu.Unlock()
+			if attempt := connectAttemptForAddress(hop.connectAttempts, network, address); attempt != nil {
+				attempt.tlsStart, attempt.tlsDone = start, time.Now()
+				if err != nil {
+					attempt.err = err.Error()
+				}
 			}
-		}
+		},
 	}
 }
 
@@ -186,7 +178,7 @@ func (trace *httpTrace) roundTrip(request *http.Request, transport http.RoundTri
 		},
 		GotFirstResponseByte: func() { setTime(&hop.firstByte) },
 	}
-	ctx := context.WithValue(request.Context(), fullAutoTraceKey{}, fullAutoTrace{trace, hop})
+	ctx := httpclient.WithHooks(request.Context(), trace.hooks(hop))
 	response, err := transport.RoundTrip(request.WithContext(httptrace.WithClientTrace(ctx, clientTrace)))
 	if err != nil {
 		trace.mu.Lock()
