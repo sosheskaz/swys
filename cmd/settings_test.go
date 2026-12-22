@@ -40,7 +40,7 @@ func TestReferenceHelpRestoresFlagMetadata(t *testing.T) {
 	for range 2 {
 		out.Reset()
 		require.NoError(t, command.Help())
-		require.Equal(t, 1, strings.Count(out.String(), "SWYS_HTTP_FOLLOW"))
+		require.Equal(t, 1, strings.Count(out.String(), "Config: http.follow\n"))
 		require.Equal(t, usage, follow.Usage)
 		require.Equal(t, "true", follow.DefValue)
 		require.Equal(t, styleUsage, style.Usage)
