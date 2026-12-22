@@ -104,6 +104,9 @@ Both ends negotiate **swys-raw/1** by default. Set **--alpn** explicitly to
 agree on another name. QUIC ignores **net.listen.alpn** and adds no framing
 to your bytes.
 
+As an experimental feature, **--quic** may change incompatibly in any
+release. Certificate verification and output protections match TLS.
+
 Unlike **--tls**, **--quic** keeps listening after a failed handshake. Use
 **--verbose** to see TLS alerts such as an ALPN mismatch or a missing client
 certificate. The listener waits for a bidirectional stream, so a connection

@@ -27,7 +27,11 @@ func registerNetSettings(manager *settings.Manager, cmd *cobra.Command) {
 		settings.Rule{Name: netCloseWriteFlagName, Applicable: netSendingStreamSetting},
 		settings.Rule{Name: netDuplexFlagName, Applicable: netSendingStreamSetting},
 		settings.Rule{Name: "verbose"},
-		settings.Rule{Name: netALPNFlagName, Validate: validateNetALPNSetting, Applicable: netTLSSetting},
+		settings.Rule{
+			Name: netALPNFlagName, Validate: validateNetALPNSetting, Applicable: netTLSSetting,
+			Description: "comma-separated TLS ALPN protocols for --tls (empty disables). " +
+				"Experimental --quic ignores this setting and defaults to swys-raw/1",
+		},
 	)
 	manager.Explicit(cmd, netProtocolUDP, netProtocolTLS, netProtocolQUIC,
 		tlsconfig.CertFlagName, tlsconfig.KeyFlagName, tlsconfig.CAFlagName, tlsconfig.SystemCAFlagName)

@@ -1,21 +1,25 @@
 # Experimental features
 
-Label a feature experimental when its meaning of correctness is still
-negotiable: SwYS deliberately trades strict protocol correctness for utility,
-or the right semantics are not yet settled. An experimental feature's flags,
-semantics and output may change in any release. Its security and safety
-guarantees may not.
+SwYS aims for the least surprising behavior, which is usually also the default
+users most likely want. Label a feature experimental when those aims diverge
+and the right semantics are not settled yet, or when interoperability with
+other implementations is still incomplete.
+
+Experimental does not relax correctness. Each release of an experimental
+feature must behave exactly as that release documents, including any
+deliberate deviation from a protocol specification. What may change between
+releases is the documented contract itself.
 
 ## What may change
 
-- Protocol choices and defaults, such as ALPN names, stream use, negotiation
+- Defaults and protocol choices, such as ALPN names, stream use, negotiation
   and shutdown behavior.
 - Flag names, accepted combinations and output, including JSON fields.
 - Whether the feature graduates, changes shape or is removed.
 
 ## What stays fixed
 
-Experimental features meet the same safety bar as stable ones:
+Experimental features meet the same bar as stable ones:
 
 - TLS verification stays on by default. Only explicit `--insecure*` flags
   relax it.
@@ -23,25 +27,33 @@ Experimental features meet the same safety bar as stable ones:
   mutation apply unchanged.
 - Credentials and private keys keep their existing handling.
 
-## Label and document the trade-off
+## Tell users
 
 Mark the feature everywhere a reader can discover it: flag help, the command's
-short and long descriptions, the owning guides and README examples. In the
-owning guide, state what the feature does not guarantee and how it reports a
-result it cannot confirm. For example, `net connect --quic` reports an error
-when the peer finishes before delivery is confirmed, and never replays the
-payload.
+short and long descriptions, guides, configuration descriptions and README
+examples. The README links this page. In the owning guide, say that the
+feature may change in any release and state what it does not guarantee. For
+example, the `net connect` guide explains that `--quic` reports an error when
+the peer finishes before delivery is confirmed, and never replays the payload.
 
 Select experimental behavior explicitly on each invocation. Do not add a
 configuration key or environment variable that enables it. Saved settings that
 apply to every transport, such as timeouts, may still apply. A saved setting
-for a stable protocol must not change the experimental one. For example, the
-saved `net.connect.alpn` applies only to TLS, so `net connect --quic` keeps its
-own `swys-raw/1` default.
+for a stable protocol must not change the experimental one, and its
+description says so. For example, the saved `net.connect.alpn` applies only to
+TLS, so `net connect --quic` keeps its own `swys-raw/1` default.
 
-## Graduate a feature
+## Release changes
 
-Remove the label when the feature's semantics have held without
-incompatible changes across releases and it has been exercised against an
-independent peer implementation, where one exists. Graduation is a
-user-visible change. Update every labeled surface in the same pull request.
+Use the usual Conventional Commit types so experimental changes appear in the
+release notes: `feat` for new or changed behavior and `fix` for behavior that
+departs from the documented contract. An incompatible change to an
+experimental feature is not a breaking change, so do not mark it with `!` or a
+`BREAKING CHANGE` footer. Instead, name the feature as experimental in the pull
+request, whose title and body become the squash commit, and say what users
+must change.
+
+Graduate a feature with a `feat` change that removes every label, once its
+semantics have held without incompatible changes across releases and it has
+been exercised against an independent peer implementation, where one exists.
+After graduation, the normal breaking-change rules apply.
