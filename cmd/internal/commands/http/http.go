@@ -15,6 +15,7 @@ import (
 	"github.com/sosheskaz/swys/cmd/internal/cli/commandio"
 	"github.com/sosheskaz/swys/cmd/internal/cli/encoding"
 	"github.com/sosheskaz/swys/cmd/internal/cli/help"
+	"github.com/sosheskaz/swys/cmd/internal/cli/httpflags"
 	"github.com/sosheskaz/swys/cmd/internal/cli/tlsconfig"
 )
 
@@ -25,11 +26,6 @@ const (
 	httpRequestShape     = "http-request"
 	httpCommandName      = "http"
 	http3DNSHintFlag     = "http3-dns-hint"
-	httpVersionAuto      = "auto"
-	httpVersionFullAuto  = "fullauto"
-	httpVersion11        = "1.1"
-	httpVersion2         = "2"
-	httpVersion3         = "3"
 	httpFormatText       = "text"
 	httpFormatPlain      = "plain"
 	httpFormatRaw        = "raw"
@@ -46,8 +42,6 @@ const (
 	httpsScheme          = "https"
 	httpDataFlagName     = "data"
 )
-
-var httpVersions = []string{httpVersionAuto, httpVersionFullAuto, httpVersion11, httpVersion2, httpVersion3}
 
 type httpOptions struct {
 	httpVersion      string
@@ -170,7 +164,7 @@ func addHTTPCommandShape(cmd *cobra.Command) {
 
 func registerHTTPFlags(cmd *cobra.Command, options *httpOptions) {
 	flags := cmd.PersistentFlags()
-	flags.StringVar(&options.httpVersion, "http", httpVersionAuto, "HTTP version ("+strings.Join(httpVersions, ", ")+")")
+	httpflags.Register(cmd, &options.httpVersion)
 	flags.BoolVar(&options.http3DNSHint, http3DNSHintFlag, false, "query DNS directly for an HTTPS record to prefer HTTP/3 in fullauto")
 	flags.StringP("method", "X", http.MethodGet, "HTTP request method")
 	mustRegisterHTTPCompletion(cmd, "method", completeHTTPMethod)

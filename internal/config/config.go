@@ -37,6 +37,7 @@ type Global struct {
 
 // Network supplies optional shared defaults for outbound network operations.
 type Network struct {
+	HTTP           *string `toml:"http"`
 	Timeout        *string `toml:"timeout"`
 	ConnectTimeout *string `toml:"connect-timeout"`
 }

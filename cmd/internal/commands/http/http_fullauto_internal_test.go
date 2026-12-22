@@ -9,6 +9,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/sosheskaz/swys/internal/httpclient"
 )
 
 func TestFullAutoTracesTCPReconnect(t *testing.T) {
@@ -32,7 +34,7 @@ func TestFullAutoTracesTCPReconnect(t *testing.T) {
 	}
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL, http.NoBody)
 	require.NoError(t, err)
-	routes, err := newHTTPRoutes(&httpOptions{httpVersion: httpVersionFullAuto, timeout: 5 * time.Second},
+	routes, err := newHTTPRoutes(&httpOptions{httpVersion: httpclient.FullAuto, timeout: 5 * time.Second},
 		&httpPreparedRequest{request: req, tlsConfig: config})
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, routes.Close()) })
