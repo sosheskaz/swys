@@ -105,7 +105,7 @@ func TestCRPCCompletionHidesInapplicableFlags(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct{ args, absent []string }{
 		{[]string{"http://example.test", "--data", "{}"}, []string{"--input", "--stdin", "--list", "--describe", "--template", "--cert", "--insecure"}},
-		{[]string{"--protoset", "schema.pb", "--list", "example.Service"}, []string{"--data", "--input", "--stream", "--wait", "--reflect"}},
+		{[]string{"--protoset", "schema.pb", "--list", "example.Service"}, []string{"--data", "--input", "--stream", "--wait", "--reflect", "--http"}},
 	} {
 		output, _, err := run(t, nil, append(append([]string{"__complete", "crpc"}, test.args...), "--")...)
 		require.NoError(t, err)
@@ -268,7 +268,7 @@ func TestCRPCReflectionCompletionDeadlineAndQuietFailure(t *testing.T) {
 		root := cmd.NewCommandWithCompletions()
 		root.SetContext(ctx)
 		started := time.Now()
-		output, diagnostics, err := testcmd.RunStreams(t, root, &unexpectedInput{t: t}, "__complete", "crpc", server.URL,
+		output, diagnostics, err := testcmd.RunStreams(t, root, &unexpectedInput{t: t}, "__complete", "crpc", "--no-config", server.URL,
 			"--connect-timeout", "0", "--reflection-timeout", budget, "example.v1.EchoService/E")
 		elapsed := time.Since(started)
 		cancel()

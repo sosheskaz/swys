@@ -8,21 +8,31 @@ import (
 
 	"github.com/sosheskaz/swys/cmd/internal/cli/auth"
 	"github.com/sosheskaz/swys/cmd/internal/cli/commandio"
+	"github.com/sosheskaz/swys/cmd/internal/cli/httpflags"
 	"github.com/sosheskaz/swys/cmd/internal/cli/settings"
 )
 
+func (opts *options) invocation(cmd *cobra.Command) bool {
+	target, err := selectTarget(cmd.Flags().Args(), opts)
+	return err == nil && !target.discovery
+}
+
+func (opts *options) remote(cmd *cobra.Command) bool {
+	return opts.protoset == "" || opts.invocation(cmd)
+}
+
 func registerCRPCSettings(manager *settings.Manager, cmd *cobra.Command, opts *options) {
-	invocation := func(c *cobra.Command) bool {
-		target, err := selectTarget(c.Flags().Args(), opts)
-		return err == nil && !target.discovery
-	}
+	invocation, remote := opts.invocation, opts.remote
+	mode := httpflags.Rule()
+	mode.Applicable = remote
 	manager.Register(cmd,
+		mode,
 		settings.Rule{Name: flagReflectionTimeout, Applicable: func(c *cobra.Command) bool {
 			return opts.protoset == "" && (opts.reflectSchema || !invocation(c))
 		}},
 		settings.Rule{
 			Name: commandio.ConnectTimeoutFlagName, Fallback: "network.connect-timeout",
-			Applicable: func(c *cobra.Command) bool { return opts.protoset == "" || invocation(c) },
+			Applicable: remote,
 		},
 		settings.Rule{Name: flagTimeout, Fallback: "network.timeout", Applicable: invocation},
 		settings.Rule{Name: flagWait, Applicable: invocation},

@@ -30,13 +30,15 @@ var ErrReflectionProtocol = errors.New("server does not accept Connect-protocol 
 
 // Reflect lists services, or resolves only the requested symbol and its imports.
 // Reflection uses the Connect protocol like application calls. Each request uses
-// its own bidirectional stream, which still requires HTTP/2.
+// its own bidirectional stream over HTTP/2 or HTTP/3.
 func Reflect(parent context.Context, base *url.URL, options Options, symbol string) (*protoschema.Schema, error) {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
-	options.RequireHTTP2 = true
-	httpClient, transport := newHTTPClient(Endpoint{URL: base}, options)
-	defer transport.CloseIdleConnections()
+	options.RequireDuplex = true
+	httpClient, transport, err := newHTTPClient(ctx, Endpoint{URL: base}, options)
+	if err != nil {
+		return nil, err
+	}
 	media := &mediaTypeRecorder{next: httpClient.Transport}
 	httpClient.Transport = media
 	wire := connecthttp.NewTransport(httpClient, base.Scheme+"://"+base.Host,
@@ -49,7 +51,7 @@ func Reflect(parent context.Context, base *url.URL, options Options, symbol stri
 	if err != nil && media.rejected.Load() {
 		err = fmt.Errorf("%w: %w", ErrReflectionProtocol, err)
 	}
-	return schema, err
+	return schema, errors.Join(err, transport.Close())
 }
 
 // reflectionCodec shares the distinct-file budget across a symbol and its

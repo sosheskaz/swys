@@ -81,6 +81,12 @@ func assertJSONLines(t *testing.T, want []string, output string) {
 // Converse, and server-streaming Introduce, with reflection.
 func elizaServer(t *testing.T) (*httptest.Server, *atomic.Int32) {
 	t.Helper()
+	handler, calls := elizaHandler(t)
+	return startSchemaServer(t, handler), calls
+}
+
+func elizaHandler(t *testing.T) (http.Handler, *atomic.Int32) {
+	t.Helper()
 	files, err := protodesc.NewFiles(elizaSchemaSet())
 	require.NoError(t, err)
 	calls := &atomic.Int32{}
@@ -133,7 +139,7 @@ func elizaServer(t *testing.T) (*httptest.Server, *atomic.Int32) {
 		grpcreflect.WithNamer(grpcreflect.NamerFunc(func() []string { return []string{elizaService} })))
 	mux := http.NewServeMux()
 	connecthttp.Mount(mux, service)
-	return startSchemaServer(t, mux), calls
+	return mux, calls
 }
 
 func elizaSchemaSet() *descriptorpb.FileDescriptorSet {

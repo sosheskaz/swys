@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"net"
 	"net/http"
 	"net/http/httptrace"
 	"net/url"
@@ -17,6 +16,7 @@ import (
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
 
+	"github.com/sosheskaz/swys/internal/httpclient"
 	"github.com/sosheskaz/swys/internal/netconn"
 )
 
@@ -24,29 +24,33 @@ import (
 type Options struct {
 	TLS            *tls.Config
 	Resolves       netconn.Resolver
+	HTTPMode       string
 	ConnectTimeout time.Duration
 	Wait           time.Duration
 	MaxMessageSize int
-	RequireHTTP2   bool
+	RequireDuplex  bool
 }
 
 // Client owns the HTTP connection pool for one command invocation.
 type Client struct {
 	client    *connect.Client
-	transport *netconn.HTTPTransport
+	transport *httpclient.Transport
 	endpoint  Endpoint
 }
 
-// NewClient uses the Connect protocol over negotiated HTTPS or HTTP/1.1 cleartext.
-func NewClient(endpoint Endpoint, options Options) *Client {
-	httpClient, transport := newHTTPClient(endpoint, options)
+// NewClient creates one application transport independent of reflection.
+func NewClient(ctx context.Context, endpoint Endpoint, options Options) (*Client, error) {
+	httpClient, transport, err := newHTTPClient(ctx, endpoint, options)
+	if err != nil {
+		return nil, err
+	}
 	baseURL := endpoint.URL.Scheme + "://" + endpoint.URL.Host
 	connectTransport := connecthttp.NewTransport(httpClient, baseURL,
 		connecthttp.WithCodecs(JSONCodec{MaxBytes: options.MaxMessageSize}),
 		connecthttp.WithReadMaxBytes(wireReadLimit(options.MaxMessageSize)),
 		connecthttp.WithSendMaxBytes(options.MaxMessageSize),
 	)
-	return &Client{client: connect.NewClient(connectTransport, responseWait(options.Wait)), transport: transport, endpoint: endpoint}
+	return &Client{client: connect.NewClient(connectTransport, responseWait(options.Wait)), transport: transport, endpoint: endpoint}, nil
 }
 
 func wireReadLimit(limit int) int {
@@ -59,30 +63,28 @@ func wireReadLimit(limit int) int {
 	return limit + overhead
 }
 
-func newHTTPClient(endpoint Endpoint, options Options) (*http.Client, *netconn.HTTPTransport) {
-	dialer := &net.Dialer{Timeout: options.ConnectTimeout}
-	transport := &http.Transport{
-		DialContext:            options.Resolves.DialContext(dialer, options.ConnectTimeout),
-		TLSClientConfig:        options.TLS,
-		TLSHandshakeTimeout:    options.ConnectTimeout,
-		ForceAttemptHTTP2:      true,
-		MaxResponseHeaderBytes: 1 << 20,
+func newHTTPClient(ctx context.Context, endpoint Endpoint, options Options) (*http.Client, *httpclient.Transport, error) {
+	routes, err := httpclient.New(ctx, httpclient.Options{
+		Mode: options.HTTPMode, RequireDuplex: options.RequireDuplex,
+		TLSConfig: options.TLS, Resolver: options.Resolves,
+		Timeout: options.ConnectTimeout, MaxResponseHeaderBytes: 1 << 20,
+	})
+	if err != nil {
+		return nil, nil, fmt.Errorf("prepare Connect HTTP transport: %w", err)
 	}
-	if options.RequireHTTP2 {
-		transport.Protocols = new(http.Protocols)
-		transport.Protocols.SetHTTP2(true)
-		transport.Protocols.SetUnencryptedHTTP2(true)
-	}
-	routes := netconn.WithEnvironmentProxy(transport)
-	httpClient := &http.Client{
-		Transport:     &requestTransport{base: routes, endpoint: endpoint, setup: options.ConnectTimeout, requireHTTP2: options.RequireHTTP2},
+	client := &http.Client{
+		Transport: &requestTransport{
+			base: routes, endpoint: endpoint, setup: options.ConnectTimeout,
+			requireHTTP2: options.RequireDuplex && (endpoint.URL.Scheme == "http" ||
+				options.HTTPMode != httpclient.HTTP3 && options.HTTPMode != httpclient.FullAuto),
+		},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
-	return httpClient, routes
+	return client, routes, nil
 }
 
-// Close releases idle HTTP connections after the command completes.
-func (client *Client) Close() { client.transport.CloseIdleConnections() }
+// Close releases the connection pool and any QUIC socket.
+func (client *Client) Close() error { return client.transport.Close() }
 
 // Unary invokes a procedure, preserving headers and transport details in ctx's CallInfo.
 func (client *Client) Unary(ctx context.Context, request jsontext.Value) (jsontext.Value, error) {
@@ -140,9 +142,9 @@ func (transport *requestTransport) RoundTrip(request *http.Request) (*http.Respo
 		}
 		return nil, fmt.Errorf("%s: %w", operation, err)
 	}
-	// HTTP/2 aborts an in-flight upload on rejection, so WroteRequest may fail
-	// even though Connect still needs to read the error response body.
-	if response.ProtoMajor == 2 && response.StatusCode > 299 {
+	// A multiplexed server can reject a request before the upload ends.
+	// WroteRequest may never succeed, but the error body still needs a bound.
+	if response.ProtoMajor >= 2 && response.StatusCode > 299 {
 		if startWait, ok := ctx.Value(responseWaitKey{}).(func()); ok {
 			startWait()
 		}

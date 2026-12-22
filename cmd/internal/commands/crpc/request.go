@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"sync"
 
 	"connectrpc.com/connect/v2"
 	"github.com/spf13/cobra"
@@ -16,8 +17,10 @@ import (
 	"github.com/sosheskaz/swys/cmd/internal/cli/artifact"
 	"github.com/sosheskaz/swys/cmd/internal/cli/auth"
 	"github.com/sosheskaz/swys/cmd/internal/cli/commandio"
+	"github.com/sosheskaz/swys/cmd/internal/cli/httpflags"
 	"github.com/sosheskaz/swys/internal/connectrpc"
 	"github.com/sosheskaz/swys/internal/contextio"
+	"github.com/sosheskaz/swys/internal/httpclient"
 	"github.com/sosheskaz/swys/internal/netconn"
 	"github.com/sosheskaz/swys/internal/protoschema"
 	"github.com/sosheskaz/swys/internal/textdisplay"
@@ -46,6 +49,9 @@ func validateLine(cmd *cobra.Command, args []string, settings *options, piped fu
 		return validatedLine{}, err
 	}
 	settings.discovery = target.discovery
+	if err := validateHTTP(cmd, settings, target); err != nil {
+		return validatedLine{}, err
+	}
 	if source, ok := auth.Selected(cmd.Flags()); ok && target.base == nil {
 		return validatedLine{}, fmt.Errorf("%w: --%s requires a remote target", ErrInvalidFlags, source)
 	}
@@ -67,6 +73,27 @@ func validateLine(cmd *cobra.Command, args []string, settings *options, piped fu
 	return validatedLine{target: target, headers: headers, resolver: resolver}, nil
 }
 
+func validateHTTP(cmd *cobra.Command, settings *options, target targetSelection) error {
+	if target.discovery && settings.protoset != "" {
+		if cmd.Flags().Changed("http") {
+			return fmt.Errorf("%w: --http requires a remote operation", ErrInvalidFlags)
+		}
+		return nil
+	}
+	if err := httpflags.Validate(settings.httpMode); err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalidFlags, err)
+	}
+	if settings.httpMode == httpclient.HTTP11 && (target.discovery || settings.reflectSchema || settings.stream == streamBidi) {
+		return errDuplexHTTP
+	}
+	if err := httpclient.ValidateRoute(settings.httpMode, target.base); err != nil {
+		return fmt.Errorf("%w: --http %s: %w", ErrInvalidFlags, settings.httpMode, err)
+	}
+	return nil
+}
+
+var errDuplexHTTP = fmt.Errorf("%w: --http 1.1 is incompatible with reflection and bidirectional streaming, which require HTTP/2 or HTTP/3", ErrInvalidFlags)
+
 func prepare(cmd *cobra.Command, args []string, settings *options) (*preparation, error) {
 	line, err := validateLine(cmd, args, settings, pipedStdin(cmd))
 	if err != nil {
@@ -82,7 +109,7 @@ func prepare(cmd *cobra.Command, args []string, settings *options) (*preparation
 	}
 	settings.tlsConfig = tlsOptions
 	connection := connectrpc.Options{
-		TLS: tlsOptions, Resolves: line.resolver, ConnectTimeout: settings.connectTimeout,
+		HTTPMode: settings.httpMode, TLS: tlsOptions, Resolves: line.resolver, ConnectTimeout: settings.connectTimeout,
 		Wait: settings.wait, MaxMessageSize: settings.maxMessageSize,
 	}
 	schema, err := loadSchema(cmd, settings, target, connection, headers)
@@ -108,26 +135,27 @@ func prepareInvocation(
 	if err != nil {
 		return nil, err
 	}
-	connection.RequireHTTP2 = kind == connect.StreamTypeBidi
-	client := connectrpc.NewClient(endpoint, connection)
+	connection.RequireDuplex = kind == connect.StreamTypeBidi
+	client, err := connectrpc.NewClient(cmd.Context(), endpoint, connection)
+	if err != nil {
+		return nil, err
+	}
 	if kind == connect.StreamTypeUnary {
-		defer client.Close()
 		output, err := prepareUnary(cmd, settings, client, headers, method, schema)
-		if err != nil {
+		if err := errors.Join(err, client.Close()); err != nil {
 			return nil, err
 		}
 		return preparedBytes(cmd.Context(), output), nil
 	}
 	next, closeInput, err := prepareMessages(cmd, settings, kind, method, schema)
 	if err != nil {
-		client.Close()
-		return nil, err
+		return nil, errors.Join(err, client.Close())
 	}
 	ctx, cancel := commandio.NetworkSetupContext(cmd.Context(), settings.timeout)
 	ctx, call := callContext(ctx, headers)
 	return &preparation{
 		ctx: ctx, cancel: cancel,
-		close: func() error { client.Close(); return closeInput() },
+		close: sync.OnceValue(func() error { return errors.Join(client.Close(), closeInput()) }),
 		run: func(output io.Writer) error {
 			callErr := client.Stream(ctx, kind, next, func(message jsontext.Value) error {
 				if err := message.Compact(); err != nil {
@@ -139,7 +167,7 @@ func prepareInvocation(
 				return nil
 			})
 			if settings.verbose {
-				return errors.Join(safeError(callErr), writeDiagnostics(ctx, cmd.ErrOrStderr(), call, callErr, settings.tlsConfig))
+				return errors.Join(safeError(callErr), writeDiagnostics(ctx, cmd.ErrOrStderr(), "Connect", call, callErr, settings.tlsConfig))
 			}
 			return safeError(callErr)
 		},
@@ -158,6 +186,9 @@ func invocationMethod(
 	method, kind, err := resolveMethod(cmd, settings, schema, procedure, kind)
 	if err != nil {
 		return nil, 0, err
+	}
+	if kind == connect.StreamTypeBidi && settings.httpMode == httpclient.HTTP11 {
+		return nil, 0, errDuplexHTTP
 	}
 	// A schema can reveal a multi-response stream only after loading. Its
 	// JSONL framing takes precedence over a configured unary format.
@@ -201,7 +232,7 @@ func prepareUnary(
 	ctx, call := callContext(ctx, headers)
 	response, callErr := client.Unary(ctx, value)
 	if settings.verbose {
-		if err := writeDiagnostics(ctx, cmd.ErrOrStderr(), call, callErr, settings.tlsConfig); err != nil {
+		if err := writeDiagnostics(ctx, cmd.ErrOrStderr(), "Connect", call, callErr, settings.tlsConfig); err != nil {
 			return nil, errors.Join(safeError(callErr), err)
 		}
 	}
