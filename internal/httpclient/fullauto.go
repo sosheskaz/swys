@@ -37,9 +37,14 @@ type negotiatedRoute struct {
 
 // Close releases the origin pools and their UDP sockets after the last response.
 func (t *fullAutoTransport) Close() error {
+	t.mu.Lock()
+	routes := t.direct
+	t.direct = nil // A negotiation still in flight must discard its result.
+	t.mu.Unlock()
+
 	t.fallback.CloseIdleConnections()
 	var err error
-	for _, route := range t.direct {
+	for _, route := range routes {
 		err = errors.Join(err, route.close())
 	}
 	return err
@@ -60,6 +65,12 @@ func (t *fullAutoTransport) RoundTrip(req *http.Request) (*http.Response, error)
 }
 
 func (t *fullAutoTransport) route(req *http.Request) (http.RoundTripper, error) {
+	t.mu.Lock()
+	closed := t.direct == nil
+	t.mu.Unlock()
+	if closed {
+		return nil, net.ErrClosed
+	}
 	if req.URL.Scheme != "https" || ReservedHTTP3Method(req.Method) || req.Header.Get("Upgrade") != "" {
 		return t.fallback, nil
 	}
@@ -106,18 +117,25 @@ func (t *fullAutoTransport) route(req *http.Request) (http.RoundTripper, error) 
 	if err != nil {
 		return nil, err
 	}
+	return t.installRoute(address, route)
+}
+
+func (t *fullAutoTransport) installRoute(address string, route *negotiatedRoute) (http.RoundTripper, error) {
 	t.mu.Lock()
-	if existing = t.direct[address]; existing != nil {
+	existing := t.direct[address]
+	if existing == nil && t.direct != nil {
+		t.direct[address] = route
 		t.mu.Unlock()
-		// Another request established a route while this one was negotiating.
-		if err := route.close(); err != nil {
-			return nil, fmt.Errorf("close redundant route: %w", err)
-		}
-		return existing, nil
+		return route, nil
 	}
-	t.direct[address] = route
 	t.mu.Unlock()
-	return route, nil
+
+	// Another request or Close won the race. Release the unused route outside the lock.
+	_ = route.close() //nolint:errcheck // Cleanup cannot invalidate the winner.
+	if existing == nil {
+		return nil, net.ErrClosed
+	}
+	return existing, nil
 }
 
 func httpsOrigin(u *url.URL) (string, uint16, error) {

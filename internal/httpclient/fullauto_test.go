@@ -402,3 +402,41 @@ func TestConcurrentFullAutoRequests(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestFullAutoKeepsWinnerOnDiscardFailure(t *testing.T) {
+	t.Parallel()
+	const origin = "example.test:443"
+	winner := &negotiatedRoute{}
+	transport := fullAutoTransport{direct: map[string]*negotiatedRoute{origin: winner}}
+	var discarded int
+	loser := &negotiatedRoute{close: func() error {
+		discarded++
+		return syscall.ECONNRESET
+	}}
+
+	route, err := transport.installRoute(origin, loser)
+	require.NoError(t, err)
+	assert.Same(t, winner, route)
+	assert.Equal(t, 1, discarded)
+}
+
+func TestFullAutoRejectsLateRoute(t *testing.T) {
+	t.Parallel()
+	transport := fullAutoTransport{
+		fallback: netconn.WithEnvironmentProxy(&http.Transport{}),
+		direct:   make(map[string]*negotiatedRoute),
+	}
+	var discarded int
+	late := &negotiatedRoute{close: func() error { discarded++; return nil }}
+	// Complete another negotiation while Close is releasing the first pool.
+	transport.direct["first.test:443"] = &negotiatedRoute{close: func() error {
+		route, err := transport.installRoute("second.test:443", late)
+		require.ErrorIs(t, err, net.ErrClosed)
+		assert.Nil(t, route)
+		return nil
+	}}
+	require.NoError(t, transport.Close())
+	assert.Equal(t, 1, discarded)
+	_, err := transport.route(httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://localhost/", nil))
+	require.ErrorIs(t, err, net.ErrClosed)
+}
