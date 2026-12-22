@@ -22,6 +22,7 @@ func TestDNSHTTPRequiresHTTPS(t *testing.T) {
 		{"127.0.0.1", "--http", "auto"},
 		{"127.0.0.1", "--http3-dns-hint"},
 		{"@tls://127.0.0.1:9", "example.test", "--http", "3"},
+		{"@quic://127.0.0.1:9", "example.test", "--http", "3"},
 		{"@https://127.0.0.1:9", "example.test", "--http", "invalid"},
 	} {
 		output := writeExistingDNSOutput(t)
@@ -86,11 +87,12 @@ func TestDNSFullAutoMixedTransports(t *testing.T) {
 
 	identity := newEncryptedDNSTestIdentity(t, []string{"localhost"}, nil)
 	https := startDoH3TestServer(t, &identity)
+	doq := startDoQTestServer(t, &identity, true, standardDoQReply)
 	dot, requests := startDoTTestServer(t, identity, false, standardDNSReply)
 	config := filepath.Join(t.TempDir(), "config.toml")
 	require.NoError(t, os.WriteFile(config, []byte("[network]\nhttp = 'fullauto'\n"), 0o600))
 	stdout, _, err := executeRootStreams(t, "--config", config,
-		"dns", dot, "example.test", https, "--format", "json", "--ca", identity.caCertPath,
+		"dns", dot, "example.test", https, doq, "--format", "json", "--ca", identity.caCertPath, "--servername", "localhost",
 		"--cert", identity.clientCertPath, "--key", identity.clientKeyPath,
 	)
 	require.NoError(t, err)
@@ -99,11 +101,15 @@ func TestDNSFullAutoMixedTransports(t *testing.T) {
 		Results []map[string]any `json:"results"`
 	}
 	require.NoError(t, json.Unmarshal([]byte(stdout), &document))
-	require.Len(t, document.Results, 2)
+	require.Len(t, document.Results, 3)
 	assert.Equal(t, "tls", document.Results[0]["transport"])
 	assert.Equal(t, "https", document.Results[1]["transport"])
 	assert.NotContains(t, document.Results[0], "http_version")
 	assert.Equal(t, "HTTP/3.0", document.Results[1]["http_version"])
+	assert.Equal(t, "quic", document.Results[2]["transport"])
+	assert.Contains(t, document.Results[2], "id")
+	assert.Zero(t, document.Results[2]["id"])
+	assert.NotContains(t, document.Results[2], "http_version")
 }
 
 func TestDNSHTTP2RequiredKeepsSuccessfulAnswers(t *testing.T) {

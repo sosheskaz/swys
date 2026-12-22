@@ -40,8 +40,6 @@ const (
 	dnsResolverSystem   = "system"
 	dnsResolverDirect   = "dns"
 	dnsTransportUDP     = "udp"
-	dnsTransportTCP     = "tcp"
-	dnsTransportTLS     = "tls"
 	dnsTransportHTTPS   = "https"
 	dnsTypeA            = "A"
 	dnsTypeAAAA         = "AAAA"
@@ -128,10 +126,11 @@ the exact lookup path depends on the operating system and build. An @server or
 explicit --port selects direct DNS. Direct DNS without @server uses configured
 nameservers over UDP and retries truncated responses over TCP.
 
-Direct endpoints use @host, @udp://host, @tcp://host, @tls://host, or
-@https://host/path. Endpoints may appear anywhere among name and type arguments.
-Multiple endpoints are queried in parallel under one timeout. Results are
-reported in argument order. DNS over TLS and HTTPS verify certificates by default.
+Direct endpoints use @host, @udp://host, @tcp://host, @tls://host,
+@quic://host, or @https://host/path. Endpoints may appear anywhere among
+name and type arguments. SwYS queries all endpoints in parallel under one
+timeout and reports results in argument order. Encrypted DNS verifies
+certificates by default.
 Use --http to select the HTTP version for HTTPS resolvers only.`,
 		Args: cobra.MinimumNArgs(1),
 		ValidArgsFunction: func(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
@@ -305,7 +304,7 @@ func dnsTLSCompletionAllowed(command *cobra.Command, args []string) bool {
 	}
 	for _, server := range servers {
 		endpoint, err := dnsquery.ParseEndpoint(strings.TrimPrefix(server, "@"), nil)
-		if err != nil || endpoint.Transport != dnsquery.TransportTLS && endpoint.Transport != dnsquery.TransportHTTPS {
+		if err != nil || !endpoint.Transport.Encrypted() {
 			return false
 		}
 	}
@@ -447,7 +446,7 @@ func parseDNSQueries(cmd *cobra.Command, args []string, options *dnsOptions) ([]
 	// Load shared credentials only after every endpoint and option is validated.
 	var config *tls.Config
 	for i := range queries {
-		if queries[i].transport != dnsTransportTLS && queries[i].transport != dnsTransportHTTPS {
+		if !dnsquery.Transport(queries[i].transport).Encrypted() {
 			continue
 		}
 		if config == nil {
@@ -625,13 +624,13 @@ func validateSystemDNSQuery(query *dnsQuery) error {
 }
 
 func validateDirectDNSOptions(cmd *cobra.Command, query *dnsQuery, tlsSelected bool) error {
-	encrypted := query.transport == dnsTransportTLS || query.transport == dnsTransportHTTPS
+	encrypted := dnsquery.Transport(query.transport).Encrypted()
 	if err := tlsconfig.ValidateArtifactSources(cmd, encrypted, false, ErrInvalidDNSOptions); err != nil {
 		return err
 	}
-	if query.transport == dnsTransportUDP || query.transport == dnsTransportTCP {
+	if !encrypted {
 		if tlsSelected {
-			return fmt.Errorf("%w: TLS options require @tls:// or @https://", ErrInvalidDNSOptions)
+			return fmt.Errorf("%w: TLS options require @tls://, @quic:// or @https://", ErrInvalidDNSOptions)
 		}
 		return nil
 	}

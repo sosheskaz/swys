@@ -1,4 +1,4 @@
-// Package dnsquery resolves DNS queries through system, plaintext, TLS, and HTTPS transports.
+// Package dnsquery resolves DNS queries through system, plaintext, TLS, QUIC, and HTTPS transports.
 package dnsquery
 
 import (
@@ -41,6 +41,7 @@ const (
 	TransportUDP        Transport = "udp"
 	TransportTCP        Transport = "tcp"
 	TransportTLS        Transport = "tls"
+	TransportQUIC       Transport = "quic"
 	TransportHTTPS      Transport = "https"
 	dnsMessageMediaType           = "application/dns-message"
 )
@@ -164,7 +165,7 @@ func ParseEndpointWithDefaultPort(raw string, explicitPort *uint16, defaultPort 
 	if defaultPort == 0 {
 		defaultPort = 53
 	}
-	if transport == TransportTLS {
+	if transport == TransportTLS || transport == TransportQUIC {
 		defaultPort = 853
 	}
 	if transport == TransportHTTPS {
@@ -173,6 +174,10 @@ func ParseEndpointWithDefaultPort(raw string, explicitPort *uint16, defaultPort 
 	address, err := normalizeAddress(host, defaultPort, explicitPort)
 	if err != nil {
 		return Endpoint{}, err
+	}
+	// RFC 9250 §4.1.1 forbids DoQ on the conventional plaintext DNS port.
+	if transport == TransportQUIC && strings.HasSuffix(address, ":53") {
+		return Endpoint{}, fmt.Errorf("%w: DNS over QUIC cannot use port 53", ErrInvalidEndpoint)
 	}
 	if transport != TransportHTTPS {
 		parsed = nil
@@ -208,8 +213,12 @@ func parseEndpointURL(raw string) (Transport, string, *url.URL, error) {
 }
 
 func validTransport(transport Transport) bool {
-	return transport == TransportUDP || transport == TransportTCP ||
-		transport == TransportTLS || transport == TransportHTTPS
+	return transport == TransportUDP || transport == TransportTCP || transport.Encrypted()
+}
+
+// Encrypted reports whether the transport uses a TLS identity and trust policy.
+func (transport Transport) Encrypted() bool {
+	return transport == TransportTLS || transport == TransportHTTPS || transport == TransportQUIC
 }
 
 func validateEndpointURL(endpoint *url.URL, transport Transport) error {
@@ -337,7 +346,7 @@ func validateDirectRequest(r *Request) error {
 			return err
 		}
 	}
-	if r.Endpoint == nil || r.Endpoint.Transport == TransportUDP || r.Endpoint.Transport == TransportTCP {
+	if r.Endpoint == nil || !r.Endpoint.Transport.Encrypted() {
 		if r.TLSConfig != nil {
 			return ErrInvalidRequest
 		}
@@ -418,6 +427,10 @@ func queryDirect(ctx context.Context, r *Request, deps Dependencies) (directRepl
 	if request == nil {
 		return directReply{}, ErrInvalidRequest
 	}
+	if r.Endpoint != nil && r.Endpoint.Transport == TransportQUIC {
+		// The QUIC stream identifies the transaction (RFC 9250 §4.2.1).
+		request.ID = 0
+	}
 	var errs []error
 	for i, candidate := range candidates {
 		if candidate.err != nil {
@@ -486,6 +499,8 @@ func exchange(ctx context.Context, q *externalDNS.Msg, e Endpoint, r *Request, d
 	switch e.Transport {
 	case TransportTLS:
 		reply.message, err = exchangeTLS(ctx, q, e, r.TLSConfig)
+	case TransportQUIC:
+		reply.message, err = exchangeQUIC(ctx, q, e, r.TLSConfig)
 	case TransportHTTPS:
 		reply.message, reply.httpVersion, err = exchangeHTTPS(ctx, q, e, r, deps)
 	case TransportUDP, TransportTCP:
@@ -541,8 +556,8 @@ func matchesQuestionName(query, reply string, data []byte) bool {
 }
 
 // Since v0.6.154, codeberg.org/miekg/dns keeps an RFC 1035 §4.2.2 two-octet
-// length in front of the message in Msg.Data. Only packWire, unpackWire and
-// dataWire depend on that layout; transports and validation use bare messages.
+// length in front of the message in Msg.Data. The wire helpers isolate this layout
+// from callers that need bare messages.
 
 // packWire packs m and returns its bare message, which aliases m.Data.
 func packWire(m *externalDNS.Msg, what string) ([]byte, error) {
@@ -640,16 +655,10 @@ func exchangeTLS(ctx context.Context, q *externalDNS.Msg, e Endpoint, c *tls.Con
 		return nil, err
 	}
 	defer stopWatching()
-	query, err := packWire(q, "DNS-over-TLS query")
+	frame, err := packDNSFrame(q, "TLS")
 	if err != nil {
 		return nil, err
 	}
-	if len(query) > externalDNS.MaxMsgSize {
-		return nil, ErrInvalidRequest
-	}
-	frame := make([]byte, 2+len(query))
-	binary.BigEndian.PutUint16(frame, uint16(len(query))) //nolint:gosec // Length is bounded by DNS MaxMsgSize.
-	copy(frame[2:], query)
 	if _, err = conn.Write(frame); err != nil {
 		return nil, contextError(ctx, err)
 	}
@@ -666,6 +675,14 @@ func exchangeTLS(ctx context.Context, q *externalDNS.Msg, e Endpoint, c *tls.Con
 		return nil, err
 	}
 	return m, nil
+}
+
+func packDNSFrame(q *externalDNS.Msg, protocol string) ([]byte, error) {
+	if _, err := packWire(q, "DNS-over-"+protocol+" query"); err != nil {
+		return nil, err
+	}
+	// Both TLS and QUIC use the validated two-octet prefix already in Data.
+	return q.Data, nil
 }
 
 func watchDNSConnectionContext(ctx context.Context, conn net.Conn) (func(), error) {

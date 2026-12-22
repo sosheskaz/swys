@@ -36,14 +36,22 @@ Direct replies must echo the question's name, type and class. Name matching pres
 
 ## Use encrypted DNS
 
-Use a reachable DNS-over-TLS or DNS-over-HTTPS provider. Replace resolver.example with its hostname; the HTTPS path must be the provider's DNS query endpoint.
-
-For an unsuccessful HTTP response, DNS-over-HTTPS reports the numeric status code.
+Use a provider that supports the selected protocol. Replace resolver.example with its hostname and use the provider's DNS query path for HTTPS.
 
 ```sh
 swys dns @tls://resolver.example example.com AAAA
+swys dns @quic://resolver.example example.com A
 swys dns @https://resolver.example/dns-query example.com A --select values
 ```
+
+**@quic://** selects native DNS over QUIC (DoQ) on UDP port 853 by default.
+DoQ uses the **doq** application protocol and cannot use port 53. It connects
+directly without an HTTP proxy or fallback to another protocol. SwYS pads
+DoQ queries to a multiple of 128 bytes using EDNS(0) and requests padded
+responses. For DNS over HTTPS using QUIC, select **@https://** with
+**--http 3**. HTTP options apply only to HTTPS endpoints.
+
+For an unsuccessful HTTP response, DNS-over-HTTPS reports the numeric status code.
 
 TLS certificates and hostnames are verified by default. **--ca roots.pem** selects a custom PEM trust bundle; **--system-ca** adds system roots to that bundle. **--cert client.pem --key client-key.pem** supplies a client identity when the resolver requires one. These files must already exist. **--insecure-no-verify** allows a resolver certificate or hostname that fails verification, even alongside **--ca**; **--insecure** enables every insecure allowance. Shared TLS options apply to all endpoints and require every endpoint to be encrypted; the insecure allowances are the exception and have no effect on plaintext endpoints or the system resolver. Explicitly selecting the system resolver excludes other direct DNS options.
 
@@ -90,7 +98,7 @@ Unsupported output encodings and invalid **--mode** values are rejected before a
 
 ## Use encoded TLS credentials
 
-For DNS over TLS or HTTPS, --ca takes a nonempty trust bundle path or - for stdin. The --cert and --key options supply a matching client identity together. Each source has an independent raw-default companion: --ca-encoding, --cert-encoding, and --key-encoding. These decode the outer source bytes before certificate or key parsing. --encoding still selects lookup output encoding.
+For DNS over TLS, QUIC, or HTTPS, --ca takes a nonempty trust bundle path or - for stdin. The --cert and --key options supply a matching client identity together. Each source has an independent raw-default companion: --ca-encoding, --cert-encoding, and --key-encoding. These decode the outer source bytes before certificate or key parsing. --encoding still selects lookup output encoding.
 
 With a Base64-encoded CA bundle for a local encrypted resolver already running:
 
@@ -98,7 +106,7 @@ With a Base64-encoded CA bundle for a local encrypted resolver already running:
 swys dns @https://localhost:8443/dns-query example.test --ca ca.pem.b64 --ca-encoding base64
 ```
 
-An exact - selects original stdin for one credential; ./- names a file. DNS has no payload stdin, so one credential may use it. Multiple credential stdin sources are rejected before reading. An explicit companion flag requires its corresponding source, and TLS controls require a TLS or HTTPS endpoint.
+An exact - selects original stdin for one credential; ./- names a file. DNS has no payload stdin, so one credential may use it. Multiple credential stdin sources are rejected before reading. An explicit companion flag requires its corresponding source, and TLS controls require an encrypted endpoint.
 
 ## Compose selected answers
 
