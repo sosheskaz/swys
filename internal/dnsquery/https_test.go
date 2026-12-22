@@ -69,6 +69,10 @@ func TestAdvertisesHTTP3RequiresUsableOriginRecord(t *testing.T) {
 		{name: "draft ALPN", change: func(_ *externalDNS.Msg, r *externalDNS.HTTPS) {
 			r.Value = []svcb.Pair{&svcb.ALPN{Alpn: []string{"h3-29"}}}
 		}},
+		// RFC 9460 §2.2 requires ascending keys; this depends on mapping each pair to its key.
+		{name: "out-of-order parameters", change: func(_ *externalDNS.Msg, r *externalDNS.HTTPS) {
+			r.Value = []svcb.Pair{&svcb.PORT{Port: 443}, r.Value[0]}
+		}},
 		{name: "duplicate parameter", change: func(_ *externalDNS.Msg, r *externalDNS.HTTPS) { r.Value = append(r.Value, r.Value[0]) }},
 		{name: "missing mandatory parameter", change: func(_ *externalDNS.Msg, r *externalDNS.HTTPS) {
 			r.Value = append([]svcb.Pair{&svcb.MANDATORY{Key: []uint16{svcb.KeyPort}}}, r.Value...)

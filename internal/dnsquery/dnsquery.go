@@ -91,7 +91,8 @@ type SystemResolver interface {
 
 // PlaintextExchange exchanges a DNS message over UDP or TCP.
 // Multiple explicit servers can invoke it concurrently.
-// Received wire messages retain their original bytes in Msg.Data for question validation.
+// Received wire messages retain their original bytes in Msg.Data, behind the
+// library's two-octet length, for question validation.
 type PlaintextExchange func(context.Context, *externalDNS.Msg, Transport, string) (*externalDNS.Msg, error)
 
 // Dependencies supplies host and network integrations.
@@ -505,12 +506,16 @@ func validateResponse(q, r *externalDNS.Msg) error {
 	return nil
 }
 
-func matchesQuestionName(query, reply string, wire []byte) bool {
+func matchesQuestionName(query, reply string, data []byte) bool {
 	if !dnsutil.IsFqdn(reply) || !externalDNS.EqualName(query, reply) {
 		return false
 	}
-	if wire == nil {
+	if data == nil {
 		return true
+	}
+	wire, ok := dataWire(data)
+	if !ok {
+		return false
 	}
 	// Our query encoder uses every dot as a label separator. dnsmessage rejects a
 	// dot inside a wire label, which the record decoder flattens into the same text.
@@ -520,6 +525,47 @@ func matchesQuestionName(query, reply string, wire []byte) bool {
 	}
 	question, err := parser.Question()
 	return err == nil && question.Name.String() == reply
+}
+
+// Since v0.6.154, codeberg.org/miekg/dns keeps an RFC 1035 §4.2.2 two-octet
+// length in front of the message in Msg.Data. Only packWire, unpackWire and
+// dataWire depend on that layout; transports and validation use bare messages.
+
+// packWire packs m and returns its bare message, which aliases m.Data.
+func packWire(m *externalDNS.Msg, what string) ([]byte, error) {
+	if err := m.Pack(); err != nil {
+		return nil, fmt.Errorf("pack %s: %w", what, err)
+	}
+	wire, ok := dataWire(m.Data)
+	if !ok {
+		return nil, fmt.Errorf("pack %s: %w: inconsistent length prefix", what, ErrInvalidRequest)
+	}
+	return wire, nil
+}
+
+// unpackWire decodes a bare message received from a transport.
+func unpackWire(wire []byte, what string) (*externalDNS.Msg, error) {
+	if len(wire) > externalDNS.MaxMsgSize {
+		return nil, ErrResponseMismatch
+	}
+	data := make([]byte, externalDNS.MsgPrefixSize+len(wire))
+	binary.BigEndian.PutUint16(data, uint16(len(wire))) //nolint:gosec // Length is bounded by DNS MaxMsgSize.
+	copy(data[externalDNS.MsgPrefixSize:], wire)
+	m := &externalDNS.Msg{Data: data}
+	if err := m.Unpack(); err != nil {
+		return nil, fmt.Errorf("unpack %s: %w", what, err)
+	}
+	return m, nil
+}
+
+// dataWire returns the bare message in a Msg.Data value, rejecting data whose
+// prefix disagrees with its length so a future layout change fails closed.
+func dataWire(data []byte) ([]byte, bool) {
+	if len(data) < externalDNS.MsgPrefixSize {
+		return nil, false
+	}
+	wire := data[externalDNS.MsgPrefixSize:]
+	return wire, int(binary.BigEndian.Uint16(data)) == len(wire)
 }
 
 func makeResult(q *Request, server string, t Transport, r *externalDNS.Msg) Result {
@@ -580,15 +626,16 @@ func exchangeTLS(ctx context.Context, q *externalDNS.Msg, e Endpoint, c *tls.Con
 		return nil, err
 	}
 	defer stopWatching()
-	if err := q.Pack(); err != nil {
-		return nil, fmt.Errorf("pack DNS-over-TLS query: %w", err)
+	query, err := packWire(q, "DNS-over-TLS query")
+	if err != nil {
+		return nil, err
 	}
-	if len(q.Data) > externalDNS.MaxMsgSize {
+	if len(query) > externalDNS.MaxMsgSize {
 		return nil, ErrInvalidRequest
 	}
-	frame := make([]byte, 2+len(q.Data))
-	binary.BigEndian.PutUint16(frame, uint16(len(q.Data))) //nolint:gosec // Length is bounded by DNS MaxMsgSize.
-	copy(frame[2:], q.Data)
+	frame := make([]byte, 2+len(query))
+	binary.BigEndian.PutUint16(frame, uint16(len(query))) //nolint:gosec // Length is bounded by DNS MaxMsgSize.
+	copy(frame[2:], query)
 	if _, err = conn.Write(frame); err != nil {
 		return nil, contextError(ctx, err)
 	}
@@ -600,9 +647,9 @@ func exchangeTLS(ctx context.Context, q *externalDNS.Msg, e Endpoint, c *tls.Con
 	if _, err = io.ReadFull(conn, wire); err != nil {
 		return nil, contextError(ctx, err)
 	}
-	m := &externalDNS.Msg{Data: wire}
-	if err := m.Unpack(); err != nil {
-		return nil, fmt.Errorf("unpack DNS-over-TLS response: %w", err)
+	m, err := unpackWire(wire, "DNS-over-TLS response")
+	if err != nil {
+		return nil, err
 	}
 	return m, nil
 }
@@ -637,8 +684,9 @@ func contextError(ctx context.Context, err error) error {
 }
 
 func exchangeHTTPS(ctx context.Context, q *externalDNS.Msg, e Endpoint, c *tls.Config) (_ *externalDNS.Msg, retErr error) {
-	if err := q.Pack(); err != nil {
-		return nil, fmt.Errorf("pack DNS-over-HTTPS query: %w", err)
+	query, err := packWire(q, "DNS-over-HTTPS query")
+	if err != nil {
+		return nil, err
 	}
 	u := *e.dohURL
 	u.Host = e.address
@@ -649,7 +697,7 @@ func exchangeHTTPS(ctx context.Context, q *externalDNS.Msg, e Endpoint, c *tls.C
 	tr := netconn.WithEnvironmentProxy(&http.Transport{TLSClientConfig: config, ForceAttemptHTTP2: true})
 	defer tr.CloseIdleConnections()
 	client := &http.Client{Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.String(), bytes.NewReader(q.Data))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.String(), bytes.NewReader(query))
 	if err != nil {
 		return nil, fmt.Errorf("create DNS-over-HTTPS request: %w", err)
 	}
@@ -674,9 +722,9 @@ func exchangeHTTPS(ctx context.Context, q *externalDNS.Msg, e Endpoint, c *tls.C
 	if len(wire) > externalDNS.MaxMsgSize {
 		return nil, errDoHResponseTooLarge
 	}
-	m := &externalDNS.Msg{Data: wire}
-	if err := m.Unpack(); err != nil {
-		return nil, fmt.Errorf("unpack DNS-over-HTTPS response: %w", err)
+	m, err := unpackWire(wire, "DNS-over-HTTPS response")
+	if err != nil {
+		return nil, err
 	}
 	if age := dohResponseAge(resp.Header.Values("Age")); age > 0 {
 		for _, answer := range m.Answer {

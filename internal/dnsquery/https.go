@@ -8,6 +8,7 @@ import (
 	externalDNS "codeberg.org/miekg/dns"
 	"codeberg.org/miekg/dns/dnsutil"
 	"codeberg.org/miekg/dns/svcb"
+	"codeberg.org/miekg/dns/svcb/svcbutil"
 )
 
 // AdvertisesHTTP3 reports whether a DNS HTTPS record advertises h3 at the
@@ -52,7 +53,7 @@ func supportsHTTP3(params []svcb.Pair, port uint16) bool {
 	var h3 bool
 	var prev uint16
 	for i, param := range params {
-		key := svcb.PairToKey(param)
+		key := svcbutil.PairToKey(param)
 		if i > 0 && key <= prev {
 			return false
 		}
@@ -78,7 +79,7 @@ func supportsHTTP3(params []svcb.Pair, port uint16) bool {
 func mandatorySupported(keys []uint16, params []svcb.Pair) bool {
 	var prev uint16
 	for _, key := range keys {
-		present := slices.ContainsFunc(params, func(p svcb.Pair) bool { return svcb.PairToKey(p) == key })
+		present := slices.ContainsFunc(params, func(p svcb.Pair) bool { return svcbutil.PairToKey(p) == key })
 		if key <= prev || key > svcb.KeyPort || !present {
 			return false
 		}

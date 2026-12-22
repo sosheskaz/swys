@@ -84,8 +84,8 @@ func FuzzDNSWireResultRendering(f *testing.F) {
 		if len(wire) > maxFuzzDNSWireSize {
 			t.Skip()
 		}
-		wireResponse := &dns.Msg{Data: append([]byte(nil), wire...)}
-		if err := wireResponse.Unpack(); err != nil {
+		wireResponse, err := unpackDNSFixture(wire)
+		if err != nil {
 			return
 		}
 		if len(wireResponse.Question) != 1 {
@@ -180,10 +180,11 @@ func mutateFuzzDNSResponse(response *dns.Msg, mismatch uint8) {
 
 func packFuzzDNSMessage(f *testing.F, message *dns.Msg) []byte {
 	f.Helper()
-	if err := message.Pack(); err != nil {
+	wire, err := packDNSFixture(message)
+	if err != nil {
 		f.Fatal(err)
 	}
-	return append([]byte(nil), message.Data...)
+	return wire
 }
 
 func assertFuzzDNSResultMatchesMessage(t *testing.T, result *dnsquery.Result, response *dns.Msg) {
