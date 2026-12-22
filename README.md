@@ -479,6 +479,10 @@ stream over UDP. They negotiate `swys-raw/1` by default and add no framing to
 your bytes. To use another protocol name, set `--alpn` on both ends. See
 `swys help net listen` for stream setup and shutdown behavior.
 
+QUIC support is experimental, so its flags and behavior may change in any
+release. See [experimental features](docs/experimental.md) for what that
+covers and what stays fixed.
+
 ### Encrypt a file
 
 Given a file named `notes.txt`, generate a fresh key and round-trip its contents:

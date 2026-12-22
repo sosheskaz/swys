@@ -6,6 +6,8 @@ import (
 	"crypto/tls"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -51,6 +53,34 @@ func TestExampleNetConnectQUIC(t *testing.T) {
 	assert.True(t, bytes.Equal([]byte(stdout), payload), "echo mismatch after receiving %d bytes", len(stdout))
 	assert.Contains(t, stderr, "connected quic")
 	assert.Contains(t, stderr, "echo-test")
+}
+
+func TestNetConnectQUICIgnoresSavedTLSALPN(t *testing.T) {
+	t.Parallel()
+	cert := newTLSCertificateChain(t)
+	address := startQUICExchangeForALPN(t, &cert, nil, "swys-raw/1", func(stream *quic.Stream) error {
+		request, err := io.ReadAll(stream)
+		if err != nil {
+			return fmt.Errorf("read request: %w", err)
+		}
+		if _, err = stream.Write(request); err != nil {
+			return fmt.Errorf("echo request: %w", err)
+		}
+		return stream.Close()
+	})
+	// The saved ALPN is a TLS setting; QUIC keeps its own default.
+	path := filepath.Join(t.TempDir(), "config.toml")
+	require.NoError(t, os.WriteFile(path, []byte("[net.connect]\nalpn = 'h2'\n"), 0o600))
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	root := newRootCmd()
+	root.SetContext(ctx)
+	root.SetIn(strings.NewReader("request"))
+
+	stdout, _, err := executeRootCommandStreams(t, root,
+		"--config", path, "net", "connect", "--quic", address, "--insecure")
+	require.NoError(t, err)
+	assert.Equal(t, "request", stdout)
 }
 
 func TestNetConnectQUICDrainTimeout(t *testing.T) {
@@ -136,10 +166,15 @@ func startQUICExchange(t *testing.T, cert *tls.Certificate, handle func(*quic.St
 
 func startQUICExchangeWithConfig(t *testing.T, cert *tls.Certificate, config *quic.Config, handle func(*quic.Stream) error) string {
 	t.Helper()
+	return startQUICExchangeForALPN(t, cert, config, "echo-test", handle)
+}
+
+func startQUICExchangeForALPN(t *testing.T, cert *tls.Certificate, config *quic.Config, alpn string, handle func(*quic.Stream) error) string {
+	t.Helper()
 	listener, err := quic.ListenAddr("127.0.0.1:0", &tls.Config{
 		Certificates: []tls.Certificate{*cert},
 		MinVersion:   tls.VersionTLS13,
-		NextProtos:   []string{"echo-test"},
+		NextProtos:   []string{alpn},
 	}, config)
 	require.NoError(t, err)
 	done := make(chan struct{})
