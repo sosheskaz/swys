@@ -20,6 +20,7 @@ func TestDNSHTTPRequiresHTTPS(t *testing.T) {
 
 	for _, args := range [][]string{
 		{"127.0.0.1", "--http", "auto"},
+		{"127.0.0.1", "--http3-dns-hint"},
 		{"@tls://127.0.0.1:9", "example.test", "--http", "3"},
 		{"@https://127.0.0.1:9", "example.test", "--http", "invalid"},
 	} {

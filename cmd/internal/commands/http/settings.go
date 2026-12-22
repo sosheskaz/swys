@@ -10,15 +10,12 @@ import (
 	"github.com/sosheskaz/swys/cmd/internal/cli/commandio"
 	"github.com/sosheskaz/swys/cmd/internal/cli/httpflags"
 	"github.com/sosheskaz/swys/cmd/internal/cli/settings"
-	"github.com/sosheskaz/swys/internal/httpclient"
 )
 
 func registerHTTPSettings(manager *settings.Manager, cmd *cobra.Command, options *httpOptions) {
 	manager.Register(cmd,
 		httpflags.Rule(),
-		settings.Rule{Name: http3DNSHintFlag, Applicable: func(*cobra.Command) bool {
-			return options.httpVersion == httpclient.FullAuto
-		}},
+		httpflags.HintRule(&options.httpVersion, nil, settings.NetworkHTTP3Hint),
 		settings.Rule{
 			Name: "stdin", Choices: []string{httpStdinAuto, httpStdinNever, httpStdinAlways},
 			Applicable: func(c *cobra.Command) bool { return !httpHasBodySource(c) },

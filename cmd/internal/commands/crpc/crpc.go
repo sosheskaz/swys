@@ -75,7 +75,7 @@ type options struct {
 	connectTimeout, timeout, wait, reflectionTimeout time.Duration
 	maxMessageSize                                   int
 	systemCA, insecure, insecureNoVerify, verbose    bool
-	reflectSchema, discovery                         bool
+	reflectSchema, discovery, http3DNSHint           bool
 }
 
 // NewCommand constructs Connect RPC invocation and registers its I/O lifecycle.
@@ -140,7 +140,7 @@ func newCommand(lifecycle *commandio.Lifecycle) (*cobra.Command, *options) {
 	commandio.AddShape(command, "network")
 	commandio.AddInputEncodingFlag(command)
 	commandio.AddOutputEncodingFlag(command)
-	httpflags.Register(command, &settings.httpMode)
+	httpflags.Register(command, &settings.httpMode, &settings.http3DNSHint)
 	flags := command.Flags()
 	flags.StringVar(&settings.protoset, flagProtoset, "", "binary protobuf FileDescriptorSet path")
 	flags.BoolVar(&settings.reflectSchema, flagReflect, false, "use server reflection to validate the method and request")

@@ -13,9 +13,11 @@ const (
 	globalInputEncoding = "global.input-encoding"
 	globalVerbose       = "global.verbose"
 	// NetworkHTTP selects the HTTP protocol for compatible clients.
-	NetworkHTTP    = "network.http"
-	networkTimeout = "network.timeout"
-	networkConnect = "network.connect-timeout"
+	NetworkHTTP = "network.http"
+	// NetworkHTTP3Hint controls direct DNS queries for HTTP and Connect only.
+	NetworkHTTP3Hint = "network.http3-dns-hint"
+	networkTimeout   = "network.timeout"
+	networkConnect   = "network.connect-timeout"
 	// RPCMessageSize is the shared upper bound on the size of one RPC message.
 	RPCMessageSize = "rpc.max-message-size"
 )
@@ -38,10 +40,11 @@ var sharedDefaults = map[string]*sharedSetting{
 	globalInputEncoding: {kind: stringKind, rule: Rule{
 		Name: "input-encoding", Description: "Decode the main input stream. Separate certificate and key encodings are unaffected.",
 	}},
-	globalVerbose:  {kind: boolKind, rule: Rule{Description: "Write verbose diagnostics to stderr for commands supporting --verbose."}},
-	NetworkHTTP:    {kind: stringKind, rule: Rule{Choices: httpclient.Modes(), Description: "Default HTTP version for commands using HTTP transport."}},
-	networkTimeout: {kind: durationKind, rule: Rule{Description: "Default timeout for HTTP requests, DNS lookups and RPC operations (0 disables)."}},
-	networkConnect: {kind: durationKind, rule: Rule{Description: "Default timeout for outbound connection setup and TLS handshakes (0 disables)."}},
+	globalVerbose:    {kind: boolKind, rule: Rule{Description: "Write verbose diagnostics to stderr for commands supporting --verbose."}},
+	NetworkHTTP3Hint: {kind: boolKind, rule: Rule{Description: "Allow direct HTTPS record queries in fullauto for HTTP and Connect RPC only."}},
+	NetworkHTTP:      {kind: stringKind, rule: Rule{Choices: httpclient.Modes(), Description: "Default HTTP version for commands using HTTP transport."}},
+	networkTimeout:   {kind: durationKind, rule: Rule{Description: "Default timeout for HTTP requests, DNS lookups and RPC operations (0 disables)."}},
+	networkConnect:   {kind: durationKind, rule: Rule{Description: "Default timeout for outbound connection setup and TLS handshakes (0 disables)."}},
 	RPCMessageSize: {kind: intKind, rule: Rule{
 		Description: "Maximum size in bytes of a gRPC protobuf message or a Connect RPC JSON message.",
 		Validate: func(value string) error {

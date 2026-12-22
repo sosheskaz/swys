@@ -59,6 +59,12 @@ swys dns @https://resolver.example/dns-query example.com --http 3
 
 Set **dns.http** to override **network.http**. HTTP defaults apply only to HTTPS endpoints, even in a mixed lookup. An explicit **--http** requires at least one HTTPS endpoint. Detailed results show the negotiated HTTP version for each successful HTTPS lookup, including **http_version** in JSON.
 
+With **fullauto**, **--http3-dns-hint** or **dns.http3-dns-hint** allows a
+direct DNS HTTPS query for the resolver hostname and port only. The query
+never includes the name you are asking the resolver to look up. It can bypass
+split DNS or VPN policy, so **network.http3-dns-hint** does not enable it.
+A matching h3 advertisement can give QUIC up to 100 ms to connect first.
+
 DNS over HTTPS rejects redirects. Standard HTTP proxy environment variables apply. With a proxy, **fullauto** stays on TCP and **3** fails. SwYS verifies an HTTPS proxy's hostname with system roots. Resolver trust overrides and client certificates apply only to the resolver.
 
 ## Choose output

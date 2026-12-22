@@ -20,6 +20,7 @@ import (
 	"github.com/sosheskaz/swys/cmd/internal/cli/httpflags"
 	"github.com/sosheskaz/swys/internal/connectrpc"
 	"github.com/sosheskaz/swys/internal/contextio"
+	"github.com/sosheskaz/swys/internal/dnsquery"
 	"github.com/sosheskaz/swys/internal/httpclient"
 	"github.com/sosheskaz/swys/internal/netconn"
 	"github.com/sosheskaz/swys/internal/protoschema"
@@ -75,6 +76,9 @@ func validateLine(cmd *cobra.Command, args []string, settings *options, piped fu
 
 func validateHTTP(cmd *cobra.Command, settings *options, target targetSelection) error {
 	if target.discovery && settings.protoset != "" {
+		if cmd.Flags().Changed(httpflags.HintFlag) {
+			return fmt.Errorf("%w: --http3-dns-hint requires a remote operation", ErrInvalidFlags)
+		}
 		if cmd.Flags().Changed("http") {
 			return fmt.Errorf("%w: --http requires a remote operation", ErrInvalidFlags)
 		}
@@ -109,6 +113,7 @@ func prepare(cmd *cobra.Command, args []string, settings *options) (*preparation
 	}
 	settings.tlsConfig = tlsOptions
 	connection := connectrpc.Options{
+		Hint:     dnsquery.HTTP3Hint(settings.http3DNSHint, dnsquery.DefaultDependencies()),
 		HTTPMode: settings.httpMode, TLS: tlsOptions, Resolves: line.resolver, ConnectTimeout: settings.connectTimeout,
 		Wait: settings.wait, MaxMessageSize: settings.maxMessageSize,
 	}

@@ -25,7 +25,6 @@ var httpGuideFiles embed.FS
 const (
 	httpRequestShape     = "http-request"
 	httpCommandName      = "http"
-	http3DNSHintFlag     = "http3-dns-hint"
 	httpFormatText       = "text"
 	httpFormatPlain      = "plain"
 	httpFormatRaw        = "raw"
@@ -164,8 +163,7 @@ func addHTTPCommandShape(cmd *cobra.Command) {
 
 func registerHTTPFlags(cmd *cobra.Command, options *httpOptions) {
 	flags := cmd.PersistentFlags()
-	httpflags.Register(cmd, &options.httpVersion)
-	flags.BoolVar(&options.http3DNSHint, http3DNSHintFlag, false, "query DNS directly for an HTTPS record to prefer HTTP/3 in fullauto")
+	httpflags.Register(cmd, &options.httpVersion, &options.http3DNSHint)
 	flags.StringP("method", "X", http.MethodGet, "HTTP request method")
 	mustRegisterHTTPCompletion(cmd, "method", completeHTTPMethod)
 	flags.StringArrayVarP(&options.headers, "header", "H", nil, "request header (Name: value); repeatable")

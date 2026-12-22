@@ -79,13 +79,16 @@ are ready, QUIC gets up to 100 ms to connect before TCP starts. A QUIC failure
 starts TCP immediately. Use **--trace** to see whether SwYS queried DNS for
 a hint and whether QUIC got a head start.
 
-To enable hints whenever you use **fullauto**, save the setting.
+To enable hints for HTTP and Connect RPC, set **network.http3-dns-hint**.
+For HTTP and its **rest** alias alone, override the shared file setting.
 
 ```sh
 swys config set http.http3-dns-hint true
 ```
 
-Use **--http3-dns-hint=false** to disable the extra query for one invocation.
+**SWYS_NETWORK_HTTP3_DNS_HINT** takes precedence over both file settings.
+Set **SWYS_HTTP_HTTP3_DNS_HINT=false** to opt out for HTTP and **rest**,
+or use **--http3-dns-hint=false** to disable the query for one invocation.
 
 With **fullauto** or **3**, if DNS returns both IPv6 and IPv4 addresses, SwYS
 tries the preferred family first and starts the other after at most 250 ms

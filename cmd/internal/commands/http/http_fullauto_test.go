@@ -83,7 +83,11 @@ func TestHTTPFullAutoRacesHandshakesBeforeStreamingOnce(t *testing.T) {
 	const payload = "stream from stdin"
 	var requests atomic.Int32
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		assert.Equal(t, int32(1), requests.Add(1), "only one transport may receive the request")
+		requests.Add(1)
+		if r.URL.Path == "/reject" {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
 		assert.Equal(t, http.MethodPost, r.Method)
 		data, err := io.ReadAll(r.Body)
 		assert.NoError(t, err)
@@ -138,6 +142,11 @@ func TestHTTPFullAutoRacesHandshakesBeforeStreamingOnce(t *testing.T) {
 	assert.Regexp(t, `(?m)^\s*alpn\s+`+alpn+`$`, trace)
 	assert.Regexp(t, `(?m)^\s*attempt\s+`+network+`[46]? .*selected$`, trace)
 	assert.Equal(t, 1, strings.Count(trace, ", selected"), "trace: %s", trace)
+
+	// Even a replayable request must not switch protocols on application failure.
+	_, _, err = executeRootStreams(t, "rest", server.URL+"/reject", "--http", "fullauto", "--data", payload, "--insecure-no-verify", "--timeout", "10s")
+	require.ErrorContains(t, err, "503")
+	assert.Equal(t, int32(2), requests.Load(), "a rejected request was replayed")
 }
 
 func TestHTTPFullAutoAuthenticatesBeforeUploading(t *testing.T) {
