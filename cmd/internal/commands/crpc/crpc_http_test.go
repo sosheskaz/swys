@@ -99,31 +99,58 @@ func TestCRPCFullAutoReflectsAndInvokesOnce(t *testing.T) {
 func TestCRPCCompletionUsesConfiguredHTTP(t *testing.T) {
 	handler, calls := elizaHandler(t)
 	url, ca := serveHTTP3(t, handler)
+	complete := configuredHTTPCompletion(t, "network.http='3'\ncrpc.timeout='unrelated invalid value'")
+	methods := func(args ...string) string { return complete(append(args, elizaService+"/")...) }
+	assert.Contains(t, methods(url, "--ca", ca), elizaService+"/Say")
+	t.Setenv("SWYS_CRPC_HTTP", "1.1")
+	assert.NotContains(t, methods(url, "--ca", ca), elizaService+"/Say")
+	assert.Contains(t, methods(url, "--ca", ca, "--http", "3"), elizaService+"/Say")
+	t.Setenv("SWYS_CRPC_HTTP", "invalid")
+	plain := startSchemaServer(t, handler)
+	assert.NotContains(t, methods(plain.URL), elizaService+"/Say")
+	assert.Contains(t, methods(plain.URL, "--no-config"), elizaService+"/Say")
+	assert.Zero(t, calls.Load(), "completion invoked an application method")
+}
+
+func TestCRPCCompletionFiltersConfiguredHTTP(t *testing.T) {
+	const base = "http://127.0.0.1:1"
+	complete := configuredHTTPCompletion(t, "crpc.http='1.1'")
+	modes := complete(base+echoMethod, "-d", "{}", "--stream", "")
+	assert.Contains(t, modes, "unary\t")
+	assert.NotContains(t, modes, "bidi\t")
+	assert.Contains(t, complete(base+echoMethod, "--http", "2", "--stream", ""), "bidi\t")
+
+	protoset := writeProtoset(t, elizaSchemaSet())
+	methods := complete(base, "--protoset", protoset, elizaService+"/")
+	assert.Contains(t, methods, elizaService+"/Say")
+	assert.NotContains(t, methods, elizaService+"/Converse")
+	assert.Equal(t, ":4\n", complete(base, elizaService+"/Converse", "--protoset", protoset, "-d", ""))
+
+	t.Setenv("SWYS_NETWORK_HTTP", "3")
+	assert.Equal(t, ":4\n", complete(base+echoMethod, "-d", "{}", "--stream", ""))
+	assert.Equal(t, ":4\n", complete(base+echoMethod, "-d", "{}", "--format", ""))
+	t.Setenv("SWYS_NETWORK_HTTP", "invalid")
+	assert.Contains(t, complete("--protoset", protoset, "--template", elizaService+"/"), elizaService+"/Converse")
+}
+
+func configuredHTTPCompletion(t *testing.T, contents string) func(...string) string {
+	t.Helper()
 	config := filepath.Join(t.TempDir(), "config.toml")
-	require.NoError(t, os.WriteFile(config, []byte("network.http='3'\ncrpc.timeout='unrelated invalid value'"), 0o600))
-	complete := func(args ...string) string {
-		t.Helper()
-		root := cmd.NewCommandWithCompletions()
-		root.SetContext(t.Context())
-		args = append([]string{"__complete", "crpc"}, args...)
-		out, _, err := testcmd.RunStreams(t, root, &unexpectedInput{t: t}, append(args, elizaService+"/")...)
-		require.NoError(t, err)
-		return string(out)
-	}
+	require.NoError(t, os.WriteFile(config, []byte(contents), 0o600))
 	for _, name := range []string{"SWYS_CRPC_HTTP", "SWYS_NETWORK_HTTP"} {
 		t.Setenv(name, "")
 		require.NoError(t, os.Unsetenv(name))
 	}
 	t.Setenv("SWYS_CONFIG", config)
-	assert.Contains(t, complete(url, "--ca", ca), elizaService+"/Say")
-	t.Setenv("SWYS_CRPC_HTTP", "1.1")
-	assert.NotContains(t, complete(url, "--ca", ca), elizaService+"/Say")
-	assert.Contains(t, complete(url, "--ca", ca, "--http", "3"), elizaService+"/Say")
-	t.Setenv("SWYS_CRPC_HTTP", "invalid")
-	plain := startSchemaServer(t, handler)
-	assert.NotContains(t, complete(plain.URL), elizaService+"/Say")
-	assert.Contains(t, complete(plain.URL, "--no-config"), elizaService+"/Say")
-	assert.Zero(t, calls.Load(), "completion invoked an application method")
+	return func(args ...string) string {
+		t.Helper()
+		root := cmd.NewCommandWithCompletions()
+		root.SetContext(t.Context())
+		args = append([]string{"__complete", "crpc"}, args...)
+		out, _, err := testcmd.RunStreams(t, root, &unexpectedInput{t: t}, args...)
+		require.NoError(t, err)
+		return string(out)
+	}
 }
 
 func TestCRPCResponseWaitBoundsEarlyHTTP3Rejection(t *testing.T) {

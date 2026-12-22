@@ -51,7 +51,7 @@ type completionProbe struct {
 	words    []string
 }
 
-func registerCompletion(command *cobra.Command, settings *options, lifecycle *commandio.Lifecycle) {
+func registerCompletion(command *cobra.Command, lifecycle *commandio.Lifecycle) {
 	probe := &completionProbe{defaults: lifecycle.Settings}
 	command.ValidArgsFunction = func(cmd *cobra.Command, args []string, prefix string) ([]string, cobra.ShellCompDirective) {
 		if len(args) != 1 {
@@ -65,8 +65,8 @@ func registerCompletion(command *cobra.Command, settings *options, lifecycle *co
 		}
 		mustComplete(command, name, register)
 	}
-	mustComplete(command, "format", probe.formatCompletion(settings))
-	mustComplete(command, flagStream, probe.streamCompletion(settings))
+	mustComplete(command, "format", probe.formatCompletion())
+	mustComplete(command, flagStream, probe.streamCompletion())
 	mustComplete(command, flagData, probe.dataCompletion())
 	for _, name := range []string{flagHeader, "resolve", flagServerName, flagMaxMessageSize} {
 		mustComplete(command, name, cobra.NoFileCompletions)
@@ -82,7 +82,6 @@ func registerCompletion(command *cobra.Command, settings *options, lifecycle *co
 // parse it, with the word being completed filled by a valid placeholder, after
 // it passed execution's checks.
 type completion struct {
-	defaults *clisettings.Manager
 	cmd      *cobra.Command
 	settings *options
 	*validatedLine
@@ -127,11 +126,25 @@ func (p *completionProbe) completionLine(cmd *cobra.Command, slot, prefix string
 	if err := lifecycle.ValidateIO(probe); err != nil {
 		return completion{}, err
 	}
+	// Resolve only the HTTP mode, before validating the line or filtering
+	// methods. Other saved settings must not change the completion probe.
+	if !probe.Flags().Changed("http") && settings.remote(probe) {
+		entry, err := p.defaults.Get(probe, "crpc.http")
+		if err != nil {
+			return completion{}, err
+		}
+		settings.httpMode = entry.Value
+	}
 	line, err := validateLine(probe, args, settings, func() bool { return false })
-	return completion{cmd: probe, defaults: p.defaults, settings: settings, validatedLine: &line}, err
+	return completion{cmd: probe, settings: settings, validatedLine: &line}, err
 }
 
-func (p *completionProbe) formatCompletion(settings *options) cobra.CompletionFunc {
+// Static values can precede the URL, but must not bypass a rejected route.
+func (line completion) beforeTarget() bool {
+	return line.cmd != nil && len(line.cmd.Flags().Args()) == 0 && !schemaSelected(line.settings)
+}
+
+func (p *completionProbe) formatCompletion() cobra.CompletionFunc {
 	return func(cmd *cobra.Command, _ []string, prefix string) ([]string, cobra.ShellCompDirective) {
 		ctx, cancel := context.WithTimeout(cmd.Context(), completionTimeout)
 		defer cancel()
@@ -147,11 +160,9 @@ func (p *completionProbe) formatCompletion(settings *options) cobra.CompletionFu
 			}
 		case err == nil:
 			formats, err = invocationValues(line, &line.settings.format, formats)
-		case schemaSelected(settings):
-		default:
-			// Static values need no valid line, as when flags precede the URL.
+		case line.beforeTarget():
 			err = nil
-			if settings.stream == streamServer || settings.stream == streamBidi {
+			if line.settings.stream == streamServer || line.settings.stream == streamBidi {
 				formats = []string{formatJSONL}
 			}
 		}
@@ -162,7 +173,7 @@ func (p *completionProbe) formatCompletion(settings *options) cobra.CompletionFu
 	}
 }
 
-func (p *completionProbe) streamCompletion(settings *options) cobra.CompletionFunc {
+func (p *completionProbe) streamCompletion() cobra.CompletionFunc {
 	return func(cmd *cobra.Command, _ []string, prefix string) ([]string, cobra.ShellCompDirective) {
 		ctx, cancel := context.WithTimeout(cmd.Context(), completionTimeout)
 		defer cancel()
@@ -174,8 +185,7 @@ func (p *completionProbe) streamCompletion(settings *options) cobra.CompletionFu
 		switch {
 		case err == nil:
 			modes, err = invocationValues(line, &line.settings.stream, modes)
-		case !hasDiscoveryFlag(cmd) && !schemaSelected(settings):
-			// Static values need no valid line, as when flags precede the URL.
+		case line.beforeTarget() && !hasDiscoveryFlag(line.cmd):
 			err = nil
 		}
 		if err != nil || ctx.Err() != nil {
@@ -185,7 +195,7 @@ func (p *completionProbe) streamCompletion(settings *options) cobra.CompletionFu
 			streamUnary: "One request and one response", streamServer: "One request and many responses",
 			streamClient: "Many requests and one response", streamBidi: "Messages in both directions over HTTP/2 or HTTP/3",
 		}
-		if settings.httpMode == httpclient.HTTP11 {
+		if line.settings.httpMode == httpclient.HTTP11 {
 			modes = slices.DeleteFunc(modes, func(mode string) bool { return mode == streamBidi })
 		}
 		values := matching(modes, prefix)
@@ -451,16 +461,7 @@ func remoteCompletionSchema(line completion, prefix string, kind completionKind)
 	if tlsconfig.UsesStdin(cmd) || auth.UsesStdin(cmd.Flags()) {
 		return nil, ErrInvalidFlags
 	}
-	// Only remote completion needs the saved HTTP mode. Keep the probe's
-	// other settings explicit, including its independent time budget.
 	mode := settings.httpMode
-	if !cmd.Flags().Changed("http") {
-		entry, err := line.defaults.Get(cmd, "crpc.http")
-		if err != nil {
-			return nil, err
-		}
-		mode = entry.Value
-	}
 	if mode == httpclient.HTTP11 {
 		return nil, errDuplexHTTP
 	}

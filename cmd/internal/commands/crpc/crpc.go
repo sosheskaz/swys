@@ -179,7 +179,7 @@ func newCommand(lifecycle *commandio.Lifecycle) (*cobra.Command, *options) {
 	tlsconfig.AddArtifactEncodingFlags(command, tlsApplicable)
 	registerCRPCSettings(lifecycle.Settings, command, settings)
 	tlsconfig.RegisterArtifactEncodingCompletion(lifecycle, func() *cobra.Command { return NewCommand(commandio.NewLifecycle()) }, tlsApplicable)
-	registerCompletion(command, settings, lifecycle)
+	registerCompletion(command, lifecycle)
 	if err := help.RegisterGuides(command, guides); err != nil {
 		panic(err)
 	}

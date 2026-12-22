@@ -12,12 +12,17 @@ import (
 	"github.com/sosheskaz/swys/cmd/internal/cli/settings"
 )
 
+func (opts *options) invocation(cmd *cobra.Command) bool {
+	target, err := selectTarget(cmd.Flags().Args(), opts)
+	return err == nil && !target.discovery
+}
+
+func (opts *options) remote(cmd *cobra.Command) bool {
+	return opts.protoset == "" || opts.invocation(cmd)
+}
+
 func registerCRPCSettings(manager *settings.Manager, cmd *cobra.Command, opts *options) {
-	invocation := func(c *cobra.Command) bool {
-		target, err := selectTarget(c.Flags().Args(), opts)
-		return err == nil && !target.discovery
-	}
-	remote := func(c *cobra.Command) bool { return opts.protoset == "" || invocation(c) }
+	invocation, remote := opts.invocation, opts.remote
 	mode := httpflags.Rule()
 	mode.Applicable = remote
 	manager.Register(cmd,
