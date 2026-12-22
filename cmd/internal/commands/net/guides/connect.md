@@ -1,16 +1,22 @@
 # Connect to a network endpoint
 
-Open one outbound endpoint and exchange bytes between stdin and the peer. TCP is the default; select UDP with --udp (-u) or TLS with --tls (-T).
+Open one outbound endpoint and exchange bytes between stdin and the peer. TCP
+is the default. Select UDP with --udp (-u), TLS with --tls (-T), or
+experimental QUIC with --quic.
 
 **--style auto|rich|plain** controls verbose diagnostics on stderr. Auto uses restrained styles on supported terminals; plain emits no generated ANSI controls. TCP and UDP events stay compact, and TLS details are grouped. Payload bytes on stdout are unchanged.
 
-Use **swys config set net.connect.connect-timeout 3s** to override the shared **network.connect-timeout** for outbound connections. A configured **net.connect.wait** overrides both the TCP/TLS and UDP response waits. Zero means unlimited for all three.
+Use **swys config set net.connect.connect-timeout 3s** to override the shared
+**network.connect-timeout** for outbound connections. A configured
+**net.connect.wait** overrides the response wait for every protocol. Zero
+disables the corresponding SwYS timeout.
 
 ## Choose a protocol
 
 - **tcp** exchanges an unencrypted byte stream.
 - **udp** sends one request datagram and waits for the first response datagram.
-- **tls** exchanges a verified encrypted byte stream. TLS options require --tls.
+- **tls** exchanges a verified encrypted byte stream over TCP.
+- **quic** (experimental) exchanges one verified encrypted stream over UDP.
 
 For HTTP, use the HTTP command so request framing, redirects, content decoding, and status handling are managed for you.
 
@@ -54,13 +60,50 @@ Use **swys help net listen** to create server-key.pem and server-cert.pem for lo
 printf 'hello\n' | swys net connect --tls localhost:9443 --ca server-cert.pem
 ```
 
-Server certificates and hostnames are verified by default. --ca takes a nonempty path or - and replaces system roots unless --system-ca is also set. --cert and --key supply an optional client identity together. --servername overrides the endpoint host for SNI and verification. --insecure-no-verify allows a server certificate or hostname that fails verification, for controlled diagnostics. It may be combined with --ca or --system-ca; with --verbose, diagnostics then report whether the server verified against those roots. --insecure is the umbrella that enables every insecure allowance; here that is only --insecure-no-verify. Without --tls, both are accepted and have no effect. --alpn advertises application protocols; it does not transform payload bytes. TLS uses the TCP stream lifecycle. Its five-second --connect-timeout (-c) includes the handshake.
+TLS and QUIC verify server certificates and hostnames by default. --ca takes
+a nonempty path or - and replaces system roots unless --system-ca is also
+set. --cert and --key supply an optional client identity together.
+--servername overrides the endpoint host for SNI and verification.
+--insecure-no-verify allows a server certificate or hostname that fails
+verification, for controlled diagnostics. It may be combined with --ca or
+--system-ca. With --verbose, diagnostics then report whether the server
+verified against those roots. --insecure enables every insecure allowance,
+which here is only --insecure-no-verify. Both flags have no effect on plain
+TCP or UDP. --alpn advertises application protocols without transforming
+payload bytes. TLS uses the TCP stream lifecycle. Its five-second
+--connect-timeout (-c) includes the handshake.
 
 SwYS loads and validates local TLS CA and identity files before opening the output destination or reading payload bytes. Local credential failures leave an existing output file unchanged. Later network, handshake, or stream failures may leave partial output.
 
+## QUIC stream (experimental)
+
+Start the QUIC listener from **swys help net listen** in the first terminal.
+From the same directory in a second terminal, trust its localhost certificate
+and send a message.
+
+```sh
+printf 'hello over QUIC\n' | swys net connect --quic localhost:9443 --ca server-cert.pem
+```
+
+SwYS opens one bidirectional stream. The peer sees it when you send data or
+reach input EOF. Both ends must agree on an ALPN name. The default is
+**swys-raw/1**. Use **--alpn** to override it for this exchange. The saved
+TLS setting **net.connect.alpn** does not apply. SwYS adds no framing and
+never falls back to TCP.
+
+**--connect-timeout** covers resolution, handshake and stream setup. Input
+EOF ends sending, then **--wait** limits how long SwYS waits for response
+EOF. The peer should read the request through EOF before ending its
+response. If it finishes while SwYS is still reading input or writing the
+final bytes, SwYS reports an error because delivery is unconfirmed. SwYS
+never replays the payload. QUIC does not accept --duplex or --close-write.
+
 ## Decode credentials separately from payload
 
---ca-encoding, --cert-encoding, and --key-encoding independently decode the outer bytes of their TLS sources and default to raw. --input-encoding decodes payload bytes; --encoding encodes received output. An explicit companion flag requires its source and --tls.
+--ca-encoding, --cert-encoding, and --key-encoding independently decode the
+outer bytes of their TLS sources and default to raw. --input-encoding decodes
+payload bytes. --encoding encodes received output. An explicit companion
+flag requires its source and either --tls or --quic.
 
 An exact - selects original stdin for one credential; ./- names a file. Connect normally owns stdin for payload, including with --duplex=false. Select a payload file to leave stdin available for one credential. Multiple stdin owners fail before reads or connection setup.
 
@@ -80,7 +123,11 @@ swys net connect --tls localhost:9443 --ca - --ca-encoding hex \
 printf 'hello\n' | swys net connect --tls www.example.com:443 --resolve www.example.com:443:192.0.2.10
 ```
 
-TCP and TLS try the addresses in order within the --connect-timeout (-c) budget and retry only when every address refused the connection. A UDP rule takes exactly one address, because a UDP socket cannot detect an unreachable address before sending.
+TCP, TLS and QUIC try the addresses in order within the --connect-timeout
+(-c) budget. TCP and TLS retry only when every address refused the
+connection. QUIC tries each address once. A UDP rule takes exactly one
+address because a UDP socket cannot detect an unreachable address before
+sending.
 
 ## Next steps
 

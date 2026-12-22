@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/quic-go/quic-go"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -415,4 +416,43 @@ func setNetTestProtocol(t *testing.T, command *cobra.Command, protocol string) {
 		}
 		require.NoError(t, command.Flags().Set(selector, strconv.FormatBool(selector == protocol)))
 	}
+}
+
+func TestQUICSenderFinishesBeforeRelaySelect(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	certificates, key := newListenTestIntermediateChain(t)
+	listener, err := quic.ListenAddr("127.0.0.1:0", &tls.Config{
+		Certificates: []tls.Certificate{{Certificate: certificates, PrivateKey: key}},
+		NextProtos:   []string{"fin-test"}, MinVersion: tls.VersionTLS13,
+	}, nil)
+	require.NoError(t, err)
+	defer func() { assert.NoError(t, listener.Close()) }()
+	client, err := quic.DialAddr(ctx, listener.Addr().String(), &tls.Config{
+		InsecureSkipVerify: true, // Loopback test with an ephemeral certificate.
+		NextProtos:         []string{"fin-test"}, MinVersion: tls.VersionTLS13,
+	}, nil)
+	require.NoError(t, err)
+	defer func() { assert.NoError(t, client.CloseWithError(0, "")) }()
+	server, err := listener.Accept(ctx)
+	require.NoError(t, err)
+	stream, err := client.OpenStreamSync(ctx)
+	require.NoError(t, err)
+	exchange := &quicExchange{Stream: stream, conn: client}
+	// The sender has completed, but the relay hasn't selected its result.
+	// The peer must already see the request FIN and be free to finish.
+	_, err = io.Copy(exchange, io.LimitReader(strings.NewReader("request"), 7))
+	require.NoError(t, err)
+	peer, err := server.AcceptStream(ctx)
+	require.NoError(t, err)
+	deadline, _ := ctx.Deadline()
+	require.NoError(t, peer.SetReadDeadline(deadline))
+	request, err := io.ReadAll(peer)
+	require.NoError(t, err)
+	require.Equal(t, "request", string(request))
+	require.NoError(t, peer.Close())
+	require.NoError(t, stream.SetReadDeadline(deadline))
+	_, err = io.ReadAll(exchange)
+	require.NoError(t, err)
 }

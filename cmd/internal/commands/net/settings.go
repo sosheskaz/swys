@@ -14,7 +14,7 @@ func registerNetSettings(manager *settings.Manager, cmd *cobra.Command) {
 	if cmd.Name() == netConnectCommandName {
 		timeout.Fallback = "network.connect-timeout"
 		wait.Applicable = nil
-		wait.Builtin = "0s (TCP/TLS), 5s (UDP)"
+		wait.Builtin = "0s (TCP/TLS/QUIC), 5s (UDP)"
 		manager.Explicit(cmd, tlsconfig.ServerNameFlagName, netResolveFlagName,
 			netInsecureFlagName, tlsconfig.InsecureNoVerifyFlagName)
 	} else {
@@ -29,7 +29,7 @@ func registerNetSettings(manager *settings.Manager, cmd *cobra.Command) {
 		settings.Rule{Name: "verbose"},
 		settings.Rule{Name: netALPNFlagName, Validate: validateNetALPNSetting, Applicable: netTLSSetting},
 	)
-	manager.Explicit(cmd, netProtocolUDP, netProtocolTLS,
+	manager.Explicit(cmd, netProtocolUDP, netProtocolTLS, netProtocolQUIC,
 		tlsconfig.CertFlagName, tlsconfig.KeyFlagName, tlsconfig.CAFlagName, tlsconfig.SystemCAFlagName)
 }
 
@@ -39,7 +39,8 @@ func netStreamSetting(cmd *cobra.Command) bool {
 }
 
 func netSendingStreamSetting(cmd *cobra.Command) bool {
-	return netStreamSetting(cmd) && !netReceiveOnlySelected(cmd)
+	protocol, err := networkProtocolFromCommand(cmd)
+	return err == nil && (protocol == netProtocolTCP || protocol == netProtocolTLS) && !netReceiveOnlySelected(cmd)
 }
 
 func netTLSSetting(cmd *cobra.Command) bool {

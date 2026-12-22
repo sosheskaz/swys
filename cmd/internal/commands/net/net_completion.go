@@ -28,6 +28,12 @@ func completeALPN(cmd *cobra.Command, _ []string, toComplete string) ([]string, 
 	if !netFlagValueCompletionApplicable(cmd, netALPNFlagName) {
 		return nil, cobra.ShellCompDirectiveNoFileComp
 	}
+	if protocol, err := networkProtocolFromCommand(cmd); err == nil && protocol == netProtocolQUIC {
+		if strings.HasPrefix(defaultQUICALPN, toComplete) {
+			return []string{defaultQUICALPN}, cobra.ShellCompDirectiveNoFileComp
+		}
+		return nil, cobra.ShellCompDirectiveNoFileComp
+	}
 	return tlsconfig.CompleteALPN(toComplete)
 }
 
@@ -114,7 +120,7 @@ func prepareNetCompletion(completionCmd *cobra.Command, args []string) {
 	}
 	setNetProtocolFlagVisibility(actual, protocol, probe.Name() != netConnectCommandName)
 	actual.Flag(netProtocolUDP).Hidden = !netUDPCompletionAllowed(probe)
-	if probe.Name() == netConnectCommandName && protocol == netProtocolTLS {
+	if probe.Name() == netConnectCommandName && encryptedStream(protocol) {
 		updateTLSConnectCompletionFlags(actual, probe)
 	}
 	actual.Flag("input").Hidden = netReceiveOnlySelected(probe)
@@ -160,8 +166,8 @@ func netReceiveOnlySelected(command *cobra.Command) bool {
 }
 
 func netUDPCompletionAllowed(command *cobra.Command) bool {
-	tls, err := command.Flags().GetBool(netProtocolTLS)
-	if err != nil || tls {
+	protocol, err := networkProtocolFromCommand(command)
+	if err != nil || encryptedStream(protocol) {
 		return false
 	}
 	allowed := true
@@ -176,19 +182,20 @@ func netUDPCompletionAllowed(command *cobra.Command) bool {
 }
 
 func setNetProtocolFlagVisibility(command *cobra.Command, protocol string, listen bool) {
-	command.Flags().Lookup(netProtocolUDP).Hidden = protocol == netProtocolTLS
-	command.Flags().Lookup(netProtocolTLS).Hidden = protocol == netProtocolUDP
+	for _, selector := range []string{netProtocolUDP, netProtocolTLS, netProtocolQUIC} {
+		command.Flags().Lookup(selector).Hidden = protocol != netProtocolTCP && protocol != selector
+	}
 	for _, name := range []string{
 		tlsconfig.CertFlagName, tlsconfig.KeyFlagName, tlsconfig.CAFlagName, tlsconfig.SystemCAFlagName,
 		netALPNFlagName, tlsconfig.ServerNameFlagName, netInsecureFlagName, tlsconfig.InsecureNoVerifyFlagName,
 	} {
 		if candidate := command.Flags().Lookup(name); candidate != nil {
-			candidate.Hidden = protocol != netProtocolTLS
+			candidate.Hidden = !encryptedStream(protocol)
 		}
 	}
 	for _, name := range []string{netCloseWriteFlagName, netDuplexFlagName, netRecvOnlyFlagName} {
 		if candidate := command.Flags().Lookup(name); candidate != nil {
-			candidate.Hidden = protocol == netProtocolUDP
+			candidate.Hidden = !netProtocolFlagApplicable(command, protocol, name)
 		}
 	}
 	if listen {
@@ -212,11 +219,16 @@ func netDurationZeroDescription(command *cobra.Command, name, fallback string) s
 			if protocol == netProtocolUDP {
 				return "Disable UDP address resolution and socket setup timeout"
 			}
+			if protocol == netProtocolQUIC {
+				return "Disable QUIC setup and stream opening timeout"
+			}
 			return "Disable TCP setup and TLS handshake timeout"
 		}
 		switch protocol {
 		case netProtocolUDP:
 			return "Disable bind resolution and first datagram timeout"
+		case netProtocolQUIC:
+			return "Disable QUIC setup and first stream timeout"
 		case netProtocolTLS:
 			return "Disable bind resolution, accept, and TLS handshake timeout"
 		default:
@@ -244,7 +256,7 @@ func registerNetDefaultValueCompletions(command *cobra.Command) {
 	for _, name := range []string{
 		tlsconfig.CertFlagName, tlsconfig.KeyFlagName, tlsconfig.CAFlagName, tlsconfig.SystemCAFlagName,
 		netInsecureFlagName, tlsconfig.InsecureNoVerifyFlagName,
-		netCloseWriteFlagName, netDuplexFlagName, netRecvOnlyFlagName, netProtocolUDP,
+		netCloseWriteFlagName, netDuplexFlagName, netRecvOnlyFlagName, netProtocolUDP, netProtocolQUIC,
 	} {
 		flag := command.Flags().Lookup(name)
 		if flag == nil {

@@ -8,7 +8,7 @@ resolve a name, exchange bytes, or prepare a local test identity.
 
 | Task                                                                | Command family           |
 | ------------------------------------------------------------------- | ------------------------ |
-| Connect or listen over TCP, TLS, or UDP                             | `swys net`               |
+| Connect or listen over TCP, TLS, UDP, or experimental QUIC          | `swys net`               |
 | Resolve DNS, including DNS over TLS, HTTPS or QUIC                  | `swys dns`               |
 | Make HTTP requests or discover and call unary gRPC methods          | `swys http`, `swys grpc` |
 | Inspect, create, and verify certificates; work with asymmetric keys | `swys cert`              |
@@ -458,6 +458,26 @@ printf 'hello from client\n' | swys net connect --tls --ca server.pem localhost:
 Each terminal prints the bytes received from its peer. For raw TCP, omit
 `--tls` and the credential flags. For one datagram exchange, use `--udp`
 instead of those TLS options.
+
+### Pipe bytes over QUIC (experimental)
+
+In the directory with the localhost certificate and key created above, start
+a receive-only listener in the first terminal.
+
+```sh
+swys net listen --quic localhost:9443 --recv-only --cert server.pem --key server-key.pem
+```
+
+From a second terminal in the same directory, send a message.
+
+```sh
+printf 'hello over QUIC\n' | swys net connect --quic localhost:9443 --ca server.pem
+```
+
+The listener prints the message. Both commands use a single bidirectional
+stream over UDP. They negotiate `swys-raw/1` by default and add no framing to
+your bytes. To use another protocol name, set `--alpn` on both ends. See
+`swys help net listen` for stream setup and shutdown behavior.
 
 ### Encrypt a file
 
