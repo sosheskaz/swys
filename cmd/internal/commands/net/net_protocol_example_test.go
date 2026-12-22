@@ -46,6 +46,12 @@ func TestNetProtocolValidationPrecedesOutputIO(t *testing.T) {
 			args: []string{"net", "connect", "--udp=true", "--tls=true", "127.0.0.1:1", "--cert", missingCredential, "--input", missingInput},
 			want: []string{"--udp", "--tls"},
 		},
+		{name: "QUIC cannot select UDP", args: []string{"net", "connect", "--quic", "--udp", "127.0.0.1:1"}, want: []string{"--quic", "--udp"}},
+		{name: "QUIC cannot select TLS", args: []string{"net", "listen", "--quic", "--tls", "127.0.0.1:0"}, want: []string{"--quic", "--tls"}},
+		{name: "QUIC requires ALPN", args: []string{"net", "connect", "--quic", "--alpn=", "127.0.0.1:1"}, want: []string{"--quic", "--alpn"}},
+		{name: "QUIC requires a server identity", args: []string{"net", "listen", "--quic", "127.0.0.1:0"}, want: []string{"--cert", "--key"}},
+		{name: "QUIC needs input FIN", args: []string{"net", "connect", "--quic", "--close-write=false", "127.0.0.1:1"}, want: []string{"--close-write", "quic"}},
+		{name: "QUIC requires duplex", args: []string{"net", "listen", "--quic", "--duplex=false", "127.0.0.1:0"}, want: []string{"--duplex", "quic"}},
 		{
 			name: "listen rejects conflicting selectors before file access",
 			args: []string{"net", "listen", "--udp", "--tls", "127.0.0.1:0", "--cert", missingCredential, "--key", missingCredential, "--input", missingInput},

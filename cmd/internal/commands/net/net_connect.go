@@ -48,8 +48,10 @@ func newNetConnectCmd(lifecycle *commandio.Lifecycle) *cobra.Command {
 	command := commandio.BinaryOutputCommand(commandio.StreamNetworkCommandWithTimeout(&cobra.Command{
 		Annotations: lifecycle.FlagCompletions.Annotations(),
 		Use:         "connect host:port",
-		Short:       "Exchange raw bytes with a remote TCP, UDP, or TLS endpoint",
-		Long: `Connect to a remote endpoint using TCP by default, --udp for UDP, or --tls for TLS.
+		Short:       "Exchange raw bytes with a remote TCP, UDP, TLS, or experimental QUIC endpoint",
+		Long: `Connect to a remote endpoint using TCP by default, --udp for UDP, --tls for TLS,
+or --quic for one experimental bidirectional QUIC stream. QUIC uses TLS 1.3
+and ALPN swys-raw/1 by default. The client must send data or reach EOF first.
 
 TCP and TLS exchange application bytes until response EOF. UDP sends one decoded
 request datagram and writes the first response datagram. Input must reach EOF
@@ -58,23 +60,24 @@ replaces system roots unless --system-ca is set. Use --alpn to advertise TLS
 protocols explicitly; it does not transform the application payload.`,
 		RunE: runNetConnect,
 	}, defaultStreamConnectTimeout,
-		"TCP or UDP setup and TLS handshake timeout (0 disables)", false,
+		"connection setup, handshake and QUIC stream timeout (0 disables)", false,
 		commandio.NetworkCompletion{Applicable: netFlagValueCompletionApplicable, ZeroDescription: netDurationZeroDescription}), true)
 	command.Flags().BoolP(netProtocolUDP, "u", false, "use UDP datagrams instead of TCP")
 	command.Flags().BoolP(netProtocolTLS, "T", false, "use a verified TLS stream instead of TCP")
+	command.Flags().Bool(netProtocolQUIC, false, "use one bidirectional QUIC stream (experimental)")
 	command.Flags().Lookup(netCloseWriteFlagName).Usage += netStreamOnlyHelp
 	command.Flags().Lookup(netDuplexFlagName).Usage += netStreamOnlyHelp
 	command.Flags().Lookup(netWaitFlagName).Usage =
-		"response wait: TCP/TLS drain defaults to 0 (unlimited); " +
+		"response wait: TCP/TLS/QUIC drain defaults to 0 (unlimited); " +
 			"UDP first datagram defaults to 5s (explicit 0 waits indefinitely)"
-	command.Flags().String(tlsconfig.CertFlagName, "", "TLS client certificate chain PEM path (TLS only)")
-	command.Flags().StringP(tlsconfig.KeyFlagName, "k", "", "TLS client private key path (TLS only)")
-	command.Flags().String(tlsconfig.CAFlagName, "", "TLS custom CA certificate bundle PEM path (TLS only)")
-	command.Flags().Bool(tlsconfig.SystemCAFlagName, false, "include system roots with --ca (TLS only)")
-	command.Flags().String(tlsconfig.ServerNameFlagName, "", "TLS SNI and verification name (default endpoint host; TLS only)")
-	command.Flags().String(netALPNFlagName, "", "comma-separated TLS ALPN protocols (empty disables; TLS only)")
-	command.Flags().Bool(netInsecureFlagName, false, "permit unverified TLS certificates; enables every --insecure-* behavior (TLS only)")
-	command.Flags().Bool(tlsconfig.InsecureNoVerifyFlagName, false, tlsconfig.InsecureNoVerifyUsage+" (TLS only)")
+	command.Flags().String(tlsconfig.CertFlagName, "", "TLS client certificate chain PEM path (TLS/QUIC only)")
+	command.Flags().StringP(tlsconfig.KeyFlagName, "k", "", "TLS client private key path (TLS/QUIC only)")
+	command.Flags().String(tlsconfig.CAFlagName, "", "TLS custom CA certificate bundle PEM path (TLS/QUIC only)")
+	command.Flags().Bool(tlsconfig.SystemCAFlagName, false, "include system roots with --ca (TLS/QUIC only)")
+	command.Flags().String(tlsconfig.ServerNameFlagName, "", "TLS SNI and verification name (default endpoint host; TLS/QUIC only)")
+	command.Flags().String(netALPNFlagName, "", "comma-separated TLS ALPN protocols (empty disables for TLS, QUIC defaults to swys-raw/1)")
+	command.Flags().Bool(netInsecureFlagName, false, "permit unverified TLS certificates; enables every --insecure-* behavior (TLS/QUIC only)")
+	command.Flags().Bool(tlsconfig.InsecureNoVerifyFlagName, false, tlsconfig.InsecureNoVerifyUsage+" (TLS/QUIC only)")
 	command.Flags().StringArray(netResolveFlagName, nil, "override HOST:PORT with ADDRESS[,ADDRESS]; repeatable")
 	registerNoFileFlagCompletion(command, tlsconfig.ServerNameFlagName)
 	registerNoFileFlagCompletion(command, netResolveFlagName)
@@ -110,6 +113,8 @@ func runNetConnect(cmd *cobra.Command, args []string) error {
 		return runNetConnectUDP(cmd, args)
 	case netProtocolTLS:
 		return runNetConnectTLS(cmd, args)
+	case netProtocolQUIC:
+		return runNetConnectQUIC(cmd, args[0])
 	default:
 		panic("validated network protocol")
 	}
@@ -258,7 +263,8 @@ func runNetConnectTLS(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	if options.verbose {
-		if err := writeTLSConnectionDetails(cmd.ErrOrStderr(), presentation.Diagnostics(cmd), connection, config); err != nil {
+		state := connection.ConnectionState()
+		if err := writeTLSConnectionDetails(cmd.ErrOrStderr(), presentation.Diagnostics(cmd), netProtocolTLS, connection, &state, config); err != nil {
 			return errors.Join(err, connection.Close())
 		}
 	}
@@ -318,12 +324,18 @@ func prepareNetConnectTLS(cmd *cobra.Command) error {
 	if err != nil {
 		return err
 	}
-	if protocol != netProtocolTLS {
+	if !encryptedStream(protocol) {
 		return nil
 	}
 	config, err := tlsConfigFromCommand(cmd, cmd.Flags().Args()[0])
 	if err != nil {
 		return err
+	}
+	if protocol == netProtocolQUIC {
+		config.MinVersion = tls.VersionTLS13
+		if len(config.NextProtos) == 0 {
+			config.NextProtos = []string{defaultQUICALPN}
+		}
 	}
 	cmd.SetContext(context.WithValue(cmd.Context(), preparedTLSConfigKey{}, config))
 	return nil

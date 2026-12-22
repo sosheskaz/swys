@@ -1,16 +1,22 @@
 # Listen for one network exchange
 
-Open a local endpoint, handle one stream connection or UDP request and response, then exit. TCP is the default; select UDP with --udp (-u) or TLS with --tls (-T).
+Open a local endpoint, handle one stream connection or UDP request and
+response, then exit. TCP is the default. Select UDP with --udp (-u), TLS
+with --tls (-T), or experimental QUIC with --quic.
 
 **--style auto|rich|plain** controls verbose diagnostics on stderr. Auto uses restrained styles on supported terminals; plain emits no generated ANSI controls. TCP and UDP events stay compact, and TLS details are grouped. Payload bytes on stdout are unchanged.
 
-Use **swys config set net.listen.connect-timeout 30s** to bound listener setup independently of outbound connections. A configured **net.listen.wait** applies only to TCP and TLS.
+Use **swys config set net.listen.connect-timeout 30s** to bound listener setup
+independently of outbound connections. A configured **net.listen.wait**
+applies to TCP, TLS and QUIC.
 
 ## Choose a protocol
 
 - **tcp** accepts one unencrypted byte stream.
 - **udp** receives one request datagram and sends one response datagram.
 - **tls** accepts one encrypted stream using a required certificate and private key.
+- **quic** (experimental) accepts one encrypted stream over UDP and also
+  requires a certificate and private key.
 
 ## TCP stream
 
@@ -75,9 +81,48 @@ TLS listener mode requires --cert and --key. Supplying --ca requires a verified 
 
 SwYS loads and validates local TLS CA and identity files before opening the output destination or reading payload bytes. Local credential failures leave an existing output file unchanged. Later network, handshake, or stream failures may leave partial output.
 
+## QUIC stream (experimental)
+
+Use the localhost certificate and key from the TLS example above. In the
+first terminal, start a listener that prints the received bytes without
+reading stdin.
+
+```sh
+swys net listen --quic localhost:9443 --recv-only --cert server-cert.pem --key server-key.pem
+```
+
+From a second terminal in the same directory, trust that certificate and
+send a message.
+
+```sh
+printf 'hello over QUIC\n' | swys net connect --quic localhost:9443 --ca server-cert.pem
+```
+
+The listener prints the message. Omit **--recv-only** to send data back on
+the same stream. As with TLS, **--ca** requires a verified client certificate.
+Both ends negotiate **swys-raw/1** by default. Set **--alpn** explicitly to
+agree on another name. QUIC ignores **net.listen.alpn** and adds no framing
+to your bytes.
+
+The listener accepts the first bidirectional stream opened by the client.
+It becomes visible only when the client sends bytes or reaches input EOF.
+**--connect-timeout** covers setup through that point.
+
+The listener ends its response only after it reads the client's EOF and
+finishes any local input. It then waits for the client to close the
+connection cleanly. A positive **--wait** limits both draining and waiting
+for that close. The timer starts at local input EOF, or when the stream opens
+with **--recv-only**. If the client's final close packet gets lost, the
+listener can time out even after all bytes arrived. A clean close does not
+guarantee that the peer saved the data to disk. QUIC does not accept
+--duplex or --close-write.
+
 ## Decode credentials separately from payload
 
---ca-encoding, --cert-encoding, and --key-encoding independently decode outer TLS source bytes and default to raw. --input-encoding decodes outgoing payload bytes; --encoding encodes received output. Explicit companion flags require their corresponding source and --tls.
+--ca-encoding, --cert-encoding, and --key-encoding independently decode outer
+TLS source bytes and default to raw. --input-encoding decodes outgoing
+payload bytes. --encoding encodes received output. Explicit companion flags
+require their corresponding source and either --tls or --quic.
 
 An exact - selects original stdin for one credential; ./- names a file. Listeners normally own stdin for outgoing payload, including with --duplex=false. --input with a file or --recv-only releases it for one credential. Multiple stdin owners fail before reads or binding.
 

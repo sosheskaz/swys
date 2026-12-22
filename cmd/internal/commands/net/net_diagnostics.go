@@ -45,10 +45,17 @@ func writeNetworkEvent(output io.Writer, options textdisplay.Options, event stri
 	return printer.Err()
 }
 
-func writeTLSConnectionDetails(output io.Writer, options textdisplay.Options, connection *tls.Conn, config *tls.Config) error {
+type peerAddresses interface {
+	LocalAddr() net.Addr
+	RemoteAddr() net.Addr
+}
+
+func writeTLSConnectionDetails(
+	output io.Writer, options textdisplay.Options, protocol string,
+	connection peerAddresses, state *tls.ConnectionState, config *tls.Config,
+) error {
 	printer := textdisplay.New(output, options)
-	printer.Heading(fmt.Sprintf("connected tls %s -> %s", connection.LocalAddr(), connection.RemoteAddr()))
-	state := connection.ConnectionState()
+	printer.Heading(fmt.Sprintf("connected %s %s -> %s", protocol, connection.LocalAddr(), connection.RemoteAddr()))
 	alpn := state.NegotiatedProtocol
 	if alpn == "" {
 		alpn = networkNoValue
@@ -57,7 +64,7 @@ func writeTLSConnectionDetails(output io.Writer, options textdisplay.Options, co
 	// rechecked so diagnostics report the outcome the insecure flag permitted.
 	verified := "yes"
 	if config.InsecureSkipVerify {
-		if _, err := tlsconfig.VerifyPeer(&state, config.RootCAs, config.ServerName); err != nil {
+		if _, err := tlsconfig.VerifyPeer(state, config.RootCAs, config.ServerName); err != nil {
 			verified = "no (" + escapeNetworkDiagnosticValue(err.Error()) + ")"
 		}
 	}
@@ -72,10 +79,9 @@ func writeTLSConnectionDetails(output io.Writer, options textdisplay.Options, co
 	return printer.Err()
 }
 
-func writeTLSAcceptedDetails(output io.Writer, options textdisplay.Options, connection *tls.Conn) error {
+func writeTLSAcceptedDetails(output io.Writer, options textdisplay.Options, protocol string, connection peerAddresses, state *tls.ConnectionState) error {
 	printer := textdisplay.New(output, options)
-	printer.Heading(fmt.Sprintf("accepted tls %s <- %s", connection.LocalAddr(), connection.RemoteAddr()))
-	state := connection.ConnectionState()
+	printer.Heading(fmt.Sprintf("accepted %s %s <- %s", protocol, connection.LocalAddr(), connection.RemoteAddr()))
 	alpn, serverName := state.NegotiatedProtocol, state.ServerName
 	if alpn == "" {
 		alpn = networkNoValue

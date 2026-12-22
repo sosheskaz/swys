@@ -25,13 +25,15 @@ func newNetListenCmd(lifecycle *commandio.Lifecycle) *cobra.Command {
 	command := commandio.BinaryOutputCommand(commandio.StreamNetworkCommandWithTimeout(&cobra.Command{
 		Annotations: lifecycle.FlagCompletions.Annotations(),
 		Use:         "listen [host:]port",
-		Short:       "Serve one TCP, UDP, or TLS exchange",
-		Long: `Listen for one exchange using TCP by default, --udp for UDP, or --tls for TLS.
+		Short:       "Serve one TCP, UDP, TLS, or experimental QUIC exchange",
+		Long: `Listen for one exchange using TCP by default, --udp for UDP, --tls for TLS,
+or --quic for one experimental bidirectional QUIC stream. QUIC uses TLS 1.3
+and ALPN swys-raw/1 by default. The client must send data or reach EOF first.
 
 TCP and TLS accept one stream connection; --recv-only reads peer data without
 sending input. UDP writes the first request datagram and sends one decoded
 response datagram to its peer. UDP uses --connect-timeout for the first datagram and
-does not accept --wait. TLS requires --cert and --key for the server identity;
+does not accept --wait. TLS and QUIC require --cert and --key for the server identity;
 --ca requires and verifies a client certificate. Omit the host to bind all
 available local IPv4 and IPv6 addresses.`,
 		RunE: runNetListen,
@@ -39,16 +41,17 @@ available local IPv4 and IPv6 addresses.`,
 		commandio.NetworkCompletion{Applicable: netFlagValueCompletionApplicable, ZeroDescription: netDurationZeroDescription}), true)
 	command.Flags().BoolP(netProtocolUDP, "u", false, "use UDP datagrams instead of TCP")
 	command.Flags().BoolP(netProtocolTLS, "T", false, "use a verified TLS stream instead of TCP")
+	command.Flags().Bool(netProtocolQUIC, false, "use one bidirectional QUIC stream (experimental)")
 	command.Flags().Lookup(netCloseWriteFlagName).Usage += netStreamOnlyHelp
 	command.Flags().Lookup(netDuplexFlagName).Usage += netStreamOnlyHelp
-	command.Flags().Lookup(netWaitFlagName).Usage = "maximum TCP/TLS drain time after input EOF or from stream setup with --recv-only " +
+	command.Flags().Lookup(netWaitFlagName).Usage = "maximum TCP/TLS/QUIC drain time after input EOF or from stream setup with --recv-only " +
 		"(0 waits indefinitely, expiry returns an error with partial output preserved, UDP uses --connect-timeout)"
-	command.Flags().BoolP(netRecvOnlyFlagName, "r", false, "receive peer data without reading or sending input (TCP/TLS only)")
-	command.Flags().String(tlsconfig.CertFlagName, "", "TLS server certificate chain PEM path (TLS only; required)")
-	command.Flags().StringP(tlsconfig.KeyFlagName, "k", "", "TLS server private key path (TLS only; required)")
-	command.Flags().String(tlsconfig.CAFlagName, "", "TLS client CA certificate bundle PEM path (TLS only)")
-	command.Flags().Bool(tlsconfig.SystemCAFlagName, false, "include system roots with --ca (TLS only)")
-	command.Flags().String(netALPNFlagName, "", "comma-separated TLS ALPN protocols (empty disables; TLS only)")
+	command.Flags().BoolP(netRecvOnlyFlagName, "r", false, "receive peer data without reading or sending input (TCP/TLS/QUIC only)")
+	command.Flags().String(tlsconfig.CertFlagName, "", "TLS server certificate chain PEM path (TLS/QUIC only; required)")
+	command.Flags().StringP(tlsconfig.KeyFlagName, "k", "", "TLS server private key path (TLS/QUIC only; required)")
+	command.Flags().String(tlsconfig.CAFlagName, "", "TLS client CA certificate bundle PEM path (TLS/QUIC only)")
+	command.Flags().Bool(tlsconfig.SystemCAFlagName, false, "include system roots with --ca (TLS/QUIC only)")
+	command.Flags().String(netALPNFlagName, "", "comma-separated TLS ALPN protocols (empty disables for TLS, QUIC defaults to swys-raw/1)")
 	registerALPNCompletion(command)
 	tlsconfig.AddArtifactEncodingFlags(command, netTLSCompletionApplicable)
 	for _, name := range []string{tlsconfig.CertFlagName, tlsconfig.KeyFlagName, tlsconfig.CAFlagName} {
@@ -80,6 +83,8 @@ func runNetListen(cmd *cobra.Command, args []string) error {
 		return runNetListenUDP(cmd, args)
 	case netProtocolTLS:
 		return runNetListenTLS(cmd, args)
+	case netProtocolQUIC:
+		return runNetListenQUIC(cmd, args[0])
 	default:
 		panic("validated network protocol")
 	}
@@ -248,7 +253,8 @@ func runNetListenTLS(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	if options.verbose {
-		if err := writeTLSAcceptedDetails(cmd.ErrOrStderr(), presentation.Diagnostics(cmd), connection); err != nil {
+		state := connection.ConnectionState()
+		if err := writeTLSAcceptedDetails(cmd.ErrOrStderr(), presentation.Diagnostics(cmd), netProtocolTLS, connection, &state); err != nil {
 			return errors.Join(err, connection.Close())
 		}
 	}
@@ -269,12 +275,18 @@ func prepareNetListenTLS(cmd *cobra.Command) error {
 	if err != nil {
 		return err
 	}
-	if protocol != netProtocolTLS {
+	if !encryptedStream(protocol) {
 		return nil
 	}
 	config, err := tlsServerConfigFromCommand(cmd)
 	if err != nil {
 		return err
+	}
+	if protocol == netProtocolQUIC {
+		config.MinVersion = tls.VersionTLS13
+		if len(config.NextProtos) == 0 {
+			config.NextProtos = []string{defaultQUICALPN}
+		}
 	}
 	cmd.SetContext(context.WithValue(cmd.Context(), preparedTLSConfigKey{}, config))
 	return nil

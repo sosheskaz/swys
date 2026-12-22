@@ -9,7 +9,7 @@ Run swys net for the operation reference.
 • connect contacts a remote endpoint and exchanges bytes.
 • listen accepts one connection, or one UDP request and response.
 
-Then choose TCP, TLS, or UDP. TLS verifies the peer by default on outgoing connections. UDP sends and receives one datagram in each direction.
+TCP is the default. TLS and experimental --quic encrypt the stream and verify the server by default. UDP sends and receives one datagram in each direction. For a QUIC transfer between two terminals, see swys help net listen.
 
 Try a local TCP exchange in two terminals
 

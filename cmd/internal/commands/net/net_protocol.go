@@ -20,6 +20,8 @@ const (
 	netProtocolTCP              = "tcp"
 	netProtocolUDP              = "udp"
 	netProtocolTLS              = "tls"
+	netProtocolQUIC             = "quic"
+	defaultQUICALPN             = "swys-raw/1"
 	netConnectTimeoutFlagName   = commandio.ConnectTimeoutFlagName
 	netALPNFlagName             = tlsconfig.ALPNFlagName
 	netResolveFlagName          = "resolve"
@@ -40,6 +42,16 @@ func networkProtocolFromCommand(cmd *cobra.Command) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("read tls flag: %w", err)
 	}
+	quic, err := cmd.Flags().GetBool(netProtocolQUIC)
+	if err != nil {
+		return "", fmt.Errorf("read quic flag: %w", err)
+	}
+	if quic {
+		if udp || tls {
+			return "", fmt.Errorf("%w: --quic cannot be combined with --udp or --tls", ErrInvalidFlags)
+		}
+		return netProtocolQUIC, nil
+	}
 	if udp && tls {
 		return "", fmt.Errorf("%w: --udp and --tls cannot both be enabled", ErrInvalidFlags)
 	}
@@ -52,12 +64,16 @@ func networkProtocolFromCommand(cmd *cobra.Command) (string, error) {
 	return netProtocolTCP, nil
 }
 
+func encryptedStream(protocol string) bool {
+	return protocol == netProtocolTLS || protocol == netProtocolQUIC
+}
+
 func validateNetProtocolFlagsBeforeIO(cmd *cobra.Command) error {
 	protocol, err := networkProtocolFromCommand(cmd)
 	if err != nil {
 		return err
 	}
-	if err := tlsconfig.ValidateArtifactSources(cmd, protocol == netProtocolTLS, netPayloadUsesStdin(cmd), ErrInvalidFlags); err != nil {
+	if err := tlsconfig.ValidateArtifactSources(cmd, encryptedStream(protocol), netPayloadUsesStdin(cmd), ErrInvalidFlags); err != nil {
 		return err
 	}
 	// The insecure flags are permissions, so they are harmless no-ops without TLS.
@@ -72,14 +88,17 @@ func validateNetProtocolFlagsBeforeIO(cmd *cobra.Command) error {
 		}
 		hint := ""
 		if isNetTLSFlag(name) {
-			hint = " (TLS flags require --tls)"
+			hint = " (TLS flags require --tls or --quic)"
 		}
 		return fmt.Errorf("%w: --%s is not applicable to %s%s", ErrInvalidFlags, name, protocol, hint)
 	}
 	if err := validateNetResolveFlagsBeforeIO(cmd, protocol); err != nil {
 		return err
 	}
-	if protocol == netProtocolTLS {
+	if protocol == netProtocolQUIC && cmd.Flags().Changed(netALPNFlagName) && cmd.Flag(netALPNFlagName).Value.String() == "" {
+		return fmt.Errorf("%w: --quic requires a nonempty --alpn", ErrInvalidFlags)
+	}
+	if encryptedStream(protocol) {
 		if cmd.Name() == "listen" {
 			return validateTLSListenFlagsBeforeIO(cmd)
 		}
@@ -132,7 +151,10 @@ func isNetTLSFlag(name string) bool {
 
 func netProtocolFlagApplicable(cmd *cobra.Command, protocol, name string) bool {
 	if isNetTLSFlag(name) {
-		return protocol == netProtocolTLS
+		return encryptedStream(protocol)
+	}
+	if protocol == netProtocolQUIC {
+		return name != netCloseWriteFlagName && name != netDuplexFlagName
 	}
 	if protocol != netProtocolUDP {
 		return true
@@ -152,7 +174,7 @@ func netProtocolAddressArgs(original cobra.PositionalArgs, listen bool) cobra.Po
 	return func(cmd *cobra.Command, args []string) error {
 		if len(args) > 0 {
 			switch args[0] {
-			case netProtocolTCP, netProtocolUDP, netProtocolTLS:
+			case netProtocolTCP, netProtocolUDP, netProtocolTLS, netProtocolQUIC:
 				selector := ""
 				if args[0] != netProtocolTCP {
 					selector = "--" + args[0] + " "
@@ -228,7 +250,8 @@ func netUsesStdin(cmd *cobra.Command) bool {
 }
 
 func netTLSCompletionApplicable(cmd *cobra.Command, _ []string) bool {
-	return netTLSSetting(cmd)
+	protocol, err := networkProtocolFromCommand(cmd)
+	return err == nil && encryptedStream(protocol)
 }
 
 func validateNetCommand(cmd *cobra.Command) error {

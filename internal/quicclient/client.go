@@ -20,6 +20,11 @@ import (
 
 // Open creates a UDP socket owned by the caller and shared across dial attempts.
 func Open(ctx context.Context) (*quic.Transport, error) {
+	return Bind(ctx, ":0")
+}
+
+// Bind creates a transport on a caller-owned socket at address.
+func Bind(ctx context.Context, address string) (*quic.Transport, error) {
 	// Avoid quic-go writing socket tuning warnings to the process's stderr.
 	const warningSetting = "QUIC_GO_DISABLE_RECEIVE_BUFFER_WARNING"
 	if _, set := os.LookupEnv(warningSetting); !set {
@@ -27,7 +32,7 @@ func Open(ctx context.Context) (*quic.Transport, error) {
 			return nil, fmt.Errorf("configure QUIC buffer warnings: %w", err)
 		}
 	}
-	socket, err := (&net.ListenConfig{}).ListenPacket(ctx, "udp", ":0")
+	socket, err := (&net.ListenConfig{}).ListenPacket(ctx, "udp", address)
 	if err != nil {
 		return nil, fmt.Errorf("open QUIC socket: %w", err)
 	}
@@ -75,6 +80,15 @@ func HandshakeConfig(ctx context.Context, base *quic.Config) *quic.Config {
 // Dial opens one TLS-authenticated QUIC session. The caller supplies SNI and
 // ALPN, and must call the returned function to close both session and socket.
 func Dial(ctx context.Context, address string, config *tls.Config, resolver netconn.Resolver) (*quic.Conn, func() error, error) {
+	return dial(ctx, address, config, resolver, 0)
+}
+
+// DialInteractive maintains connections across pauses in terminal or pipe input.
+func DialInteractive(ctx context.Context, address string, config *tls.Config, resolver netconn.Resolver) (*quic.Conn, func() error, error) {
+	return dial(ctx, address, config, resolver, 10*time.Second)
+}
+
+func dial(ctx context.Context, address string, config *tls.Config, resolver netconn.Resolver, keepAlive time.Duration) (*quic.Conn, func() error, error) {
 	targets, override, err := Resolve(ctx, address, resolver, nil)
 	if err != nil {
 		return nil, nil, err
@@ -85,7 +99,7 @@ func Dial(ctx context.Context, address string, config *tls.Config, resolver netc
 	}
 
 	dial := func(ctx context.Context, target netip.AddrPort) (*quic.Conn, error) {
-		opts := &quic.Config{MaxIncomingStreams: -1, MaxIncomingUniStreams: -1}
+		opts := &quic.Config{KeepAlivePeriod: keepAlive, MaxIncomingStreams: -1, MaxIncomingUniStreams: -1}
 		if slices.Contains(config.NextProtos, "h3") {
 			// HTTP/3 peers need a control stream and both QPACK streams even
 			// when we close after inspecting the certificate (RFC 9114 §6.2).

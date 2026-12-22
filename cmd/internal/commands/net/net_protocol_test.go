@@ -16,7 +16,7 @@ import (
 func TestNetProtocolCompletionContract(t *testing.T) {
 	t.Parallel()
 	for _, verb := range []string{"connect", "listen"} {
-		for _, selector := range []string{"udp", "tls"} {
+		for _, selector := range []string{"udp", "tls", "quic"} {
 			got := completionLines(completeCommand(t, "net", verb, "--"+selector+"="))
 			assert.Equal(t, []string{"true", "false", ":4"}, got, "%s --%s completion", verb, selector)
 		}
@@ -32,8 +32,20 @@ func TestNetProtocolCompletionContract(t *testing.T) {
 		{
 			name:   "default TCP connect",
 			args:   []string{"net", "connect", "--"},
-			shown:  []string{"--udp", "--tls", "--close-write", "--duplex", "--wait"},
+			shown:  []string{"--udp", "--tls", "--quic", "--close-write", "--duplex", "--wait"},
 			hidden: []string{"--cert", "--ca", "--servername", "--insecure", "--insecure-no-verify", "--alpn"},
+		},
+		{
+			name:   "QUIC connect",
+			args:   []string{"net", "connect", "--quic", "--"},
+			shown:  []string{"--wait", "--cert", "--ca", "--alpn", "--servername"},
+			hidden: []string{"--udp", "--tls", "--close-write", "--duplex"},
+		},
+		{
+			name:   "QUIC listen",
+			args:   []string{"net", "listen", "--quic", "--"},
+			shown:  []string{"--wait", "--cert", "--key", "--ca", "--alpn", "--recv-only"},
+			hidden: []string{"--udp", "--tls", "--close-write", "--duplex"},
 		},
 		{
 			name:   "UDP connect",
