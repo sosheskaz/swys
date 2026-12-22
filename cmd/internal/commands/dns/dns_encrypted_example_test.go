@@ -60,3 +60,18 @@ func TestExampleDNSOverHTTPS(t *testing.T) {
 	assert.Equal(t, "application/dns-message", got.contentType)
 	assert.Equal(t, "/lookup?profile=example", got.uri)
 }
+
+func TestExampleDNSOverHTTP3(t *testing.T) {
+	t.Parallel()
+
+	identity := newEncryptedDNSTestIdentity(t, []string{"localhost"}, nil)
+	endpoint := startDoH3TestServer(t, &identity)
+	stdout, stderr, err := executeRootStreams(t,
+		"dns", endpoint, "example.test", "--http", "3", "--ca", identity.caCertPath,
+		"--cert", identity.clientCertPath, "--key", identity.clientKeyPath,
+	)
+	require.NoError(t, err)
+	assert.Empty(t, stderr)
+	assert.Contains(t, stdout, "HTTP/3.0")
+	assert.Contains(t, stdout, "192.0.2.44")
+}
