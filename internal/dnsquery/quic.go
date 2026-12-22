@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 
 	externalDNS "codeberg.org/miekg/dns"
 
@@ -20,7 +21,7 @@ const (
 )
 
 func exchangeQUIC(ctx context.Context, q *externalDNS.Msg, e Endpoint, c *tls.Config) (_ *externalDNS.Msg, retErr error) {
-	frame, err := packDNSFrame(q, "QUIC")
+	frame, err := packDoQQuery(q)
 	if err != nil {
 		return nil, err
 	}
@@ -62,6 +63,21 @@ func exchangeQUIC(ctx context.Context, q *externalDNS.Msg, e Endpoint, c *tls.Co
 		return nil, errors.Join(err, conn.CloseWithError(doqProtocolError, "invalid DNS response"))
 	}
 	return response, nil
+}
+
+func packDoQQuery(q *externalDNS.Msg) ([]byte, error) {
+	// RFC 9250 §5.4 and RFC 8467 §§3–4.1 count the OPT and PADDING
+	// headers but exclude the two-byte frame prefix. Measure the packed
+	// message because Msg.Len can overestimate the size of the OPT record.
+	const block = 128
+	padding := &externalDNS.PADDING{}
+	q.Pseudo = append(q.Pseudo, padding)
+	wire, err := packWire(q, "DNS-over-QUIC query")
+	if err != nil {
+		return nil, err
+	}
+	padding.Padding = strings.Repeat("00", (block-len(wire)%block)%block)
+	return packDNSFrame(q, "QUIC")
 }
 
 func unpackDoQResponse(wire []byte) (*externalDNS.Msg, error) {

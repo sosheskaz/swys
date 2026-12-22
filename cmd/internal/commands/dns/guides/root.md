@@ -44,7 +44,12 @@ swys dns @quic://resolver.example example.com A
 swys dns @https://resolver.example/dns-query example.com A --select values
 ```
 
-**@quic://** selects native DNS over QUIC (DoQ) on UDP port 853 by default. DoQ uses the **doq** application protocol and cannot use port 53. It connects directly without an HTTP proxy or fallback to another protocol. For DNS over HTTPS using QUIC, select **@https://** with **--http 3**. HTTP options apply only to HTTPS endpoints.
+**@quic://** selects native DNS over QUIC (DoQ) on UDP port 853 by default.
+DoQ uses the **doq** application protocol and cannot use port 53. It connects
+directly without an HTTP proxy or fallback to another protocol. SwYS pads
+DoQ queries to a multiple of 128 bytes using EDNS(0) and requests padded
+responses. For DNS over HTTPS using QUIC, select **@https://** with
+**--http 3**. HTTP options apply only to HTTPS endpoints.
 
 For an unsuccessful HTTP response, DNS-over-HTTPS reports the numeric status code.
 

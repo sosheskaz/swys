@@ -110,6 +110,11 @@ func startDoQTestServer(t *testing.T, identity *encryptedDNSTestIdentity, requir
 		if !assert.NoError(t, err) || !assert.Len(t, request.Question, 1) {
 			return
 		}
+		// RFC 8467 excludes the length prefix from the padded message size.
+		assert.Equal(t, 128, len(wire)-2)
+		if assert.Len(t, request.Pseudo, 1) {
+			assert.IsType(t, &dns.PADDING{}, request.Pseudo[0])
+		}
 		assert.Zero(t, request.ID)
 		assert.Equal(t, "example.test.", request.Question[0].Header().Name)
 		assert.NoError(t, reply(stream, request))
