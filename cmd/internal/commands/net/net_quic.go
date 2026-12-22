@@ -18,7 +18,10 @@ import (
 	"github.com/sosheskaz/swys/internal/quicclient"
 )
 
-var errEarlyQUICFinish = errors.New("QUIC peer finished before input EOF")
+var (
+	errEarlyQUICFinish      = errors.New("QUIC peer finished before input EOF")
+	errUnconfirmedQUICWrite = errors.New("QUIC peer finished before request FIN; delivery unconfirmed")
+)
 
 func runNetConnectQUIC(cmd *cobra.Command, address string) (retErr error) {
 	options, err := networkStreamOptionsFromCommand(cmd)
@@ -80,6 +83,10 @@ func runNetListenQUIC(cmd *cobra.Command, address string) (retErr error) {
 		return err
 	}
 	defer func() { retErr = errors.Join(retErr, transport.Close(), transport.Conn.Close()) }()
+	var failures <-chan string
+	if options.verbose {
+		failures = quicHandshakeFailures(transport)
+	}
 	listener, err := transport.Listen(config, &quic.Config{MaxIncomingStreams: 1, MaxIncomingUniStreams: -1, KeepAlivePeriod: 10 * time.Second})
 	if err != nil {
 		return fmt.Errorf("listen for QUIC: %w", err)
@@ -89,28 +96,24 @@ func runNetListenQUIC(cmd *cobra.Command, address string) (retErr error) {
 			return errors.Join(err, listener.Close())
 		}
 	}
-	conn, err := listener.Accept(setup)
-	// With an explicit transport, closing the listener leaves the accepted session alive.
-	if err = errors.Join(err, listener.Close()); err != nil {
+	exchange, err := acceptQUICExchange(setup, cmd, listener, failures)
+	cancel()
+	if err = errors.Join(err, closeQUICListener(listener)); err != nil {
 		return fmt.Errorf("accept QUIC: %w", err)
 	}
+	conn := exchange.conn
 	defer func() {
 		if retErr != nil {
 			retErr = errors.Join(retErr, conn.CloseWithError(1, "exchange failed"))
 		}
 	}()
-	stream, err := conn.AcceptStream(setup)
-	cancel()
-	if err != nil {
-		return fmt.Errorf("accept QUIC stream: %w", err)
-	}
 	if options.verbose {
 		state := conn.ConnectionState().TLS
 		if err := writeTLSAcceptedDetails(cmd.ErrOrStderr(), presentation.Diagnostics(cmd), netProtocolQUIC, conn, &state); err != nil {
 			return err
 		}
 	}
-	return relayQUIC(cmd, &quicExchange{Stream: stream, conn: conn, listener: true}, options)
+	return relayQUIC(cmd, exchange, options)
 }
 
 // A stream FIN only queues the final bytes. Closing the QUIC session right
@@ -120,7 +123,8 @@ type quicExchange struct {
 	*quic.Stream
 	conn       *quic.Conn
 	drainStart time.Time
-	sent       atomic.Bool
+	inputEOF   atomic.Bool
+	finStarted atomic.Bool
 	listener   bool
 }
 
@@ -133,7 +137,10 @@ func (q *quicExchange) RemoteAddr() net.Addr { return q.conn.RemoteAddr() }
 func (q *quicExchange) Read(p []byte) (int, error) {
 	n, err := q.Stream.Read(p)
 	if errors.Is(err, io.EOF) {
-		if !q.listener && !q.sent.Load() {
+		if !q.listener && !q.finStarted.Load() {
+			if q.inputEOF.Load() {
+				return n, errUnconfirmedQUICWrite
+			}
 			return n, errEarlyQUICFinish
 		}
 		return n, io.EOF
@@ -144,15 +151,31 @@ func (q *quicExchange) Read(p []byte) (int, error) {
 	return n, nil
 }
 
-// CloseWrite sends the client FIN or starts the listener response drain.
+// ReadFrom sends the client FIN in the copy goroutine. Waiting until the
+// relay selects the send result leaves a window for a valid peer response
+// to be mistaken for a premature one.
+func (q *quicExchange) ReadFrom(input io.Reader) (int64, error) {
+	if !q.listener {
+		input = quicInput{Reader: input, eof: &q.inputEOF}
+	}
+	n, err := io.Copy(q.Stream, input)
+	if err != nil {
+		return n, fmt.Errorf("send QUIC stream: %w", err)
+	}
+	if !q.listener {
+		q.finStarted.Store(true)
+		if err := q.Stream.Close(); err != nil {
+			return n, fmt.Errorf("finish QUIC request: %w", err)
+		}
+	}
+	return n, nil
+}
+
+// CloseWrite starts the listener response drain. The sender already closed
+// the client write side, even if the relay selected the peer result first.
 func (q *quicExchange) CloseWrite() error {
 	if q.listener {
 		q.drainStart = time.Now()
-		return nil
-	}
-	q.sent.Store(true)
-	if err := q.Stream.Close(); err != nil {
-		return fmt.Errorf("finish QUIC request: %w", err)
 	}
 	return nil
 }
@@ -162,6 +185,21 @@ func (q *quicExchange) CloseWrite() error {
 func (q *quicExchange) Close() error {
 	q.CancelRead(1)
 	return nil
+}
+
+// EOF can accompany the last chunk, before a flow-controlled write
+// finishes. Distinguish this from a peer interrupting an open input.
+type quicInput struct {
+	io.Reader
+	eof *atomic.Bool
+}
+
+func (in quicInput) Read(p []byte) (int, error) {
+	n, err := in.Reader.Read(p)
+	if errors.Is(err, io.EOF) {
+		in.eof.Store(true)
+	}
+	return n, err //nolint:wrapcheck // Keep the input error unchanged for io.Copy.
 }
 
 func relayQUIC(cmd *cobra.Command, q *quicExchange, options networkStreamOptions) error {

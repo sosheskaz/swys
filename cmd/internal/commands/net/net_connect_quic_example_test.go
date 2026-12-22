@@ -96,13 +96,51 @@ func TestNetConnectQUICPrematurePeerEOF(t *testing.T) {
 	assert.NoError(t, ctx.Err(), "peer EOF should interrupt an unfinished upload")
 }
 
+func TestNetConnectQUICPeerFINAfterInputEOF(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	cert := newTLSCertificateChain(t)
+	input := bytes.Repeat([]byte("request!"), 2048)
+	// The last read returns data and EOF together. Keep the final write
+	// flow-controlled while the peer ends its response without reading.
+	address := startQUICExchangeWithConfig(t, &cert, &quic.Config{InitialStreamReceiveWindow: 1024}, func(stream *quic.Stream) error {
+		if err := stream.Close(); err != nil {
+			return fmt.Errorf("finish response: %w", err)
+		}
+		<-ctx.Done()
+		return nil
+	})
+	root := newRootCmd()
+	root.SetContext(ctx)
+	root.SetIn(finalQUICInput(input))
+	_, _, err := executeRootCommandStreams(t, root,
+		"net", "connect", "--quic", address, "--alpn", "echo-test", "--insecure")
+	require.ErrorContains(t, err, "QUIC peer finished before request FIN")
+	assert.NoError(t, ctx.Err(), "peer EOF should interrupt a blocked final write")
+}
+
+type finalQUICInput []byte
+
+func (in finalQUICInput) Read(buf []byte) (int, error) {
+	if len(buf) < len(in) {
+		return 0, io.ErrShortBuffer
+	}
+	return copy(buf, in), io.EOF
+}
+
 func startQUICExchange(t *testing.T, cert *tls.Certificate, handle func(*quic.Stream) error) string {
+	t.Helper()
+	return startQUICExchangeWithConfig(t, cert, nil, handle)
+}
+
+func startQUICExchangeWithConfig(t *testing.T, cert *tls.Certificate, config *quic.Config, handle func(*quic.Stream) error) string {
 	t.Helper()
 	listener, err := quic.ListenAddr("127.0.0.1:0", &tls.Config{
 		Certificates: []tls.Certificate{*cert},
 		MinVersion:   tls.VersionTLS13,
 		NextProtos:   []string{"echo-test"},
-	}, nil)
+	}, config)
 	require.NoError(t, err)
 	done := make(chan struct{})
 	t.Cleanup(func() {

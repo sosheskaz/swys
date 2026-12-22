@@ -104,8 +104,11 @@ Both ends negotiate **swys-raw/1** by default. Set **--alpn** explicitly to
 agree on another name. QUIC ignores **net.listen.alpn** and adds no framing
 to your bytes.
 
-The listener accepts the first bidirectional stream opened by the client.
-It becomes visible only when the client sends bytes or reaches input EOF.
+Unlike **--tls**, **--quic** keeps listening after a failed handshake. Use
+**--verbose** to see TLS alerts such as an ALPN mismatch or a missing client
+certificate. The listener waits for a bidirectional stream, so a connection
+discarded during an address race does not claim the exchange. The stream
+becomes visible when the client sends bytes or reaches input EOF.
 **--connect-timeout** covers setup through that point.
 
 The listener ends its response only after it reads the client's EOF and

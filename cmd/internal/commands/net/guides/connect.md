@@ -93,7 +93,9 @@ never falls back to TCP.
 
 **--connect-timeout** covers resolution, handshake and stream setup. Input
 EOF ends sending, then **--wait** limits how long SwYS waits for response
-EOF. If the peer finishes before input EOF, SwYS reports an error. SwYS
+EOF. The peer should read the request through EOF before ending its
+response. If it finishes while SwYS is still reading input or writing the
+final bytes, SwYS reports an error because delivery is unconfirmed. SwYS
 never replays the payload. QUIC does not accept --duplex or --close-write.
 
 ## Decode credentials separately from payload
