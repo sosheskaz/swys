@@ -203,7 +203,7 @@ func resolveFullAuto(ctx context.Context, host string, port uint16, overrides ne
 			hint = hintLate
 		}
 	}
-	return httpTargets(ips, port), hint, nil
+	return netconn.Targets(ips, port), hint, nil
 }
 
 func lookupHTTP3Hint(ctx context.Context, host string, port uint16, lookupHint HintLookup) (<-chan http3Hint, context.CancelFunc) {
@@ -231,7 +231,7 @@ func raceHandshakes(ctx context.Context, preferQUIC bool, dialQUIC, dialTCP rout
 	if preferQUIC {
 		delay = 100 * time.Millisecond
 	}
-	route, err := raceDials(ctx, delay, dialQUIC, dialTCP, func(r *negotiatedRoute) error { return r.close() })
+	route, err := netconn.RaceDials(ctx, delay, dialQUIC, dialTCP, func(r *negotiatedRoute) error { return r.close() })
 	if err != nil {
 		return nil, fmt.Errorf("negotiate HTTPS: %w", err)
 	}
@@ -287,7 +287,7 @@ func (t *fullAutoTransport) tcpRoute(ctx context.Context, address string, config
 		if len(targets) == 0 {
 			return dialOne(ctx, network, addr)
 		}
-		return dialHTTPFamilies(ctx, targets, func(ctx context.Context, target netip.AddrPort) (*tls.Conn, error) {
+		return netconn.DialFamilies(ctx, targets, func(ctx context.Context, target netip.AddrPort) (*tls.Conn, error) {
 			return dialOne(ctx, network, target.String())
 		}, (*tls.Conn).Close)
 	}

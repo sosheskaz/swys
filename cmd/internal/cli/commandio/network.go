@@ -59,8 +59,8 @@ func NetworkSetupContext(parent context.Context, timeout time.Duration) (context
 // NetworkCommand adds shared network setup behavior and flags.
 func NetworkCommand(command *cobra.Command) *cobra.Command {
 	AddShape(command, "network")
-	command.Flags().DurationP(ConnectTimeoutFlagName, "c", DefaultNetworkTimeout, "TCP setup and TLS handshake timeout (0 disables)")
-	RegisterDurationCompletion(command, ConnectTimeoutFlagName, "Disable TCP setup and TLS handshake timeout", NetworkCompletion{})
+	command.Flags().DurationP(ConnectTimeoutFlagName, "c", DefaultNetworkTimeout, "connection setup and TLS handshake timeout (0 disables)")
+	RegisterDurationCompletion(command, ConnectTimeoutFlagName, "Disable connection setup and TLS handshake timeout", NetworkCompletion{})
 	command.Args = NetworkAddressArgs(command.Args, false)
 	if command.RunE == nil {
 		panic(fmt.Sprintf("networkCommand: %q has no RunE; wrap a command that uses RunE, not Run", command.Use))

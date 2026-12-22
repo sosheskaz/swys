@@ -2,6 +2,7 @@ package cert_test
 
 import (
 	"bytes"
+	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
@@ -19,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/quic-go/quic-go"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -318,10 +320,39 @@ func TestConnectCommandOffersHandshakeOptions(t *testing.T) {
 	}
 }
 
+func TestConnectQUICCustomProtocolWithoutSNI(t *testing.T) {
+	t.Parallel()
+	identity := testcmd.CreateNetworkIdentityFor(t, rootcmd.NewCommandWithoutConfig, "service.test")
+	address, serverNames := newCertificateQUICServer(t, &identity, "doq")
+	_, port, err := net.SplitHostPort(address)
+	require.NoError(t, err)
+	endpoint := net.JoinHostPort("service.test", port)
+
+	output, _, err := executeRootStreams(t, "cert", "connect", endpoint, "--quic", "--alpn", "doq",
+		"--no-servername", "--resolve", endpoint+":127.0.0.1", "--ca", identity.CACert, "--select", "root", "-f", "pem")
+	require.NoError(t, err)
+	assert.Equal(t, certificateFileDER(t, identity.CACert), singlePEMCertificate(t, output))
+	require.Len(t, serverNames, 1)
+	assert.Empty(t, <-serverNames)
+}
+
+func TestConnectQUICSetupDeadline(t *testing.T) {
+	t.Parallel()
+	silent, err := (&net.ListenConfig{}).ListenPacket(t.Context(), "udp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, silent.Close()) })
+
+	stdout, _, err := executeRootStreams(t, "cert", "connect", silent.LocalAddr().String(), "--quic", "--connect-timeout", "100ms")
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	assert.Empty(t, stdout)
+}
+
 func TestConnectCommandHandshakeFailuresPreserveOutput(t *testing.T) {
 	t.Parallel()
 	identity := testcmd.CreateNetworkIdentity(t, rootcmd.NewCommandWithoutConfig)
+	quicAddress, _ := newCertificateQUICServer(t, &identity, "doq")
 	for _, test := range []struct {
+		wantErr    error
 		name       string
 		endpoint   string
 		diagnostic string
@@ -331,6 +362,10 @@ func TestConnectCommandHandshakeFailuresPreserveOutput(t *testing.T) {
 			name: "version range excludes the server", endpoint: newClientAuthTLSServer(t, nil, tls.VersionTLS12),
 			args: []string{"--tls-min", "1.3"}, diagnostic: "protocol version",
 		},
+		{
+			name: "QUIC protocol mismatch", endpoint: quicAddress, args: []string{"--quic"}, diagnostic: "QUIC",
+			wantErr: &quic.TransportError{Remote: true, ErrorCode: 0x178}, // RFC 9001 §8.1, no_application_protocol.
+		},
 		{name: "TLS 1.2 client authentication", endpoint: newClientAuthTLSServer(t, &identity, tls.VersionTLS12), diagnostic: "handshake"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -338,6 +373,9 @@ func TestConnectCommandHandshakeFailuresPreserveOutput(t *testing.T) {
 			output := writeCertTestFile(t, t.TempDir(), "output", []byte("preserve"))
 			stdout, _, err := executeRootStreams(t, append([]string{"cert", "connect", test.endpoint, "--output", output}, test.args...)...)
 			require.ErrorContains(t, err, test.diagnostic)
+			if test.wantErr != nil {
+				require.ErrorIs(t, err, test.wantErr)
+			}
 			assert.Empty(t, stdout)
 			contents, readErr := os.ReadFile(output)
 			require.NoError(t, readErr)
@@ -399,6 +437,8 @@ func TestConnectHandshakeOptionsValidateBeforeIO(t *testing.T) {
 		{name: "inverted version range", args: []string{"--tls-min", "1.3", "--tls-max", "1.2"}},
 		{name: "maximum below the default minimum", args: []string{"--tls-max", "1.1"}},
 		{name: "empty version", args: []string{"--tls-min="}},
+		{name: "QUIC excludes TLS 1.3", args: []string{"--quic", "--tls-max", "1.2", "--ca", "-"}},
+		{name: "QUIC requires ALPN", args: []string{"--quic", "--alpn=", "--ca", "-"}},
 		{name: "two stdin owners", args: []string{"--cert", "-", "--key", "-"}, want: errCertificateInputSelection},
 		{name: "CA and identity stdin", args: []string{"--ca", "-", "--cert", "-", "--key", "client.key"}, want: errCertificateInputSelection},
 		{name: "codec without source", args: []string{"--key-encoding", "hex"}},
@@ -511,6 +551,28 @@ func newVirtualHostTLSServer(t *testing.T, identity *testcmd.NetworkIdentity) st
 type recordedClientHello struct {
 	SupportedProtos   []string
 	SupportedVersions []uint16
+}
+
+func newCertificateQUICServer(t *testing.T, identity *testcmd.NetworkIdentity, protocol string) (string, <-chan string) {
+	t.Helper()
+	certificate, err := tls.LoadX509KeyPair(identity.ServerCert, identity.ServerKey)
+	require.NoError(t, err)
+	serverNames := make(chan string, 1)
+	listener, err := quic.ListenAddr("127.0.0.1:0", &tls.Config{
+		Certificates: []tls.Certificate{certificate},
+		MinVersion:   tls.VersionTLS13,
+		NextProtos:   []string{protocol},
+		GetConfigForClient: func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
+			select {
+			case serverNames <- hello.ServerName:
+			default:
+			}
+			return nil, nil //nolint:nilnil // Continue with the listener's configuration.
+		},
+	}, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, listener.Close()) })
+	return listener.Addr().String(), serverNames
 }
 
 // newClientHelloRecordingTLSServer accepts every TLS version and offered

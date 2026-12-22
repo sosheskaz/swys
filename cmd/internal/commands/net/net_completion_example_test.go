@@ -123,7 +123,7 @@ func TestNetworkDurationCompletion(t *testing.T) {
 			args: []string{"net", "listen", "--udp", "--connect-timeout", ""},
 			zero: "Disable bind resolution and first datagram timeout",
 		},
-		{name: "certificate connect timeout", args: []string{"cert", "connect", "--connect-timeout", ""}, zero: "Disable TCP setup and TLS handshake timeout"},
+		{name: "certificate connect timeout", args: []string{"cert", "connect", "--connect-timeout", ""}, zero: "Disable connection setup and TLS handshake timeout"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()

@@ -10,7 +10,19 @@ The endpoint must be reachable and speak TLS. Replace example.com:443 with your 
 
   swys cert connect example.com:443
 
-The --connect-timeout (-c) option bounds TCP setup and the TLS handshake. Its built-in default is ten seconds and zero disables it. Use cert.connect.connect-timeout for this command or network.connect-timeout for outbound connections in general.
+The --connect-timeout (-c) option bounds connection setup, including the TLS handshake over TCP or QUIC. Its built-in default is ten seconds. Zero disables the setup deadline. Use cert.connect.connect-timeout for this command or network.connect-timeout for outbound connections in general.
+
+Inspect a QUIC endpoint
+
+--quic uses UDP and TLS 1.3. SwYS offers the HTTP/3 protocol h3 by default and closes the connection after the handshake without sending an application request. The saved cert.connect.alpn setting applies only to TCP. A failed QUIC handshake ends the inspection.
+
+Replace example.com:443 with a reachable HTTP/3 server.
+
+  swys cert connect example.com:443 --quic
+
+Use --alpn to inspect a different QUIC application protocol. This example requires a DNS over QUIC server listening on UDP port 853.
+
+  swys cert connect resolver.example:853 --quic --alpn doq
 
 Export a certificate or CA
 
@@ -65,7 +77,7 @@ TLS never sends an IP address as SNI, so an IP endpoint without --servername als
 
 Shape the handshake
 
-Servers can also choose a certificate from the offered application protocols, TLS versions, or client identity. --alpn offers a comma-separated list of ALPN protocols; none are offered by default. --tls-min and --tls-max bound the offered versions to 1.0, 1.1, 1.2, or 1.3; by default, SwYS offers TLS 1.2 and 1.3, and lower versions are legacy. --cert and --key (-k) present a client certificate chain and sign with its private key, which never leaves SwYS; each reads a PEM file or - for stdin, and --cert-encoding and --key-encoding decode their outer bytes. Because inspection does not require a trusted server, SwYS presents that certificate to whichever server answers, before and regardless of verification.
+Servers can also choose a certificate from the offered application protocols, TLS versions, or client identity. --alpn offers a comma-separated list of ALPN protocols. TCP offers none by default. QUIC requires a nonempty list. --tls-min and --tls-max bound the offered versions to 1.0, 1.1, 1.2, or 1.3. TCP offers TLS 1.2 and 1.3 by default. Lower versions are legacy. --cert and --key (-k) present a client certificate chain and sign with its private key, which never leaves SwYS; each reads a PEM file or - for stdin, and --cert-encoding and --key-encoding decode their outer bytes. Because inspection does not require a trusted server, SwYS presents that certificate to whichever server answers, before and regardless of verification.
 
   swys cert connect example.com:443 --alpn acme-tls/1
   swys cert connect example.com:443 --tls-max 1.2 -f json

@@ -10,10 +10,12 @@ import (
 // ALPNFlagName names the comma-separated TLS application protocol list.
 const ALPNFlagName = "alpn"
 
-var alpnCompletions = []struct {
+type alpnCompletion struct {
 	value       string
 	description string
-}{
+}
+
+var alpnCompletions = []alpnCompletion{
 	{value: "h2", description: "HTTP/2"},
 	{value: "http/1.1", description: "HTTP/1.1"},
 	{value: "dot", description: "DNS over TLS"},
@@ -42,6 +44,18 @@ func ParseALPN(text string, invalid error) ([]string, error) {
 // CompleteALPN suggests well-known protocols for the list's final element,
 // omitting protocols already listed.
 func CompleteALPN(toComplete string) ([]string, cobra.ShellCompDirective) {
+	return completeALPN(toComplete, alpnCompletions)
+}
+
+// CompleteQUICALPN suggests application protocols carried over QUIC.
+func CompleteQUICALPN(toComplete string) ([]string, cobra.ShellCompDirective) {
+	return completeALPN(toComplete, []alpnCompletion{
+		{value: "h3", description: "HTTP/3"},
+		{value: "doq", description: "DNS over QUIC"},
+	})
+}
+
+func completeALPN(toComplete string, protocols []alpnCompletion) ([]string, cobra.ShellCompDirective) {
 	prefix := ""
 	component := toComplete
 	used := make(map[string]struct{})
@@ -53,8 +67,8 @@ func CompleteALPN(toComplete string) ([]string, cobra.ShellCompDirective) {
 		}
 	}
 
-	completions := make([]string, 0, len(alpnCompletions))
-	for _, candidate := range alpnCompletions {
+	completions := make([]string, 0, len(protocols))
+	for _, candidate := range protocols {
 		if _, duplicate := used[candidate.value]; duplicate || !strings.HasPrefix(candidate.value, component) {
 			continue
 		}
