@@ -748,7 +748,20 @@ func exchangeHTTPS(ctx context.Context, q *externalDNS.Msg, e Endpoint, request 
 			header.TTL -= min(header.TTL, age)
 		}
 	}
-	return m, resp.Proto, nil
+	return m, dohHTTPVersion(resp.TLS.NegotiatedProtocol), nil
+}
+
+func dohHTTPVersion(alpn string) string {
+	// HTTP/1.x servers control the status line, including its version.
+	// Without ALPN our HTTPS transport uses HTTP/1.1.
+	switch alpn {
+	case "h3":
+		return "HTTP/3.0"
+	case "h2":
+		return "HTTP/2.0"
+	default:
+		return "HTTP/1.1"
+	}
 }
 
 // RFC 9111 §§1.2.2 and 5.1 use the first list member, ignore invalid ages,

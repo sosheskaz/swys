@@ -3,6 +3,7 @@ package dns_test
 import (
 	"crypto/tls"
 	"encoding/json"
+	"fmt"
 	"net"
 	"net/http"
 	"os"
@@ -37,6 +38,46 @@ func TestDNSHTTPDefaultsOnlyApplyToHTTPS(t *testing.T) {
 	stdout, _, err := executeRootStreams(t, "--config", config, "dns", "::1", "AAAA", "--select", "values")
 	require.NoError(t, err)
 	assert.Equal(t, "::1\n", stdout)
+}
+
+func TestDNSHTTPVersionIgnoresMisleadingStatusLine(t *testing.T) {
+	t.Parallel()
+	identity := newEncryptedDNSTestIdentity(t, []string{"localhost"}, nil)
+	server := startDoHTestServer(t, identity, false, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "HTTP/1.1", r.Proto)
+		question, err := readDoHTestRequest(r)
+		if !assert.NoError(t, err) {
+			return
+		}
+		wire, err := packDNSFixture(standardDNSReply(question))
+		if !assert.NoError(t, err) {
+			return
+		}
+		conn, buf, err := http.NewResponseController(w).Hijack()
+		if !assert.NoError(t, err) {
+			return
+		}
+		defer func() { assert.NoError(t, conn.Close()) }()
+		// A valid DNS answer with a status line that falsely claims QUIC.
+		_, err = fmt.Fprintf(buf, "HTTP/3.0 200 OK\r\nContent-Type: application/dns-message\r\nContent-Length: %d\r\n\r\n", len(wire))
+		assert.NoError(t, err)
+		_, err = buf.Write(wire)
+		assert.NoError(t, err)
+		assert.NoError(t, buf.Flush())
+	}))
+	for _, mode := range []string{"auto", "1.1"} {
+		stdout, _, err := executeRootStreams(t, "dns", server.endpoint("localhost", ""), "example.test",
+			"--ca", identity.caCertPath, "--http", mode, "--format", "json")
+		require.NoError(t, err)
+		var report struct {
+			Results []struct {
+				HTTPVersion string `json:"http_version"`
+			} `json:"results"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(stdout), &report))
+		require.Len(t, report.Results, 1)
+		assert.Equal(t, "HTTP/1.1", report.Results[0].HTTPVersion, mode)
+	}
 }
 
 func TestDNSFullAutoMixedTransports(t *testing.T) {
