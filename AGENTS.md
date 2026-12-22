@@ -82,8 +82,8 @@ and applicable facilities in the pinned Go version over custom timing machinery.
 - Follow the [command output contract](docs/command-output.md) for new or
   updated output interfaces, and use its review checklist before changing one.
 - Follow the [experimental feature contract](docs/experimental.md) when adding,
-  changing or graduating an experimental feature. Only its protocol semantics
-  are negotiable; its safety guarantees match stable features.
+  changing or graduating an experimental feature. Its safety guarantees match
+  stable features.
 
 ## Cryptographic and I/O contracts
 
