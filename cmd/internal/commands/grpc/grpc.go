@@ -301,11 +301,13 @@ func grpcActionFor(cmd *cobra.Command, args []string) (grpcAction, error) {
 		return grpcAction{}, err
 	}
 	pos := rpcmode.Args(args, mode, cmd.Flags().Changed("protoset"))
-	if mode == rpcmode.Template && !pos.HasTarget && validGRPCMethodSelector(pos.Endpoint) {
-		return grpcAction{}, fmt.Errorf("%w: provide HOST:PORT before SERVICE/METHOD, or --protoset for offline discovery", ErrInvalidOptions)
-	}
 	pos.Target, err = rpcmode.Target(mode, pos.Target, pos.HasTarget, ErrInvalidOptions)
 	if err != nil {
+		// A lone discovery argument without a colon cannot be HOST:PORT.
+		// Explain the missing endpoint without changing the positional rules.
+		if pos.HasEndpoint && !pos.HasTarget && !strings.Contains(pos.Endpoint, ":") {
+			return grpcAction{}, fmt.Errorf("%w: provide HOST:PORT before the target, or --protoset for offline discovery", ErrInvalidOptions)
+		}
 		return grpcAction{}, err
 	}
 	return grpcAction{Positionals: pos, mode: mode}, nil

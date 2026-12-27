@@ -2064,8 +2064,17 @@ func TestGRPCOfflineDiscovery(t *testing.T) {
 
 func TestGRPCDiscoveryModeValidation(t *testing.T) {
 	t.Parallel()
-	_, _, err := executeRootStreams(t, "grpc", grpcFixtureMethodName, "--template")
-	require.ErrorContains(t, err, "provide HOST:PORT")
+	for _, args := range [][]string{
+		{"grpc", grpcFixtureMethodName, "--template"},
+		{"grpc", "--describe", "pkg.Symbol"},
+		{"grpc", "/" + grpcFixtureMethodName, "--describe"},
+	} {
+		_, _, err := executeRootStreams(t, args...)
+		require.ErrorContains(t, err, "provide HOST:PORT", args)
+		require.ErrorContains(t, err, "--protoset", args)
+	}
+	_, _, err := executeRootStreams(t, "grpc", "--describe", "localhost:443")
+	require.ErrorContains(t, err, "requires a SYMBOL")
 	_, _, err = executeRootStreams(t, "grpc", "localhost:443", grpcFixtureMethodName, "--template", "-d", "{}")
 	require.ErrorContains(t, err, "--data cannot be combined with --template")
 	for _, tc := range []struct {
