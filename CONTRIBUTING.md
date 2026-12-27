@@ -29,10 +29,11 @@ keys, tokens, and private endpoint details. Report vulnerabilities through the
 [security policy](SECURITY.md).
 
 Keep a pull request focused and explain the observable change and its validation.
-Use a Conventional Commit title, such as `fix(dns): preserve lookup errors`;
-the title and description become the squash commit. Mark breaking changes with
-`!` and describe their impact. Update the owning command's embedded guide when
-its interface changes.
+Use a Conventional Commit title such as `fix(dns): preserve lookup errors`.
+The title and description become the squash commit. Mark breaking changes to
+stable features with `!` and describe their impact. For experimental features,
+follow the [experimental feature contract](docs/experimental.md). Update the
+owning command's embedded guide when its interface changes.
 
 ## Validate the affected behavior
 

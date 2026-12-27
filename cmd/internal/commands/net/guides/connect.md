@@ -91,6 +91,9 @@ reach input EOF. Both ends must agree on an ALPN name. The default is
 TLS setting **net.connect.alpn** does not apply. SwYS adds no framing and
 never falls back to TCP.
 
+The flags and behavior of this experimental stream mode may change
+incompatibly between releases.
+
 **--connect-timeout** covers resolution, handshake and stream setup. Input
 EOF ends sending, then **--wait** limits how long SwYS waits for response
 EOF. The peer should read the request through EOF before ending its
