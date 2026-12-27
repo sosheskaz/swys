@@ -727,6 +727,13 @@ func TestHTTPStatusFailurePreservesResponseBody(t *testing.T) {
 	stdout, _, err = executeRootStreams(t, "http", server.URL, "--fail=false")
 	require.NoError(t, err, "HTTP 418 with --fail=false: %v", err)
 	assert.Equal(t, "short and stout", stdout)
+
+	stdout, _, err = executeRootStreams(t, "rest", server.URL, "-f", "json", "--fail=false")
+	require.NoError(t, err)
+	report := decodeHTTPEnvelope(t, stdout)
+	assert.True(t, report.Complete)
+	assert.Empty(t, report.Error)
+	assert.Equal(t, base64.StdEncoding.EncodeToString([]byte("short and stout")), report.Body)
 }
 
 func TestHTTPStatusFailureKeepsInvalidReasonBytes(t *testing.T) {
@@ -1332,6 +1339,21 @@ func TestHTTPTruncatedResponseReportsPartialOutput(t *testing.T) {
 	assert.False(t, bodyReport.Complete, "truncated body completion")
 	assert.NotEmpty(t, bodyReport.Error, "truncated body error")
 	assert.Equal(t, base64.StdEncoding.EncodeToString([]byte("abc")), bodyReport.Body, "partial base64 body")
+}
+
+func TestHTTPJSONReportsStatusAndTruncatedBody(t *testing.T) {
+	t.Parallel()
+	server := newRawHTTPServer(t, "HTTP/1.1 500 Server Error\r\nContent-Length: 10\r\n\r\nabc")
+
+	stdout, _, err := executeRootStreams(t, "http", server.URL, "--select", "body", "--format", "json")
+	require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+	report := decodeHTTPEnvelope(t, stdout)
+	assert.False(t, report.Complete)
+	assert.Equal(t, "YWJj", report.Body)
+	for _, message := range []string{"500 Server Error", io.ErrUnexpectedEOF.Error()} {
+		assert.Equal(t, 1, strings.Count(report.Error, message), "report error: %s", report.Error)
+		assert.Equal(t, 1, strings.Count(err.Error(), message), "command error: %v", err)
+	}
 }
 
 func TestHTTPOutputWriteFailureReturnsPartialOutput(t *testing.T) {

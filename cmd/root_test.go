@@ -6,9 +6,13 @@ import (
 	"encoding/base32"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -27,6 +31,50 @@ import (
 	"github.com/sosheskaz/swys/internal/asym"
 	"github.com/sosheskaz/swys/internal/securefile"
 )
+
+func TestFinalDiagnosticReportsHTTPJSONFailureOnce(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(server.Close)
+	closed, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	require.NoError(t, closed.Close())
+	silent, err := (&net.ListenConfig{}).ListenPacket(t.Context(), "udp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, silent.Close()) })
+
+	for _, test := range []struct {
+		name     string
+		want     string
+		args     []string
+		complete bool
+	}{
+		{name: "TCP", want: "dial tcp", args: []string{"http://" + closed.Addr().String()}},
+		{name: "HTTP/3", want: "QUIC handshake", args: []string{"https://" + silent.LocalAddr().String(), "--http", "3", "-c", "500ms"}},
+		{name: "status with trace", want: "404 Not Found", args: []string{server.URL, "--select", "response", "--trace"}, complete: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			root := NewCommandWithoutConfig()
+			var stdout, diagnostic bytes.Buffer
+			root.SetContext(t.Context())
+			root.SetOut(&stdout)
+			root.SetErr(&diagnostic)
+			root.SetArgs(append([]string{"http", "--format", "json"}, test.args...))
+			err := executeCommandWithDiagnostics(root)
+			require.ErrorContains(t, err, test.want)
+			var report struct {
+				Error    string `json:"error"`
+				Complete bool   `json:"complete"`
+			}
+			require.NoError(t, json.Unmarshal(stdout.Bytes(), &report))
+			assert.Equal(t, test.complete, report.Complete)
+			require.Contains(t, report.Error, test.want)
+			assert.Equal(t, 1, strings.Count(diagnostic.String(), report.Error), "diagnostic: %s", diagnostic.String())
+		})
+	}
+}
 
 func TestFinalDiagnosticKeepsCobraSuggestionLayout(t *testing.T) {
 	t.Parallel()

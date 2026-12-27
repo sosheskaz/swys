@@ -155,6 +155,12 @@ swys http https://example.com/download | swys hash sha256
 
 The default selection is body, and its default format is raw bytes. Select response to include status and headers; its default text format places a blank line before the body. The --format json option works with either selection and stores body bytes as base64 without interpreting application JSON. Its strings write raw C1 and bidirectional formatting controls from the status or headers as \u escapes; decoding the JSON yields the original values. The --encoding option transforms the complete stdout stream in every supported format. A HEAD request has an empty body by default; select response to see its headers. The --trace option always writes diagnostics to stderr.
 
+With **--format json**, a failed request appears in the report’s **error**
+field and once in the final stderr diagnostic. **complete** is false when
+there is no response or the body is truncated. A fully read 404 response
+has **complete** set to true and still fails the command by default.
+Use **--fail=false** to accept HTTP error statuses.
+
 ## Use encoded TLS credentials
 
 --ca takes a nonempty trust bundle path or - for stdin. Use --cert and --key together to supply a matching client identity. --ca-encoding, --cert-encoding, and --key-encoding independently decode outer credential bytes and default to raw. --input-encoding decodes request bytes; --encoding encodes response output. Credential decoding does not select HTTPS or change verification.

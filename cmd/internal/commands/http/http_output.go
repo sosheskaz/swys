@@ -76,18 +76,18 @@ func writeHTTPJSONSelection(output io.Writer, selected httpSelectedOutput, reque
 	response := selected.response
 	prefix, err := httpJSONPrefix(selected)
 	if err != nil {
-		return errors.Join(requestErr, err)
+		return err
 	}
 	prefix = prefix[:len(prefix)-1]
 	if _, err = output.Write(prefix); err != nil {
-		return errors.Join(requestErr, err)
+		return fmt.Errorf("write HTTP JSON prefix: %w", err)
 	}
 	bodyField := `,"body":"`
 	if !selected.includeMetadata {
 		bodyField = `"body":"`
 	}
 	if _, err = io.WriteString(output, bodyField); err != nil {
-		return errors.Join(requestErr, err)
+		return fmt.Errorf("write HTTP JSON body field: %w", err)
 	}
 
 	var copyErr, closeErr error
@@ -96,25 +96,26 @@ func writeHTTPJSONSelection(output io.Writer, selected httpSelectedOutput, reque
 		_, copyErr = io.Copy(encoder, response.Body)
 		closeErr = encoder.Close()
 	}
-	allErr := errors.Join(requestErr, copyErr, closeErr)
+	bodyErr := errors.Join(copyErr, closeErr)
 	suffix := struct { //nolint:govet // Field order defines the documented JSON envelope order.
 		BodyEncoding string `json:"body_encoding"`
 		Complete     bool   `json:"complete"`
 		Error        string `json:"error,omitempty"`
-	}{BodyEncoding: "base64", Complete: response != nil && copyErr == nil && closeErr == nil}
-	if allErr != nil {
-		suffix.Error = allErr.Error()
+	}{BodyEncoding: "base64", Complete: response != nil && bodyErr == nil}
+	// The caller returns requestErr. Include it here only in the report.
+	if reportErr := errors.Join(requestErr, bodyErr); reportErr != nil {
+		suffix.Error = reportErr.Error()
 	}
 	encodedSuffix, marshalErr := json.Marshal(suffix)
 	if marshalErr != nil {
-		return errors.Join(allErr, marshalErr)
+		return errors.Join(bodyErr, marshalErr)
 	}
 	encodedSuffix = textdisplay.EscapeJSONControls(encodedSuffix)[1:]
 	if _, err := io.WriteString(output, `",`); err != nil {
-		return errors.Join(allErr, err)
+		return errors.Join(bodyErr, err)
 	}
 	_, writeErr := output.Write(encodedSuffix)
-	return errors.Join(allErr, writeErr)
+	return errors.Join(bodyErr, writeErr)
 }
 
 func httpJSONPrefix(selected httpSelectedOutput) ([]byte, error) {
