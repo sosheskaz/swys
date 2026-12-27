@@ -14,7 +14,20 @@ import (
 
 type setupKey struct{}
 
-type setupObserver = atomic.Pointer[handshakes]
+type setupObserver = atomic.Pointer[setupWatch]
+
+type setupWatchKey struct{}
+
+type setupWatch struct{ atomic.Pointer[handshakes] }
+
+func (w *setupWatch) timeout(cause error, finishTrace bool) error {
+	if w != nil {
+		if setup := w.Load(); setup != nil {
+			return setup.timeout(w, cause, finishTrace)
+		}
+	}
+	return nil
+}
 
 func observerFromContext(ctx context.Context) *setupObserver {
 	if observer, ok := ctx.Value(setupKey{}).(*setupObserver); ok {
@@ -32,31 +45,31 @@ func WithSetupDiagnostics(ctx context.Context) (context.Context, func(error) err
 		GotConn: func(httptrace.GotConnInfo) { observer.Store(nil) },
 	})
 	return ctx, func(err error) error {
-		if setup := observer.Load(); setup != nil {
-			if detail := setup.timeout(nil, err); detail != nil {
-				return fmt.Errorf("%w: %w", err, detail)
-			}
+		if detail := observer.Load().timeout(err, false); detail != nil {
+			return fmt.Errorf("%w: %w", err, detail)
 		}
 		return err
 	}
 }
 
-// A pooled dial can outlive its first request. Each waiter and the dial
-// hold a reference until they finish waiting or dialing, respectively.
+// The pending map holds one bucket for the next or current pooled dial.
+// Requests that already hold a reference can outlive its map entry.
 type handshakes struct {
-	lastTimeout error
-	active      []*handshake
-	users       int
-	mu          sync.Mutex
+	owner     atomic.Pointer[setupWatch]
+	timeouts  error
+	active    []*handshake
+	waiters   int
+	succeeded bool
+	retired   bool
+	mu        sync.Mutex
 }
 
 type handshake struct {
 	*quicclient.Attempt
-	trace  *httptrace.ClientTrace
 	finish func(error)
 }
 
-func (r *http3Route) track(address string, observer *setupObserver) *handshakes {
+func (r *http3Route) track(address string) *handshakes {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	setup := r.pending[address]
@@ -64,19 +77,49 @@ func (r *http3Route) track(address string, observer *setupObserver) *handshakes 
 		setup = new(handshakes)
 		r.pending[address] = setup
 	}
-	setup.users++
-	if observer != nil {
-		observer.Store(setup)
-	}
+	setup.waiters++
 	return setup
 }
 
-func (r *http3Route) release(address string) {
+func (r *http3Route) release(address string, setup *handshakes) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	setup.waiters--
+	if setup.waiters == 0 && setup.owner.Load() == nil && r.pending[address] == setup {
+		delete(r.pending, address)
+	}
+}
+
+func (r *http3Route) beginSetup(ctx context.Context, address string) *handshakes {
+	owner, ok := ctx.Value(setupWatchKey{}).(*setupWatch)
+	if !ok {
+		// Fullauto preconnects through Dial before issuing a RoundTrip.
+		owner = new(setupWatch)
+		if observer := observerFromContext(ctx); observer != nil {
+			observer.Store(owner)
+		}
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	setup := r.pending[address]
-	setup.users--
-	if setup.users == 0 {
+	if setup == nil || setup.owner.Load() != nil {
+		setup = new(handshakes)
+		r.pending[address] = setup
+	}
+	setup.owner.Store(owner)
+	// GetConn runs before quic-go selects a pooled dial. A request that
+	// starts a dial can rebind even if its earlier bucket was retired.
+	owner.Store(setup)
+	return setup
+}
+
+func (r *http3Route) retireSetup(address string, setup *handshakes) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	setup.mu.Lock()
+	setup.retired = true
+	setup.mu.Unlock()
+	if r.pending[address] == setup {
 		delete(r.pending, address)
 	}
 }
@@ -84,7 +127,6 @@ func (r *http3Route) release(address string) {
 func (s *handshakes) start(h *handshake) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.lastTimeout = nil
 	s.active = append(s.active, h)
 }
 
@@ -92,30 +134,35 @@ func (s *handshakes) done(h *handshake, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.active = slices.DeleteFunc(s.active, func(other *handshake) bool { return h == other })
-	// The dial and the caller's own timer can expire together.
-	s.lastTimeout = nil
-	if _, ok := errors.AsType[*quicclient.HandshakeTimeoutError](err); ok && len(s.active) == 0 {
-		s.lastTimeout = err
+	if err == nil {
+		s.succeeded = true
+		s.timeouts = nil
+	}
+	if _, ok := errors.AsType[*quicclient.HandshakeTimeoutError](err); ok && !s.succeeded {
+		s.timeouts = errors.Join(s.timeouts, fmt.Errorf("QUIC handshake: %w", err))
 	}
 }
 
-func (s *handshakes) timeout(trace *httptrace.ClientTrace, cause error) error {
+func (s *handshakes) timeout(watch *setupWatch, cause error, finishTrace bool) error {
 	if !errors.Is(cause, context.DeadlineExceeded) {
 		return nil
 	}
 	if _, ok := errors.AsType[*quicclient.HandshakeTimeoutError](cause); ok {
 		return nil
 	}
+	owner := watch != nil && s.owner.Load() == watch
 	s.mu.Lock()
-	active, last := slices.Clone(s.active), s.lastTimeout
-	s.mu.Unlock()
-	if len(active) == 0 && last != nil {
-		return fmt.Errorf("QUIC handshake: %w", last)
+	// A waiter may have recorded an origin before the pool evicted a
+	// failed dial. Only the creator is known to have used a retired dial.
+	if s.succeeded || (s.retired && !owner) {
+		s.mu.Unlock()
+		return nil
 	}
-	var failures error
+	active, failures := slices.Clone(s.active), s.timeouts
+	s.mu.Unlock()
 	for _, h := range active {
 		err := h.Diagnose(cause)
-		if trace != nil && h.trace == trace {
+		if finishTrace && owner {
 			h.finish(err)
 		}
 		failures = errors.Join(failures, fmt.Errorf("QUIC handshake: %w", err))

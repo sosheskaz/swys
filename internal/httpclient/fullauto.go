@@ -239,6 +239,9 @@ func raceHandshakes(ctx context.Context, preferQUIC bool, dialQUIC, dialTCP rout
 	if err != nil {
 		return nil, fmt.Errorf("negotiate HTTPS: %w", err)
 	}
+	if observer := observerFromContext(ctx); observer != nil {
+		observer.Store(nil)
+	}
 	return route, nil
 }
 

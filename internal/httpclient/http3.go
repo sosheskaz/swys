@@ -70,11 +70,12 @@ func (r *http3Route) RoundTrip(request *http.Request) (*http.Response, error) {
 	// quic-go shares a dial across requests and detaches its cancellation.
 	// Use its own pool key and stop observing as soon as it hands off a session.
 	observer := observerFromContext(request.Context())
+	watch := new(setupWatch)
 	var address string
 	var setup *handshakes
 	release := func() {
 		if setup != nil {
-			r.release(address)
+			r.release(address, setup)
 			setup = nil
 		}
 	}
@@ -83,17 +84,25 @@ func (r *http3Route) RoundTrip(request *http.Request) (*http.Response, error) {
 		GetConn: func(origin string) {
 			release()
 			address = origin
-			setup = r.track(address, observer)
+			setup = r.track(address)
+			watch.Store(setup)
+			if observer != nil {
+				observer.Store(watch)
+			}
 		},
-		GotConn: func(httptrace.GotConnInfo) { release() },
+		GotConn: func(httptrace.GotConnInfo) {
+			watch.Store(nil)
+			release()
+		},
 	}
-	ctx := httptrace.WithClientTrace(request.Context(), trace)
+	ctx := httptrace.WithClientTrace(context.WithValue(request.Context(), setupWatchKey{}, watch), trace)
 	response, err := r.client.RoundTrip(request.WithContext(ctx))
 	if err != nil {
-		if setup != nil {
-			if detail := setup.timeout(trace, err); detail != nil {
-				err = detail
+		if detail := watch.timeout(err, true); detail != nil {
+			if !errors.Is(detail, err) {
+				detail = fmt.Errorf("%w: %w", err, detail)
 			}
+			err = detail
 		}
 		return nil, fmt.Errorf("perform HTTP/3 request: %w", err)
 	}
@@ -127,12 +136,12 @@ func (body *http3ResponseBody) Read(p []byte) (int, error) {
 func (r *http3Route) dialHTTP3(ctx context.Context, resolver netconn.Resolver, address string,
 	tlsConfig *tls.Config, config *quic.Config,
 ) (*quic.Conn, error) {
+	setup := r.beginSetup(ctx, address)
+	defer r.retireSetup(address, setup)
 	targets, override, err := quicclient.Resolve(httpLookupContext(ctx), address, resolver, r.targets)
 	if err != nil {
 		return nil, err
 	}
-	setup := r.track(address, observerFromContext(ctx))
-	defer r.release(address)
 	dial := func(ctx context.Context, target netip.AddrPort) (*quic.Conn, error) {
 		return r.dialQUIC(ctx, setup, target, tlsConfig, config)
 	}
@@ -168,7 +177,7 @@ func (r *http3Route) dialQUIC(ctx context.Context, setup *handshakes, target net
 	}
 	attempt := &quicclient.Attempt{Start: time.Now(), Target: target}
 	var once sync.Once
-	h := &handshake{Attempt: attempt, trace: trace, finish: func(err error) {
+	h := &handshake{Attempt: attempt, finish: func(err error) {
 		once.Do(func() {
 			traceHandshake(ctx, "udp", target.String(), attempt.Start, err)
 			if trace != nil && trace.ConnectDone != nil {
@@ -179,10 +188,12 @@ func (r *http3Route) dialQUIC(ctx context.Context, setup *handshakes, target net
 	setup.start(h)
 	conn, err := r.transport.Dial(ctx, net.UDPAddrFromAddrPort(target), tlsConfig, attempt.Observe(config))
 	err = attempt.Diagnose(err)
-	h.finish(err)
-	setup.done(h, err)
 	if err != nil {
+		h.finish(err)
+		setup.done(h, err)
 		return nil, quicclient.HandshakeError(err, config.InitialPacketSize)
 	}
+	setup.done(h, nil)
+	h.finish(nil)
 	return conn, nil
 }
