@@ -2,6 +2,8 @@ package quicclient_test
 
 import (
 	"context"
+	"crypto/tls"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -25,7 +27,7 @@ func TestResolveNamedUDPService(t *testing.T) {
 func TestQUICHandshakeWithoutDeadline(t *testing.T) {
 	t.Parallel()
 	base := &quic.Config{KeepAlivePeriod: 10 * time.Second}
-	opts := quicclient.HandshakeConfig(t.Context(), base)
+	opts := quicclient.HandshakeConfig(base)
 	require.Greater(t, opts.HandshakeIdleTimeout, 365*24*time.Hour)
 	require.Greater(t, 2*opts.HandshakeIdleTimeout, opts.HandshakeIdleTimeout)
 	require.Equal(t, base.KeepAlivePeriod, opts.KeepAlivePeriod)
@@ -69,4 +71,28 @@ func TestPeerStreamLimits(t *testing.T) {
 			require.ErrorIs(t, err, &quic.StreamLimitReachedError{})
 		})
 	}
+}
+
+// A context timer can be scheduled after its advertised deadline. Model that
+// window without relying on scheduler load to delay the timer callback.
+type delayedDeadline struct {
+	context.Context //nolint:containedctx // Keep cancellation independent of the simulated deadline.
+	deadline        time.Time
+}
+
+func (c delayedDeadline) Deadline() (time.Time, bool) { return c.deadline, true }
+
+func TestHandshakeWaitsForContextDeadline(t *testing.T) {
+	t.Parallel()
+	silent, err := (&net.ListenConfig{}).ListenPacket(t.Context(), "udp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, silent.Close()) })
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	config := &tls.Config{ServerName: "localhost", NextProtos: []string{"h3"}, MinVersion: tls.VersionTLS13}
+	_, closeSession, err := quicclient.Dial(delayedDeadline{ctx, time.Now()}, silent.LocalAddr().String(), config, nil)
+	if closeSession != nil {
+		defer func() { require.NoError(t, closeSession()) }()
+	}
+	require.ErrorIs(t, err, context.DeadlineExceeded)
 }
