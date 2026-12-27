@@ -24,11 +24,18 @@ more assertions, fixtures, or coverage do not automatically mean better tests.
    `mise run lint:platforms` to run `go vet` for the amd64 and arm64 targets
    of Linux, macOS, Windows, and FreeBSD.
 
-   Native Windows CI runs automatically when a PR changes a Go file named
-   `*_windows.go` or `*_windows_test.go`, including architecture-specific
-   variants such as `*_windows_arm64_test.go`. For shared code, add the
-   **ci: windows** label to run both Windows architectures immediately and
-   on subsequent pushes. Remove it to stop requesting runs on future pushes.
+   PRs run native vet and shuffled tests for affected Windows, macOS and
+   FreeBSD targets. CI checks both sides of the PR diff, including removed
+   files and old build constraints. It uses Go filename and build rules for
+   source and test files. For example, `*_windows_arm64_test.go` selects Windows,
+   `darwin || freebsd` selects both systems, and `unix` selects macOS and
+   FreeBSD. Changes to a native test workflow select its platforms, and the
+   FreeBSD FIFO test script selects FreeBSD.
+
+   For shared files, CI also looks for `runtime.GOOS` and a quoted OS name
+   in the same file. This can select extra tests and can miss indirect checks.
+   Add the **ci: windows** label to request Windows tests immediately and on
+   subsequent pushes. Remove it to stop requesting runs on future pushes.
 
    Same-repository PRs from `release-please--branches--main` into `main`
    run the full native matrix once. CI runs `go vet` and shuffled tests on Linux, macOS,
@@ -258,7 +265,7 @@ never fixture data; generate ephemeral private fixtures during test setup.
 
 | Policy                                | Enforced by                                                                                                         |
 | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| Unit tests and platform checks        | Ubuntu vets eight targets. Windows file changes or `ci: windows` add native Windows tests. Release PRs run all OSes. |
+| Unit tests and platform checks        | Ubuntu vets eight targets. Platform changes add the corresponding native tests. `ci: windows` requests Windows. Release PRs run all OSes. |
 | Coverage changes investigated         | CI summary and artifact; sticky comment for same-repository PRs; explain meaningful losses                          |
 | Benchmarks don't rot                  | CI benchmark smoke run (`-benchtime=1x`)                                                                            |
 | Runnable fuzz targets mutate          | CI discovery-driven smoke campaign (`-fuzztime=100x` per target); weekly and on-demand `explore` in `fuzz.yml`      |

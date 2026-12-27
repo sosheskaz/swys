@@ -4,7 +4,13 @@ on:
   workflow_call:
     inputs:
       full-matrix:
-        description: Include the Linux and macOS release jobs alongside Windows
+        description: Run all Windows, macOS and Linux release jobs
+        type: boolean
+        default: false
+      windows:
+        type: boolean
+        default: false
+      darwin:
         type: boolean
         default: false
 
@@ -22,6 +28,7 @@ defaults:
 
 jobs:
   windows:
+    if: inputs.full-matrix || inputs.windows
     name: Go native (${{ matrix.platform }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
@@ -106,9 +113,9 @@ jobs:
           go test -count=1 -json -run "^${test_name}$" ./cmd/internal/commands/net | tee "$events"
           jq -es --arg test "$test_name" 'any(.[]; .Test == $test and .Action == "pass")' "$events"
 
-  unix:
+  darwin:
     name: Go native (${{ matrix.platform }})
-    if: inputs.full-matrix
+    if: inputs.full-matrix || inputs.darwin
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     strategy:
@@ -122,6 +129,17 @@ jobs:
           - platform: darwin/amd64
             runner: macos-26-intel
             race: false
+    steps: *native-steps
+
+  linux:
+    name: Go native (${{ matrix.platform }})
+    if: inputs.full-matrix
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
           - platform: linux/amd64
             runner: ubuntu-24.04
             race: true
