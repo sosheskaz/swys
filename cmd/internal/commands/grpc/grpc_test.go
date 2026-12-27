@@ -2064,6 +2064,10 @@ func TestGRPCOfflineDiscovery(t *testing.T) {
 
 func TestGRPCDiscoveryModeValidation(t *testing.T) {
 	t.Parallel()
+	_, _, err := executeRootStreams(t, "grpc", grpcFixtureMethodName, "--template")
+	require.ErrorContains(t, err, "provide HOST:PORT")
+	_, _, err = executeRootStreams(t, "grpc", "localhost:443", grpcFixtureMethodName, "--template", "-d", "{}")
+	require.ErrorContains(t, err, "--data cannot be combined with --template")
 	for _, tc := range []struct {
 		want string
 		args []string
@@ -2073,8 +2077,8 @@ func TestGRPCDiscoveryModeValidation(t *testing.T) {
 		{"requires a SYMBOL", []string{"--describe"}},
 		{"requires a SERVICE/METHOD", []string{"--template"}},
 		{"pass the target as an argument", []string{"--list=" + grpcFixtureServiceName}},
-		{"--data and --input require", []string{grpcFixtureMethodName, "--template", "-i", "missing.json"}},
-		{"--data and --input require", []string{"localhost:443", grpcFixtureMethodName, "--describe", "-d", "{}"}},
+		{"--input cannot be combined with --template", []string{grpcFixtureMethodName, "--template", "-i", "missing.json"}},
+		{"--data cannot be combined with --describe", []string{"localhost:443", grpcFixtureMethodName, "--describe", "-d", "{}"}},
 	} {
 		_, _, err := executeRootStreams(t, append([]string{"grpc", "--protoset", "missing.pb"}, tc.args...)...)
 		require.ErrorContains(t, err, tc.want)

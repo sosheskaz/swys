@@ -301,6 +301,9 @@ func grpcActionFor(cmd *cobra.Command, args []string) (grpcAction, error) {
 		return grpcAction{}, err
 	}
 	pos := rpcmode.Args(args, mode, cmd.Flags().Changed("protoset"))
+	if mode == rpcmode.Template && !pos.HasTarget && validGRPCMethodSelector(pos.Endpoint) {
+		return grpcAction{}, fmt.Errorf("%w: provide HOST:PORT before SERVICE/METHOD, or --protoset for offline discovery", ErrInvalidOptions)
+	}
 	pos.Target, err = rpcmode.Target(mode, pos.Target, pos.HasTarget, ErrInvalidOptions)
 	if err != nil {
 		return grpcAction{}, err
@@ -566,7 +569,13 @@ func validateGRPCOptions(cmd *cobra.Command, action grpcAction, payloadStdin boo
 	if cmd.Flags().Changed("protoset") && options.protoset == "" {
 		return fmt.Errorf("%w: --protoset must not be empty", ErrInvalidOptions)
 	}
-	if !action.invokes() && (cmd.Flags().Changed("data") || cmd.Flags().Changed("input")) {
+	for _, flag := range []string{"data", "input"} {
+		if action.invokes() || !cmd.Flags().Changed(flag) {
+			continue
+		}
+		if action.mode.Discovery() {
+			return fmt.Errorf("%w: --%s cannot be combined with --%s", ErrInvalidOptions, flag, action.mode.FlagName())
+		}
 		return fmt.Errorf("%w: --data and --input require a method selector", ErrInvalidOptions)
 	}
 	if action.invokes() && !validGRPCMethodSelector(action.Target) {
@@ -1191,8 +1200,6 @@ func grpcInvokeFailure(ctx context.Context, err error, details *grpcCallDetails)
 	return grpcStatusError("invoke gRPC method", grpcContextFailure(ctx, err, details))
 }
 
-// Reflection implementations return serialized FileDescriptorProto values.
-// The v1 request is attempted first and alpha is used only for Unimplemented.
 func (a grpcAction) symbol() string {
 	if a.mode == rpcmode.Invoke || a.mode == rpcmode.Template {
 		symbol, _, _ := strings.Cut(a.Target, "/")
@@ -1201,6 +1208,8 @@ func (a grpcAction) symbol() string {
 	return a.Target
 }
 
+// Reflection implementations return serialized FileDescriptorProto values.
+// The v1 request is attempted first and alpha is used only for Unimplemented.
 func reflectGRPCSchema(ctx context.Context, conn *grpc.ClientConn, symbol string) (*grpcSchema, grpcCallDetails, error) {
 	set, services, details, err := reflectGRPCV1(ctx, conn, symbol)
 	if status.Code(err) == codes.Unimplemented {
