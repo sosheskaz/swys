@@ -479,9 +479,9 @@ stream over UDP. They negotiate `swys-raw/1` by default and add no framing to
 your bytes. To use another protocol name, set `--alpn` on both ends. See
 `swys help net listen` for stream setup and shutdown behavior.
 
-QUIC support is experimental, so its flags and behavior may change in any
-release. See [experimental features](docs/experimental.md) for what that
-covers and what stays fixed.
+Raw QUIC streams in `net connect` and `net listen` are
+[experimental](docs/experimental.md). Their flags and behavior may change
+incompatibly between releases.
 
 ### Encrypt a file
 

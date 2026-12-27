@@ -1,25 +1,24 @@
 # Experimental features
 
-SwYS aims for the least surprising behavior, which is usually also the default
-users most likely want. Label a feature experimental when those aims diverge
-and the right semantics are not settled yet, or when interoperability with
-other implementations is still incomplete.
+SwYS aims to provide predictable behavior and sensible defaults. These goals
+sometimes conflict. Label a feature experimental when its semantics are
+unsettled or interoperability with other implementations is incomplete.
 
-Experimental does not relax correctness. Each release of an experimental
-feature must behave exactly as that release documents, including any
-deliberate deviation from a protocol specification. What may change between
-releases is the documented contract itself.
+Experimental features must meet the same correctness and safety standards as
+stable features. Each release must behave as documented for that release.
 
 ## What may change
 
-- Defaults and protocol choices, such as ALPN names, stream use, negotiation
-  and shutdown behavior.
-- Flag names, accepted combinations and output, including JSON fields.
-- Whether the feature graduates, changes shape or is removed.
+Between releases, an experimental feature may change incompatibly or be
+removed. Changes can affect any part of the feature, from flags, defaults,
+configuration keys and environment variables to protocol behavior and
+output formats, including individual JSON fields.
+
+When the behavior changes, explain the impact in the pull request and update
+the guide to show what users need to change in their commands, scripts or
+saved settings.
 
 ## What stays fixed
-
-Experimental features meet the same bar as stable ones:
 
 - TLS verification stays on by default. Only explicit `--insecure*` flags
   relax it.
@@ -27,35 +26,33 @@ Experimental features meet the same bar as stable ones:
   mutation apply unchanged.
 - Credentials and private keys keep their existing handling.
 
+## Configuration
+
+Experimental features may be enabled through configuration keys and
+environment variables. Settings introduced for an experimental feature are
+themselves experimental. Label them in their descriptions and explain what
+happens when users save them as defaults.
+
+Shared settings such as timeouts can apply across transports. Settings
+specific to one protocol keep their scope. For example, the saved
+`net.connect.alpn` setting applies only to `--tls`. The experimental
+`net connect --quic` mode uses `swys-raw/1` unless the caller supplies
+`--alpn`.
+
 ## Tell users
 
-Mark the feature everywhere a reader can discover it: flag help, the command's
-short and long descriptions, guides, configuration descriptions and README
-examples. The README links this page. In the owning guide, say that the
-feature may change in any release and state what it does not guarantee. For
-example, the `net connect` guide explains that `--quic` reports an error when
-the peer finishes before delivery is confirmed, and never replays the payload.
+Mark the feature as experimental in flag help, short and long command
+descriptions, guides, configuration descriptions and README examples. Link
+to this page from the README. In the owning guide, explain what can change
+and what the feature cannot guarantee.
 
-Select experimental behavior explicitly on each invocation. Do not add a
-configuration key or environment variable that enables it. Saved settings that
-apply to every transport, such as timeouts, may still apply. A saved setting
-for a stable protocol must not change the experimental one, and its
-description says so. For example, the saved `net.connect.alpn` applies only to
-TLS, so `net connect --quic` keeps its own `swys-raw/1` default.
+For example, the `net connect` guide explains that if the peer finishes
+while SwYS is still reading input or writing the final bytes, SwYS reports
+an error because delivery is unconfirmed. It never replays the payload.
 
-## Release changes
+## Graduation
 
-Pull request titles drive the [release process](releasing.md), so use the
-usual Conventional Commit types and experimental changes appear in the release
-notes. Use `fix` only to restore documented behavior. Any change to the
-documented contract is a `feat`, including an incompatible one, so it never
-ships in a patch release. Do not mark an incompatible experimental change with
-`!` or a `BREAKING CHANGE` footer. Instead, name the feature as experimental in
-the pull request, whose title and body become the squash commit, and say what
-users must change.
-
-Graduate a feature with a `feat` change that removes every label, once its
-semantics have held without incompatible changes across releases and it has
-been exercised against an independent peer implementation, where one exists.
-After graduation, mark incompatible changes as breaking under Conventional
-Commits.
+Maintainers decide explicitly when a feature is ready to graduate. Consider
+whether its behavior has remained stable across releases and whether it has
+been tested with an independent implementation where one exists. Remove the
+experimental label from all affected interfaces and documentation together.
