@@ -118,8 +118,8 @@ func TestGRPCProtosetCompletionExamples(t *testing.T) { //nolint:tparallel // su
 			want: grpcFixtureMethodName,
 		},
 		{
-			name: "list value replacement remains available",
-			args: []string{address, "--protoset", protoset, "--list", "", "--list", "fixture.v1.E"},
+			name: "last list value selects discovery",
+			args: []string{address, "--protoset", protoset, "--list=false", "--list", "fixture.v1.E"},
 			want: grpcFixtureServiceName,
 		},
 	}

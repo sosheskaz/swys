@@ -75,20 +75,11 @@ func TestGRPCDiscoverySelectors(t *testing.T) {
 		{name: "missing service", args: []string{"grpc", address, "--plaintext", "--list", "fixture.v1.Missing"}, shouldFail: true},
 		{name: "missing symbol", args: []string{"grpc", address, "--plaintext", "--describe", "fixture.v1.Missing"}, shouldFail: true},
 		{
-			name:       "mutually exclusive selectors",
-			args:       []string{"grpc", address, "--plaintext", "--list", grpcFixtureServiceName, "--describe", "fixture.v1.EchoRequest"},
-			shouldFail: true,
+			name: "describe a method after the target",
+			args: []string{"grpc", address, grpcFixtureMethodName, "--plaintext", "--describe", "--list=false"},
+			want: []string{"EchoRequest", "input_type", "output_type"},
 		},
-		{
-			name:       "method conflicts with list",
-			args:       []string{"grpc", address, grpcFixtureMethodName, "--plaintext", "--list", grpcFixtureServiceName},
-			shouldFail: true,
-		},
-		{
-			name:       "method conflicts with describe",
-			args:       []string{"grpc", address, grpcFixtureMethodName, "--plaintext", "--describe", "fixture.v1.EchoRequest"},
-			shouldFail: true,
-		},
+		{name: "explicit service listing", args: []string{"grpc", address, "--plaintext", "--list"}, want: []string{grpcFixtureServiceName}},
 		{
 			name:     "template JSON",
 			args:     []string{"grpc", address, "--plaintext", "--template", grpcFixtureMethodName, "--format", "json"},
@@ -2067,6 +2058,25 @@ func TestGRPCOfflineDiscovery(t *testing.T) {
 		{"--data and --input require", []string{"--protoset", "missing.pb", "--data", "{}"}},
 	} {
 		_, _, err := executeRootStreams(t, append([]string{"grpc"}, tc.args...)...)
+		require.ErrorContains(t, err, tc.want)
+	}
+}
+
+func TestGRPCDiscoveryModeValidation(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		want string
+		args []string
+	}{
+		{"mutually exclusive", []string{"--list", "--describe", grpcFixtureServiceName}},
+		{"names a method", []string{grpcFixtureMethodName, "--list"}},
+		{"requires a SYMBOL", []string{"--describe"}},
+		{"requires a SERVICE/METHOD", []string{"--template"}},
+		{"pass the target as an argument", []string{"--list=" + grpcFixtureServiceName}},
+		{"--data and --input require", []string{grpcFixtureMethodName, "--template", "-i", "missing.json"}},
+		{"--data and --input require", []string{"localhost:443", grpcFixtureMethodName, "--describe", "-d", "{}"}},
+	} {
+		_, _, err := executeRootStreams(t, append([]string{"grpc", "--protoset", "missing.pb"}, tc.args...)...)
 		require.ErrorContains(t, err, tc.want)
 	}
 }

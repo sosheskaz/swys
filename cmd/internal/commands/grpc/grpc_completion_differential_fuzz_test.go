@@ -165,7 +165,7 @@ var grpcFuzzSlots = []grpcFuzzSlot{
 	// -v is boolean, so pflag gives the cluster's value to -d.
 	{name: "data-cluster", flag: "-vd", prefixes: grpcFuzzDataPrefixes, fill: "{}", data: true},
 	{name: "data-cluster-inline", flag: "-vd=", prefixes: grpcFuzzDataPrefixes, fill: "{}", data: true, joined: true},
-	{name: "list-inline", flag: "--list=", prefixes: []string{"", "fixture.", "zz"}, fill: grpcFixtureServiceName, joined: true},
+	{name: "list-inline", flag: "--list=", prefixes: []string{"", "t", "f"}, fill: "true", joined: true, static: true},
 }
 
 var grpcFuzzDataPrefixes = []string{"", "{", `'{"`, `"{"`, "zz"}
@@ -189,6 +189,7 @@ func FuzzGRPCCompletionStaysWithinExecution(f *testing.F) {
 	add := func(endpoint uint8, slot string, prefix uint8, elements ...string) {
 		f.Add(endpoint, grpcFuzzSlotIndex(f, slot), prefix, grpcFuzzElementIndexes(f, elements...))
 	}
+	add(0, "list-inline", 0)
 	add(0, "selector", 2, "plaintext")
 	add(1, "selector", 2, "ca")
 	add(1, "describe", 2, "ca", "bearer")

@@ -1,6 +1,6 @@
 # Discover and call a gRPC service
 
-For a remote call, put the endpoint first. With no selector, SwYS lists services using server reflection. A reflected service name that is not a valid protobuf full name fails the listing.
+For a remote call, put the endpoint first. With no target, SwYS lists services using server reflection. A reflected service name that is not a valid protobuf full name fails the listing.
 
 **--format plain** keeps the text representation without generated ANSI controls. Text discovery lists stay one name per line, and descriptor and invocation output retain protobuf text syntax. **--style auto|rich|plain** controls human text and verbose diagnostics; plain format takes precedence. Invocation still defaults to protobuf JSON. Styling never changes JSON or encoded payload framing. JSON and protobuf text output write raw C1 and bidirectional formatting controls in strings as \u escapes; decoding yields the original values.
 
@@ -12,6 +12,13 @@ limit in bytes. Use **grpc.max-message-size** for a gRPC-specific default.
 
 ## Discover the service
 
+Use one boolean flag to choose what to do with the positional target.
+**--list** lists services or the methods of a service. **--describe** accepts
+a symbol, SERVICE/METHOD or /SERVICE/METHOD. **--template** prints a unary
+request. Put the flag before or after the target. To migrate from
+--describe=SYMBOL, pass SYMBOL separately and keep HOST:PORT first.
+Omit request data and input flags during discovery.
+
 The endpoint must be reachable and expose gRPC reflection. Replace api.example.test:443 and the example.v1 symbols below with your endpoint and its schema.
 
 ```sh
@@ -20,7 +27,8 @@ swys grpc api.example.test:443 --list example.v1.EchoService
 swys grpc api.example.test:443 --describe example.v1.EchoRequest
 ```
 
-The list, describe, template, and positional method selectors are mutually exclusive. Use the discovered service and method names for invocation.
+Without a discovery flag, a method target invokes the RPC. An explicit
+--list=false leaves the mode unchanged.
 
 ## Invoke one unary method
 
@@ -56,7 +64,7 @@ Discovery defaults to text. Use the format flag with json for JSON lists or desc
 **--template** SERVICE/METHOD prints an editable protobuf JSON request for a unary method without invoking it. Edit the file, then send it:
 
 ```sh
-swys grpc api.example.test:443 --template example.v1.EchoService/Echo -o request.json
+swys grpc api.example.test:443 example.v1.EchoService/Echo --template -o request.json
 swys grpc api.example.test:443 example.v1.EchoService/Echo -i request.json
 ```
 
@@ -102,7 +110,10 @@ swys grpc localhost:9443 example.v1.EchoService/Echo -d '{"text":"hello"}' \
 
 The --ca option requires a nonempty path. An exact - selects original stdin for one credential, and ./- names a file. Invocation owns non-terminal stdin implicitly, and --input - owns it explicitly. Use a literal --data request or an input file to release stdin for credentials. Implicit terminal input defaults to an empty object; discovery has no request stdin. Multiple stdin owners fail before reads or connections. Reflection completion stays quiet when any credential selects stdin.
 
-Omit HOST:PORT for offline discovery. Authentication flags require an endpoint. Completion can suggest message, enum, and declared nested types from the local set. Live reflection completion lists services and resolves descriptors only for a selected service prefix; it does not crawl every service to discover unrelated type names. Completion contacts the endpoint or suggests schema names only when the completed command passes the option checks SwYS runs before connecting. Offline suggestions check credential files, and for a method invocation TLS files, without reading them, so a credential variable or file content that the command later rejects can still get suggestions. Protoset discovery ignores TLS files, as the command does.
+With **--protoset** and a discovery flag, a single argument is always the
+target. To list all services offline, use **swys grpc --protoset FILE**.
+With two arguments, HOST:PORT still comes first.
+Authentication flags require an endpoint. Completion can suggest message, enum, and declared nested types from the local set. Live reflection completion lists services and resolves descriptors only for a selected service prefix; it does not crawl every service to discover unrelated type names. Completion contacts the endpoint or suggests schema names only when the completed command passes the option checks SwYS runs before connecting. Offline suggestions check credential files, and for a method invocation TLS files, without reading them, so a credential variable or file content that the command later rejects can still get suggestions. Protoset discovery ignores TLS files, as the command does.
 
 ## Understand input, limits, and remote effects
 
