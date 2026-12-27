@@ -151,6 +151,8 @@ func FuzzCertMatchCanonicalPublicKeys(f *testing.F) {
 			require.Error(t, err, "invalid key returned success; oracle error: %v", oracleErr)
 			if errors.Is(oracleErr, asym.ErrMalformedKey) {
 				require.ErrorIs(t, err, asym.ErrMalformedKey)
+			} else if errors.Is(oracleErr, asym.ErrTrailingKeyData) {
+				require.ErrorIs(t, err, asym.ErrTrailingKeyData)
 			}
 			require.Empty(t, stdout, "malformed key produced report %q", stdout)
 			assertNoPrivateKeyMaterial(t, stderr+err.Error(), keyData)
@@ -598,11 +600,18 @@ func certFuzzParseDEROrSSHKey(data, trimmed []byte) (any, error) {
 		func(der []byte) (any, error) { return x509.ParseECPrivateKey(der) },
 		x509.ParsePKIXPublicKey,
 	}
-	for _, parse := range parsers {
-		parsed, err := parse(data)
-		if err == nil {
-			if !certFuzzSingleDERKey(data) {
-				return nil, fmt.Errorf("%w: invalid key DER framing", errCertFuzzOracle)
+	// Some x509 parsers reject a key with trailing bytes. Recognize the
+	// first DER object before interpreting any carriage returns as SSH text.
+	remaining := cryptobyte.String(data)
+	var der cryptobyte.String
+	if remaining.ReadASN1Element(&der, asn1.SEQUENCE) {
+		for _, parse := range parsers {
+			parsed, err := parse(der)
+			if err != nil {
+				continue
+			}
+			if !remaining.Empty() {
+				return nil, asym.ErrTrailingKeyData
 			}
 			return parsed, nil
 		}
