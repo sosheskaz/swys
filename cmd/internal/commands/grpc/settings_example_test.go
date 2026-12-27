@@ -38,6 +38,9 @@ func TestGlobalFormatLeavesGRPCPayloadsAlone(t *testing.T) {
 	output, _, err = executeRootStreams(t, args...)
 	require.NoError(t, err)
 	require.True(t, json.Valid([]byte(output)), "%s", output)
+	output, _, err = executeRootStreams(t, append(args, grpcFixtureServiceName, "--list", "--template=false")...)
+	require.NoError(t, err)
+	require.JSONEq(t, `["Echo","Watch"]`, output)
 }
 
 func TestSharedRPCMessageLimit(t *testing.T) {

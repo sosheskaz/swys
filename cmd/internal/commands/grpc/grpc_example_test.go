@@ -120,7 +120,7 @@ func TestExampleGRPCBootstrapsRequestFromTemplate(t *testing.T) {
 	protoset := writeGRPCFixtureProtoset(t, set)
 	for _, source := range [][]string{{address, "--plaintext"}, {"--protoset", protoset}} {
 		args := append([]string{"grpc"}, source...)
-		template, stderr, err := executeRootStreams(t, append(args, "--template", grpcFixtureMethodName)...)
+		template, stderr, err := executeRootStreams(t, append(args, grpcFixtureMethodName, "--template")...)
 		require.NoError(t, err, "swys grpc %v --template SERVICE/METHOD: %v", source, err)
 		assert.JSONEq(t, `{"text":"","payload":"","count":"0","mode":"MODE_UNSPECIFIED","tags":[],"labels":{},"extra":{},"replyBytes":0,"delayMillis":0}`, template)
 		assert.Empty(t, stderr)

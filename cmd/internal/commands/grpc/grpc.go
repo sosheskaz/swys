@@ -68,9 +68,6 @@ const (
 type grpcOptions struct { //nolint:govet // group resolved presentation and related flag values
 	outputPresentation     textdisplay.Options
 	diagnosticPresentation textdisplay.Options
-	list                   string
-	describe               string
-	template               string
 	protoset               string
 	data                   string
 	headers                []string
@@ -189,7 +186,7 @@ func newGRPCCommand(lifecycle *commandio.Lifecycle) (*cobra.Command, *grpcOption
 	var pending *grpcPreparation
 	command := &cobra.Command{
 		Annotations: lifecycle.FlagCompletions.Annotations(),
-		Use:         "grpc [HOST:PORT] [SERVICE/METHOD]",
+		Use:         "grpc [HOST:PORT] [SERVICE/METHOD|SYMBOL]",
 		Short:       "Discover gRPC schemas and invoke unary methods",
 		Args:        cobra.MaximumNArgs(2),
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -247,9 +244,11 @@ func newGRPCCommand(lifecycle *commandio.Lifecycle) (*cobra.Command, *grpcOption
 	commandio.AddShape(command, "network")
 	commandio.AddOutputEncodingFlag(command)
 	flags := command.PersistentFlags()
-	flags.StringVar(&options.list, "list", "", "list methods in a service")
-	flags.StringVar(&options.describe, "describe", "", "describe a protobuf symbol")
-	flags.StringVar(&options.template, grpcTemplateFlagName, "", "print an editable protobuf JSON request for a unary SERVICE/METHOD")
+	rpcmode.AddFlags(flags, rpcmode.Usage{
+		List:     "list services or the methods of SERVICE",
+		Describe: "describe SYMBOL or SERVICE/METHOD",
+		Template: "print an editable protobuf JSON request for a unary SERVICE/METHOD",
+	})
 	flags.StringVar(&options.protoset, "protoset", "", "read descriptors from a FileDescriptorSet instead of reflection")
 	flags.StringVarP(&options.data, "data", "d", "", "literal protobuf JSON request")
 	flags.StringArrayVarP(&options.headers, "header", "H", nil, "request metadata (name: value); repeatable")
@@ -271,7 +270,7 @@ func newGRPCCommand(lifecycle *commandio.Lifecycle) (*cobra.Command, *grpcOption
 		completion.args = prepareGRPCCompletion(completionCmd, args, command)
 	})
 	commandio.RegisterFlagCompletion(command, commandio.FormatFlagName, func() []string {
-		if options.template != "" {
+		if grpcCompletionBool(command, rpcmode.TemplateFlagName) {
 			return []string{grpcFormatJSON}
 		}
 		return []string{grpcFormatText, grpcFormatPlain, grpcFormatJSON}
@@ -296,20 +295,27 @@ type grpcAction struct {
 	mode rpcmode.Mode
 }
 
-func grpcActionFor(cmd *cobra.Command, args []string) grpcAction {
-	action := grpcAction{Positionals: rpcmode.Args(args, rpcmode.Invoke, false)}
-	if action.HasTarget {
-		return action
+func grpcActionFor(cmd *cobra.Command, args []string) (grpcAction, error) {
+	mode, err := rpcmode.Selected(cmd.Flags(), ErrInvalidOptions)
+	if err != nil {
+		return grpcAction{}, err
 	}
-	for _, mode := range []rpcmode.Mode{rpcmode.List, rpcmode.Describe, rpcmode.Template} {
-		if cmd.Flags().Changed(mode.FlagName()) {
-			action.mode = mode
-			action.Target = cmd.Flag(mode.FlagName()).Value.String()
-			action.HasTarget = true
-			break
+	pos := rpcmode.Args(args, mode, cmd.Flags().Changed("protoset"))
+	pos.Target, err = rpcmode.Target(mode, pos.Target, pos.HasTarget, ErrInvalidOptions)
+	if err != nil {
+		// A lone discovery argument without a colon cannot be HOST:PORT.
+		// Explain the missing endpoint without changing the positional rules.
+		if pos.HasEndpoint && !pos.HasTarget && !strings.Contains(pos.Endpoint, ":") {
+			return grpcAction{}, fmt.Errorf("%w: provide HOST:PORT before the target, or --protoset for offline discovery", ErrInvalidOptions)
 		}
+		return grpcAction{}, err
 	}
-	return action
+	return grpcAction{Positionals: pos, mode: mode}, nil
+}
+
+func grpcInvokes(cmd *cobra.Command) bool {
+	action, err := grpcActionFor(cmd, cmd.Flags().Args())
+	return err == nil && action.invokes()
 }
 
 func (a grpcAction) invokes() bool { return a.mode == rpcmode.Invoke && a.HasTarget }
@@ -323,7 +329,10 @@ func (a grpcAction) selection(mode rpcmode.Mode) string {
 
 //nolint:gocognit,gocyclo,nestif // ordered state contract remains visible
 func prepareGRPC(cmd *cobra.Command, args []string, options *grpcOptions) (*grpcPreparation, error) {
-	action := grpcActionFor(cmd, args)
+	action, err := grpcActionFor(cmd, args)
+	if err != nil {
+		return nil, err
+	}
 	selector := action.Target
 	payloadStdin := action.invokes() && grpcRequestUsesStdin(cmd)
 	if err := validateGRPCOptions(cmd, action, payloadStdin, options); err != nil {
@@ -559,42 +568,23 @@ func validateGRPCOptions(cmd *cobra.Command, action grpcAction, payloadStdin boo
 	if err := validateGRPCEndpoint(cmd, action); err != nil {
 		return err
 	}
-	selector, selectorPresent := action.selection(rpcmode.Invoke), action.invokes()
-	listChanged := cmd.Flags().Changed("list")
-	describeChanged := cmd.Flags().Changed("describe")
-	templateChanged := cmd.Flags().Changed(grpcTemplateFlagName)
-	if listChanged && options.list == "" {
-		return fmt.Errorf("%w: --list must not be empty", ErrInvalidOptions)
-	}
-	if describeChanged && options.describe == "" {
-		return fmt.Errorf("%w: --describe must not be empty", ErrInvalidOptions)
-	}
-	if templateChanged && options.template == "" {
-		return fmt.Errorf("%w: --template must not be empty", ErrInvalidOptions)
-	}
-	if selectorPresent && selector == "" {
-		return fmt.Errorf("%w: method selector must not be empty", ErrInvalidOptions)
-	}
 	if cmd.Flags().Changed("protoset") && options.protoset == "" {
 		return fmt.Errorf("%w: --protoset must not be empty", ErrInvalidOptions)
 	}
-	if !action.invokes() && (cmd.Flags().Changed("data") || cmd.Flags().Changed("input")) {
+	for _, flag := range []string{"data", "input"} {
+		if action.invokes() || !cmd.Flags().Changed(flag) {
+			continue
+		}
+		if action.mode.Discovery() {
+			return fmt.Errorf("%w: --%s cannot be combined with --%s", ErrInvalidOptions, flag, action.mode.FlagName())
+		}
 		return fmt.Errorf("%w: --data and --input require a method selector", ErrInvalidOptions)
 	}
-	selectors := 0
-	for _, selected := range []bool{selectorPresent, listChanged, describeChanged, templateChanged} {
-		if selected {
-			selectors++
-		}
+	if action.invokes() && !validGRPCMethodSelector(action.Target) {
+		return fmt.Errorf("%w: method selector %q must be SERVICE/METHOD", ErrInvalidOptions, action.Target)
 	}
-	if selectors > 1 {
-		return fmt.Errorf("%w: method, --list, --describe, and --template are mutually exclusive", ErrInvalidOptions)
-	}
-	if selector != "" && !validGRPCMethodSelector(selector) {
-		return fmt.Errorf("%w: method selector %q must be SERVICE/METHOD", ErrInvalidOptions, selector)
-	}
-	if options.template != "" && !validGRPCMethodSelector(options.template) {
-		return fmt.Errorf("%w: --template %q must be SERVICE/METHOD", ErrInvalidOptions, options.template)
+	if action.mode == rpcmode.Template && !validGRPCMethodSelector(action.Target) {
+		return fmt.Errorf("%w: --template %q must be SERVICE/METHOD", ErrInvalidOptions, action.Target)
 	}
 	if options.timeout < 0 {
 		return fmt.Errorf("%w: --timeout cannot be negative", ErrInvalidOptions)
@@ -608,7 +598,7 @@ func validateGRPCOptions(cmd *cobra.Command, action grpcAction, payloadStdin boo
 	if options.format != "" && options.format != grpcFormatText && options.format != grpcFormatPlain && options.format != grpcFormatJSON {
 		return fmt.Errorf("%w: --format must be text, plain, or json", ErrInvalidOptions)
 	}
-	if templateChanged && options.format != "" && options.format != grpcFormatJSON {
+	if action.mode == rpcmode.Template && options.format != "" && options.format != grpcFormatJSON {
 		return fmt.Errorf("%w: --template emits protobuf JSON; --format must be json", ErrInvalidOptions)
 	}
 	outputEncoding, err := cmd.Flags().GetString(commandio.EncodingFlagName)
@@ -799,9 +789,7 @@ func grpcTransportCredentials(cmd *cobra.Command, endpoint string, options *grpc
 }
 
 func grpcUsesStdin(cmd *cobra.Command) bool {
-	args := cmd.Flags().Args()
-	action := grpcActionFor(cmd, args)
-	invokes := action.invokes() && action.Target != ""
+	invokes := grpcInvokes(cmd)
 	dials := invokes || !cmd.Flags().Changed("protoset")
 	return auth.UsesStdin(cmd.Flags()) || dials && tlsconfig.UsesStdin(cmd) ||
 		invokes && grpcRequestUsesStdin(cmd)
@@ -1214,8 +1202,6 @@ func grpcInvokeFailure(ctx context.Context, err error, details *grpcCallDetails)
 	return grpcStatusError("invoke gRPC method", grpcContextFailure(ctx, err, details))
 }
 
-// Reflection implementations return serialized FileDescriptorProto values.
-// The v1 request is attempted first and alpha is used only for Unimplemented.
 func (a grpcAction) symbol() string {
 	if a.mode == rpcmode.Invoke || a.mode == rpcmode.Template {
 		symbol, _, _ := strings.Cut(a.Target, "/")
@@ -1224,6 +1210,8 @@ func (a grpcAction) symbol() string {
 	return a.Target
 }
 
+// Reflection implementations return serialized FileDescriptorProto values.
+// The v1 request is attempted first and alpha is used only for Unimplemented.
 func reflectGRPCSchema(ctx context.Context, conn *grpc.ClientConn, symbol string) (*grpcSchema, grpcCallDetails, error) {
 	set, services, details, err := reflectGRPCV1(ctx, conn, symbol)
 	if status.Code(err) == codes.Unimplemented {

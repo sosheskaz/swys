@@ -393,8 +393,8 @@ func TestGRPCCompletionFiltersContextualFlags(t *testing.T) {
 			unwanted: []string{"--list", "--describe", "--data", "--input"},
 		},
 		{
-			name: "method selects invocation", args: []string{grpcFixtureMethodName},
-			want: []string{"--data", "--input"}, unwanted: []string{"--list", "--describe", "--template"},
+			name: "method allows description and template", args: []string{grpcFixtureMethodName},
+			want: []string{"--data", "--input", "--describe", "--template"}, unwanted: []string{"--list"},
 		},
 		{
 			name: "empty data still selects body", args: []string{"--data", ""},
@@ -527,8 +527,8 @@ func TestGRPCProtosetCompletionFollowsExecutionValidation(t *testing.T) {
 		{name: "output mode without an output file", args: []string{"--mode", "0600", "--list", ""}},
 		{name: "credential file over its size limit", args: []string{"--auth-bearer-file", oversizedToken, "--list", ""}},
 		{
-			name: "inline value after a dash-led literal",
-			args: []string{"--auth-bearer", "-v", "--list="},
+			name: "explicit boolean after a dash-led literal",
+			args: []string{"--auth-bearer", "-v", "--list=true", ""},
 			want: []string{grpcFixtureServiceName},
 		},
 		// Protoset discovery never dials, so execution does not read the CA.
@@ -617,4 +617,10 @@ func TestGRPCCompletionPreservesReusedRootReferenceHelp(t *testing.T) {
 	reusedHelp, _, err := executeRootCommandStreams(t, root, helpArgs...)
 	require.NoError(t, err)
 	assert.Equal(t, freshHelp, reusedHelp, "completion must preserve ordinary reference help")
+}
+
+func TestGRPCListBooleanCompletion(t *testing.T) {
+	t.Parallel()
+	values, _ := completeGRPCCommand(t, "127.0.0.1:0", "--max-message-size", "0", "--list=")
+	assert.ElementsMatch(t, []string{"true", "false"}, values)
 }

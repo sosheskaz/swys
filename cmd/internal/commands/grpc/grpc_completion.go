@@ -20,6 +20,7 @@ import (
 	"github.com/sosheskaz/swys/cmd/internal/cli/commandio"
 	"github.com/sosheskaz/swys/cmd/internal/cli/flagcompletion"
 	"github.com/sosheskaz/swys/cmd/internal/cli/presentation"
+	"github.com/sosheskaz/swys/cmd/internal/cli/rpcmode"
 	"github.com/sosheskaz/swys/cmd/internal/cli/tlsconfig"
 	"github.com/sosheskaz/swys/internal/protoschema"
 	"github.com/sosheskaz/swys/internal/textdisplay"
@@ -31,9 +32,6 @@ const (
 	grpcDataCompletionLimit = 2 << 10
 	grpcPlaintextFlagName   = "plaintext"
 	grpcInsecureFlagName    = tlsconfig.InsecureFlagName
-	grpcListFlagName        = "list"
-	grpcDescribeFlagName    = "describe"
-	grpcTemplateFlagName    = "template"
 	grpcDataFlagName        = "data"
 	grpcInputFlagName       = "input"
 )
@@ -44,7 +42,6 @@ const (
 	grpcCompleteSelector grpcCompletionKind = iota
 	grpcCompleteService
 	grpcCompleteSymbol
-	grpcCompleteTemplate
 )
 
 func grpcTLSCompletionApplicable(cmd *cobra.Command, _ []string) bool {
@@ -85,29 +82,21 @@ func registerGRPCCompletion(command *cobra.Command, options *grpcOptions, line *
 
 func registerGRPCSelectionCompletion(command *cobra.Command, options *grpcOptions, line *grpcCompletionLine) {
 	command.ValidArgsFunction = func(cmd *cobra.Command, args []string, prefix string) ([]string, cobra.ShellCompDirective) {
-		if len(args) != 1 || !grpcSelectionCompletionAllowed(cmd, args, grpcCompleteSelector) {
+		mode, err := rpcmode.Selected(cmd.Flags(), ErrInvalidOptions)
+		offline := len(args) == 0 && mode.Discovery() && cmd.Flags().Changed("protoset")
+		if err != nil || (!offline && len(args) != 1) {
 			return nil, cobra.ShellCompDirectiveNoFileComp
 		}
-		return completeGRPC(cmd, args, prefix, options, grpcCompleteSelector, line, "")
-	}
-	for name, kind := range map[string]grpcCompletionKind{
-		grpcListFlagName:     grpcCompleteService,
-		grpcDescribeFlagName: grpcCompleteSymbol,
-		grpcTemplateFlagName: grpcCompleteTemplate,
-	} {
-		completionKind, flagName := kind, name
-		mustRegisterGRPCCompletion(command, name, func(cmd *cobra.Command, args []string, prefix string) ([]string, cobra.ShellCompDirective) {
-			offline := len(args) == 0 && cmd.Flags().Changed("protoset")
-			if (!offline && len(args) != 1) || !grpcSelectionCompletionAllowed(cmd, args, completionKind) {
-				return nil, cobra.ShellCompDirectiveNoFileComp
-			}
-			candidates := completionKind
-			if candidates == grpcCompleteTemplate {
-				// A template names the same unary SERVICE/METHOD as an invocation selector.
-				candidates = grpcCompleteSelector
-			}
-			return completeGRPC(cmd, args, prefix, options, candidates, line, flagName)
-		})
+		var kind grpcCompletionKind
+		switch mode {
+		case rpcmode.Invoke, rpcmode.Template:
+			kind = grpcCompleteSelector
+		case rpcmode.List:
+			kind = grpcCompleteService
+		case rpcmode.Describe:
+			kind = grpcCompleteSymbol
+		}
+		return completeGRPC(cmd, cmd.Flags().Arg(0), prefix, options, kind, line)
 	}
 }
 
@@ -149,17 +138,17 @@ func prepareGRPCCompletion(completionCmd *cobra.Command, args []string, command 
 }
 
 func hideGRPCSelectionFlags(command, probe *cobra.Command) {
-	for name, kind := range map[string]grpcCompletionKind{
-		grpcListFlagName:     grpcCompleteService,
-		grpcDescribeFlagName: grpcCompleteSymbol,
-		grpcTemplateFlagName: grpcCompleteTemplate,
-	} {
-		if !grpcSelectionCompletionAllowed(probe, probe.Flags().Args(), kind) {
+	flags := probe.Flags()
+	for _, name := range rpcmode.HiddenForCompletion(flags, flags.Arg(1)) {
+		command.Flag(name).Hidden = true
+	}
+	if flags.Changed(grpcDataFlagName) || flags.Changed(grpcInputFlagName) {
+		for _, name := range []string{rpcmode.ListFlagName, rpcmode.DescribeFlagName, rpcmode.TemplateFlagName} {
 			command.Flag(name).Hidden = true
 		}
 	}
-	discovery := probe.Flags().Changed(grpcListFlagName) || probe.Flags().Changed(grpcDescribeFlagName) ||
-		probe.Flags().Changed(grpcTemplateFlagName)
+	mode, err := rpcmode.Selected(flags, ErrInvalidOptions)
+	discovery := err != nil || mode.Discovery()
 	command.Flag(grpcDataFlagName).Hidden = discovery || probe.Flags().Changed(grpcInputFlagName)
 	command.Flag(grpcInputFlagName).Hidden = discovery || probe.Flags().Changed(grpcDataFlagName)
 }
@@ -204,7 +193,10 @@ func (line *grpcCompletionLine) validate(ctx context.Context, definitions *pflag
 	if err != nil {
 		return err
 	}
-	action := grpcActionFor(probe, args)
+	action, err := grpcActionFor(probe, args)
+	if err != nil {
+		return err
+	}
 	payloadStdin := action.invokes() && !probe.Flags().Changed(grpcDataFlagName) &&
 		probe.Flags().Changed(grpcInputFlagName) && grpcCompletionString(probe, grpcInputFlagName) == "-"
 	if err := validateGRPCOptions(probe, action, payloadStdin, options); err != nil {
@@ -241,8 +233,16 @@ func (line *grpcCompletionLine) probe(flag string, definitions *pflag.FlagSet) (
 	}
 	args := probe.Flags().Args()
 	if flag == "" {
-		args = append(args, grpcCompletionPlaceholder(flag))
-	} else if err := probe.Flags().Set(flag, grpcCompletionPlaceholder(flag)); err != nil {
+		mode, err := rpcmode.Selected(probe.Flags(), ErrInvalidOptions)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		if mode == rpcmode.List || mode == rpcmode.Describe {
+			args = append(args, "a.B")
+		} else {
+			args = append(args, "a.B/C")
+		}
+	} else if err := probe.Flags().Set(flag, "{}"); err != nil {
 		return nil, nil, nil, fmt.Errorf("set completed --%s: %w", flag, err)
 	}
 	if err := probe.ValidateArgs(args); err != nil {
@@ -326,17 +326,6 @@ func parseGRPCCompletionLine(args []string) (*cobra.Command, *grpcOptions, error
 	return probe, options, nil
 }
 
-func grpcCompletionPlaceholder(flag string) string {
-	switch flag {
-	case grpcListFlagName, grpcDescribeFlagName:
-		return "a.B"
-	case grpcDataFlagName:
-		return "{}"
-	default:
-		return "a.B/C"
-	}
-}
-
 // grpcCompletionInputsUsable checks inputs execution reads before connecting
 // without opening them: the stats of credential files and of TLS files whenever
 // execution dials, then the invocation's request. Stdin selections are left to
@@ -405,25 +394,6 @@ func regularGRPCCompletionFile(path string) (os.FileInfo, error) {
 	return info, nil
 }
 
-func grpcSelectionCompletionAllowed(command *cobra.Command, args []string, kind grpcCompletionKind) bool {
-	list := command.Flags().Changed(grpcListFlagName)
-	describe := command.Flags().Changed(grpcDescribeFlagName)
-	template := command.Flags().Changed(grpcTemplateFlagName)
-	discovery := len(args) < 2 && !command.Flags().Changed(grpcDataFlagName) && !command.Flags().Changed(grpcInputFlagName)
-	switch kind {
-	case grpcCompleteSelector:
-		return !list && !describe && !template
-	case grpcCompleteService:
-		return discovery && !describe && !template
-	case grpcCompleteSymbol:
-		return discovery && !list && !template
-	case grpcCompleteTemplate:
-		return discovery && !list && !describe
-	default:
-		return false
-	}
-}
-
 func grpcCompletionBool(command *cobra.Command, name string) bool {
 	value, err := command.Flags().GetBool(name)
 	return err == nil && value
@@ -466,12 +436,10 @@ func grpcCompletionHasTLSIdentity(command *cobra.Command) bool {
 
 func completeGRPC(
 	command *cobra.Command,
-	args []string,
-	prefix string,
+	endpoint, prefix string,
 	options *grpcOptions,
 	kind grpcCompletionKind,
 	line *grpcCompletionLine,
-	flag string,
 ) ([]string, cobra.ShellCompDirective) {
 	directive := cobra.ShellCompDirectiveNoFileComp
 	if kind == grpcCompleteSelector && !strings.Contains(prefix, "/") {
@@ -483,7 +451,7 @@ func completeGRPC(
 
 	ctx, cancel := context.WithTimeout(command.Context(), grpcCompletionTimeout)
 	defer cancel()
-	schema, connection, reflectionCtx := grpcCompletionSchema(ctx, command, grpcActionFor(command, args).Endpoint, options, line, flag)
+	schema, connection, reflectionCtx := grpcCompletionSchema(ctx, command, endpoint, options, line, "")
 	if connection != nil {
 		defer connection.Close() //nolint:errcheck // completion result is already collected
 	}
@@ -504,7 +472,7 @@ func completeGRPC(
 
 func grpcDataCompletionApplicable(command *cobra.Command, args []string) bool {
 	return len(args) == 2 && validGRPCMethodSelector(args[1]) && !command.Flags().Changed(grpcInputFlagName) &&
-		grpcSelectionCompletionAllowed(command, args, grpcCompleteSelector) &&
+		grpcInvokes(command) &&
 		!tlsconfig.UsesStdin(command) && !auth.UsesStdin(command.Flags())
 }
 
@@ -524,7 +492,8 @@ func completeGRPCData(command *cobra.Command, args []string, prefix string, opti
 	}
 	if connection != nil {
 		var err error
-		if schema, _, err = reflectGRPCSchema(reflectionCtx, connection, grpcActionFor(command, args).symbol()); err != nil {
+		service, _, _ := strings.Cut(args[1], "/")
+		if schema, _, err = reflectGRPCSchema(reflectionCtx, connection, service); err != nil {
 			return nil
 		}
 	}
@@ -612,7 +581,7 @@ func grpcCompletionService(services []string, prefix string, kind grpcCompletion
 		separator = "/"
 	case grpcCompleteSymbol:
 		separator = "."
-	case grpcCompleteService, grpcCompleteTemplate:
+	case grpcCompleteService:
 		return ""
 	}
 	for _, service := range services {
