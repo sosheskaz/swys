@@ -81,9 +81,45 @@ swys cert connect example.com:443 --select fullchain -f text
 swys cert connect example.com:443 --select root -f json
 ```
 
-JSON always contains a **certificates** array, with complete **pem** strings, certificate metadata, and **source** values identifying peer-supplied material or a certificate obtained from a verified chain. The top-level **verification** object describes the original leaf, regardless of which certificates were selected. Its **chains** contain leaf-to-anchor SHA-256 fingerprints. Raw C1 and bidirectional formatting controls in JSON strings, such as peer certificate names, are written as \u escapes; decoding the JSON yields the original values. **--encoding** wraps the entire formatted output, including JSON when selected.
+For JSON reports over TCP or QUIC, use a server that offers TLS and HTTP/3
+on port 443.
 
-Inspection retrieves certificates even when verification fails. Successful export is **not** proof that the endpoint or exported CA is trusted; read the separate verification result. SwYS does not install trust anchors. PEM export succeeds with a diagnostic when extraction succeeds but verification fails. Retrieval, selection, and formatting failures leave an existing output file untouched.
+```sh
+swys cert connect example.com:443 -f json
+swys cert connect example.com:443 --quic -f json -o peer.json
+```
+
+Each report includes the requested **endpoint**, the **transport** (tcp or
+quic), the effective **selection**, and a **certificates** array. When
+**complete** is true, the array contains complete **pem** strings, certificate
+metadata, and **source** values identifying peer-supplied material or a
+certificate obtained from a verified chain.
+
+Retrieval can succeed even when **verification.verified** is false. The
+**verification** object describes the original leaf regardless of selection.
+Its **chains** contain leaf-to-anchor SHA-256 fingerprints. SwYS does not
+install trust anchors. PEM export succeeds with a diagnostic when extraction
+succeeds but verification fails.
+
+To see failure reports, choose a local port with no TCP or UDP listener.
+
+```sh
+swys cert connect 127.0.0.1:8443 -f json
+swys cert connect 127.0.0.1:8443 --quic -c 2s -f json -o peer.json
+```
+
+If resolution, connection, or certificate retrieval fails, **complete** is
+false, **error** describes the failure, **certificates** is empty, and
+**verification** is absent. SwYS writes this report to stdout even with
+**--output**, leaving the file untouched or absent. It also prints a
+diagnostic to stderr and exits with a nonzero status. Invalid arguments,
+selection errors, and formatting failures produce no connection report and
+leave an existing output file untouched.
+
+**--encoding** wraps the entire report, including its final newline. Raw C1
+and bidirectional formatting controls in JSON strings, such as peer
+certificate names, are written as \u escapes. Decoding the JSON yields the
+original values.
 
 ## Verify against a private CA
 

@@ -36,15 +36,11 @@ func TestExampleConnectExtractsPEMFromJSON(t *testing.T) {
 	output, diagnostics, err := executeRootStreams(t, "cert", "connect", server.Listener.Addr().String(), "-f", "json")
 	require.NoError(t, err)
 	var report struct {
+		Selection    string `json:"selection"`
 		Certificates []struct {
 			PEM    string `json:"pem"`
 			Source string `json:"source"`
 		} `json:"certificates"`
-		Selection    string `json:"selection"`
-		Verification struct {
-			Error    string `json:"error"`
-			Verified bool   `json:"verified"`
-		} `json:"verification"`
 	}
 
 	require.NoError(t, json.Unmarshal([]byte(output), &report))
@@ -55,7 +51,8 @@ func TestExampleConnectExtractsPEMFromJSON(t *testing.T) {
 	assert.Equal(t, server.TLS.Certificates[0].Certificate[0], block.Bytes)
 	assert.Empty(t, rest)
 	assert.Equal(t, "peer", report.Certificates[0].Source)
-	assert.False(t, report.Verification.Verified)
-	assert.NotEmpty(t, report.Verification.Error)
+	verification := decodeConnectVerification(t, output, server.Listener.Addr().String(), "tcp")
+	assert.False(t, verification.Verified)
+	assert.NotEmpty(t, verification.Error)
 	assert.Empty(t, diagnostics)
 }

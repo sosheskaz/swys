@@ -131,10 +131,11 @@ func (f *JSONFormatter) FormatReport(report *CertificateReport, w io.Writer) err
 		})
 	}
 	value := struct { //nolint:govet // Field order preserves the existing JSON envelope.
+		*CertificateConnection
 		Selection    string                   `json:"selection"`
 		Certificates []reportCertificateJSON  `json:"certificates"`
 		Verification *CertificateVerification `json:"verification,omitempty"`
-	}{report.Selection, certificates, report.Verification}
+	}{report.Connection, report.Selection, certificates, report.Verification}
 	var output bytes.Buffer
 	encoder := json.NewEncoder(&output)
 	if f.Indent {

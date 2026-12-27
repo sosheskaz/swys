@@ -24,7 +24,7 @@ func TestExampleConnectChoosesServerName(t *testing.T) {
 	output, _, err := executeRootStreams(t, "cert", "connect", endpoint, "--servername", "localhost", "--ca", identity.CACert, "-f", "json")
 	require.NoError(t, err)
 	assert.Equal(t, certificateFileDER(t, identity.ServerCert), connectLeafDER(t, output))
-	verification := decodeConnectVerification(t, output)
+	verification := decodeConnectVerification(t, output, endpoint, "tcp")
 	assert.True(t, verification.Verified, "the leaf is verified against --servername: %s", verification.Error)
 
 	output, _, err = executeRootStreams(t, "cert", "connect", endpoint, "--ca", identity.CACert, "-f", "json")
@@ -39,7 +39,7 @@ func TestExampleConnectVerifiesWithPrivateCA(t *testing.T) {
 
 	output, diagnostics, err := executeRootStreams(t, "cert", "connect", endpoint, "--ca", identity.CACert, "-f", "json")
 	require.NoError(t, err)
-	verification := decodeConnectVerification(t, output)
+	verification := decodeConnectVerification(t, output, endpoint, "tcp")
 	assert.True(t, verification.Verified, "verification error: %s", verification.Error)
 	assert.Empty(t, diagnostics)
 
@@ -90,7 +90,7 @@ func TestExampleConnectInspectsQUICCertificate(t *testing.T) {
 		"--resolve", endpoint+":127.0.0.1", "--ca", identity.CACert, "-f", "json")
 	require.NoError(t, err)
 	assert.Equal(t, certificateFileDER(t, identity.ServerCert), connectLeafDER(t, output))
-	assert.True(t, decodeConnectVerification(t, output).Verified)
+	assert.True(t, decodeConnectVerification(t, output, endpoint, "quic").Verified)
 	require.Len(t, serverNames, 1)
 	assert.Equal(t, "service.test", <-serverNames)
 }
@@ -107,7 +107,7 @@ func TestExampleConnectPresentsClientCertificate(t *testing.T) {
 		"--cert", identity.ClientCert, "--key", identity.ClientKey, "--ca", identity.CACert, "-f", "json")
 	require.NoError(t, err)
 	assert.Equal(t, certificateFileDER(t, identity.ServerCert), connectLeafDER(t, output))
-	verification := decodeConnectVerification(t, output)
+	verification := decodeConnectVerification(t, output, endpoint, "tcp")
 	assert.True(t, verification.Verified, "verification error: %s", verification.Error)
 }
 
@@ -123,7 +123,7 @@ func TestExampleConnectResolvesEndpointAddress(t *testing.T) {
 	output, _, err := executeRootStreams(t, "cert", "connect", endpoint, "--resolve", endpoint+":127.0.0.1", "--ca", identity.CACert, "-f", "json")
 	require.NoError(t, err)
 	assert.Equal(t, certificateFileDER(t, identity.ServerCert), connectLeafDER(t, output))
-	verification := decodeConnectVerification(t, output)
+	verification := decodeConnectVerification(t, output, endpoint, "tcp")
 	assert.True(t, verification.Verified, "verification error: %s", verification.Error)
 }
 
@@ -132,13 +132,22 @@ type connectVerification struct {
 	Verified bool   `json:"verified"`
 }
 
-func decodeConnectVerification(t *testing.T, output string) connectVerification {
+func decodeConnectVerification(t *testing.T, output, endpoint, transport string) connectVerification {
 	t.Helper()
 	var report struct {
-		Verification connectVerification `json:"verification"`
+		Verification *connectVerification `json:"verification"`
+		Endpoint     string               `json:"endpoint"`
+		Transport    string               `json:"transport"`
+		Error        json.RawMessage      `json:"error"`
+		Complete     bool                 `json:"complete"`
 	}
 	require.NoError(t, json.Unmarshal([]byte(output), &report))
-	return report.Verification
+	assert.Equal(t, endpoint, report.Endpoint)
+	assert.Equal(t, transport, report.Transport)
+	assert.True(t, report.Complete)
+	assert.Nil(t, report.Error)
+	require.NotNil(t, report.Verification)
+	return *report.Verification
 }
 
 func connectLeafDER(t *testing.T, output string) []byte {

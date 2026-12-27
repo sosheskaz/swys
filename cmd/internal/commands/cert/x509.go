@@ -187,5 +187,5 @@ func prepareInspectedCertificates(cmd *cobra.Command, input io.Reader) ([]byte, 
 	if err != nil {
 		return nil, err
 	}
-	return prepareInspection(cmd, certs, nil, "input")
+	return prepareInspection(cmd, certs, nil, "input", nil)
 }

@@ -104,6 +104,33 @@ func TestFinalDiagnosticKeepsKeyParserErrorsOnSeparateLines(t *testing.T) {
 	assert.Equal(t, "swys: "+err.Error()+"\n", diagnostic.String())
 }
 
+func TestCertConnectJSONKeepsFinalDiagnostic(t *testing.T) {
+	t.Parallel()
+	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	endpoint := listener.Addr().String()
+	require.NoError(t, listener.Close())
+
+	root := NewCommandWithoutConfig()
+	root.SetContext(t.Context())
+	var stdout, diagnostic bytes.Buffer
+	root.SetOut(&stdout)
+	root.SetErr(&diagnostic)
+	root.SetArgs([]string{"cert", "connect", endpoint, "--format", "json"})
+	err = executeCommandWithDiagnostics(root)
+	require.ErrorContains(t, err, "dial TCP endpoint")
+	var report struct {
+		Endpoint  string `json:"endpoint"`
+		Transport string `json:"transport"`
+		Error     string `json:"error"`
+	}
+	require.NoError(t, json.Unmarshal(stdout.Bytes(), &report))
+	assert.Equal(t, endpoint, report.Endpoint)
+	assert.Equal(t, "tcp", report.Transport)
+	require.EqualError(t, err, "execute command: "+report.Error)
+	assert.Equal(t, "swys: "+err.Error()+"\n", diagnostic.String())
+}
+
 var errTestCommandFailed = errors.New("command failed")
 
 func TestAESMalformedLiteralKeyProtectsDiagnosticsAndIO(t *testing.T) {

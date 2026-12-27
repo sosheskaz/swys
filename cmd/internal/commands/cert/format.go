@@ -65,7 +65,9 @@ func certFormatterFromCommand(cmd *cobra.Command) (asym.CertFormatter, error) {
 
 type inspectionResultKey struct{}
 
-func prepareInspection(cmd *cobra.Command, certs []*x509.Certificate, options *x509.VerifyOptions, source string) ([]byte, error) {
+func prepareInspection(
+	cmd *cobra.Command, certs []*x509.Certificate, options *x509.VerifyOptions, source string, connection *asym.CertificateConnection,
+) ([]byte, error) {
 	formatter, err := certFormatterFromCommand(cmd)
 	if err != nil {
 		return nil, err
@@ -78,6 +80,7 @@ func prepareInspection(cmd *cobra.Command, certs []*x509.Certificate, options *x
 	if err != nil {
 		return nil, err
 	}
+	report.Connection = connection
 	var output bytes.Buffer
 	if err := formatter.FormatReport(report, &output); err != nil {
 		return nil, err

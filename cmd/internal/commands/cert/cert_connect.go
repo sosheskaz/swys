@@ -1,9 +1,11 @@
 package cert
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -15,6 +17,7 @@ import (
 
 	"github.com/sosheskaz/swys/cmd/internal/cli/certinput"
 	"github.com/sosheskaz/swys/cmd/internal/cli/commandio"
+	"github.com/sosheskaz/swys/cmd/internal/cli/encoding"
 	"github.com/sosheskaz/swys/cmd/internal/cli/settings"
 	"github.com/sosheskaz/swys/cmd/internal/cli/tlsconfig"
 	"github.com/sosheskaz/swys/internal/asym"
@@ -312,14 +315,58 @@ func prepareConnectedCertificates(cmd *cobra.Command, _ io.Reader) ([]byte, erro
 	// Preparation precedes RunE, so its connection needs its own setup deadline.
 	ctx, cancel := commandio.NetworkSetupContext(cmd.Context(), timeout)
 	defer cancel()
+	connection := &asym.CertificateConnection{Endpoint: address, Transport: "tcp"}
+	if handshake.quic {
+		connection.Transport = "quic"
+	}
 	certs, err := handshake.peerCertificates(ctx, address, resolver)
+	if err == nil && len(certs) == 0 {
+		err = errNoPeerCertificates
+	}
 	if err != nil {
-		return nil, err
+		connection.Error = err.Error()
+		return nil, errors.Join(err, writeConnectionFailure(cmd, connection))
 	}
-	if len(certs) == 0 {
-		return nil, errNoPeerCertificates
+	connection.Complete = true
+	return prepareInspection(cmd, certs, options, "peer", connection)
+}
+
+// Preparation still owns the original stdout. A failed retrieval must never
+// open the requested file, even when it produces a JSON report.
+func writeConnectionFailure(cmd *cobra.Command, connection *asym.CertificateConnection) error {
+	formatter, err := certFormatterFromCommand(cmd)
+	if err != nil {
+		return err
 	}
-	return prepareInspection(cmd, certs, options, "peer")
+	if _, ok := formatter.(*asym.JSONFormatter); !ok {
+		return nil
+	}
+	selection, err := cmd.Flags().GetString("select")
+	if err != nil {
+		return fmt.Errorf("read selection flag: %w", err)
+	}
+	var output bytes.Buffer
+	if err := formatter.FormatReport(&asym.CertificateReport{Connection: connection, Selection: selection}, &output); err != nil {
+		return err
+	}
+	name, err := cmd.Flags().GetString(commandio.EncodingFlagName)
+	if err != nil {
+		return fmt.Errorf("read encoding flag: %w", err)
+	}
+	encode, err := encoding.GetOutputEncoder(name)
+	if err != nil {
+		return err
+	}
+	// Detect short writes beneath encoders that only check the returned error.
+	writer, closer := encode(io.MultiWriter(cmd.OutOrStdout()))
+	_, writeErr := output.WriteTo(writer)
+	if closer != nil {
+		writeErr = errors.Join(writeErr, closer.Close())
+	}
+	if writeErr != nil {
+		return fmt.Errorf("write certificate connection report: %w", writeErr)
+	}
+	return nil
 }
 
 func (h *connectHandshake) peerCertificates(ctx context.Context, address string, resolver netconn.Resolver) ([]*x509.Certificate, error) {
