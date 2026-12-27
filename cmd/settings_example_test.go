@@ -129,27 +129,27 @@ func TestExampleConfigurableFlagHelp(t *testing.T) {
 
 	http := run("rest")
 	require.Contains(t, http, "Config: http.connect-timeout (inherits network.connect-timeout)")
-	require.Contains(t, http, "SWYS_HTTP_CONNECT_TIMEOUT (inherits SWYS_NETWORK_CONNECT_TIMEOUT)")
 	require.Contains(t, http, "swys config get KEY --explain")
 	require.Contains(t, http, "swys config set KEY VALUE")
-	require.Regexp(t, `--timeout duration[^\n]*\n +Config: http\.timeout \(inherits network\.timeout\)\n`+
-		` +Env: +SWYS_HTTP_TIMEOUT \(inherits SWYS_NETWORK_TIMEOUT\)`, http)
-	require.Regexp(t, `--http string[^\n]*\(default "auto"\)\n +Config: http\.http \(inherits network\.http\)\n`+
-		` +Env: +SWYS_HTTP_HTTP \(inherits SWYS_NETWORK_HTTP\)`, http)
+	require.Regexp(t, `--timeout duration[^\n]*\n +Config: http\.timeout \(inherits network\.timeout\)\n +-`, http)
+	require.Regexp(t, `--http string[^\n]*\(default "auto"\)\n +Config: http\.http \(inherits network\.http\)\n +-`, http)
 	require.Contains(t, http, "Config: global.style")
-	require.Contains(t, http, "SWYS_GLOBAL_STYLE")
+	// Environment names are derived from keys, so help states the rule once.
+	require.NotContains(t, http, "Env:")
+	require.Contains(t, http, "environment override named SWYS_ plus the key in capitals,\nwith . and - as _, such as SWYS_HTTP_CA_ENCODING.\n")
 	require.NotContains(t, http, "invalid-ambient-duration")
-	require.NotContains(t, http, "SWYS_HTTP_INSECURE")
-	require.NotContains(t, http, "SWYS_REST_")
+	require.NotContains(t, http, "Config: http.insecure")
+	require.NotContains(t, http, "Config: rest.")
 
 	aes := run("aes", "encrypt")
 	require.Contains(t, aes, "Config: aes.encrypt.chunk-size")
-	require.Contains(t, aes, "SWYS_AES_ENCRYPT_CHUNK_SIZE")
-	require.NotContains(t, aes, "SWYS_AES_ENCRYPT_KDF_")
-	require.NotContains(t, aes, "SWYS_AES_ENCRYPT_PASSWORD")
-	require.Contains(t, run("hash", "sha256"), "SWYS_HASH_SHA256_ENCODING (inherits SWYS_GLOBAL_ENCODING)")
-	require.Regexp(t, `--lock[^\n]*\(default true\)\n +Config: config\.edit\.lock\n +Env: +SWYS_CONFIG_EDIT_LOCK`, run("config", "edit"))
-	require.NotContains(t, run("config", "list"), "SWYS_CONFIG_LIST_FORMAT")
+	require.Contains(t, aes, "such as SWYS_AES_ENCRYPT_CHUNK_SIZE.\n")
+	require.NotContains(t, aes, "Config: aes.encrypt.kdf-")
+	require.NotContains(t, aes, "Config: aes.encrypt.password")
+	require.Contains(t, run("hash", "sha256"), "Config: hash.sha256.encoding (inherits global.encoding)")
+	require.Regexp(t, `--lock[^\n]*\(default true\)\n +Config: config\.edit\.lock\n`, run("config", "edit"))
+	require.NotContains(t, run("config", "list"), "Config: config.list.format")
+	require.Contains(t, run(), "such as SWYS_GLOBAL_STYLE.\n")
 }
 
 func TestExampleHTTP3HintScope(t *testing.T) {

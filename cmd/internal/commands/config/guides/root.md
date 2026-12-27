@@ -6,9 +6,11 @@ to discover the keys. Use **config list --overrides** to see just the keys
 set in the file or environment. No file is required for normal use.
 
 If you know the flag, start with the command's **--help**. For example,
-find **--connect-timeout** in **swys http --help**. The **Config** and **Env**
-lines show the key and variable for that flag, including any shared defaults.
-Use **swys config get http.connect-timeout --explain** to see which value wins.
+find **--connect-timeout** in **swys http --help**. Its **Config** line shows
+the key for that flag, including any shared default. The help footer explains
+how each key names its environment variable. Use
+**swys config get http.connect-timeout --explain** to see the variable and
+which value wins.
 
 ## Set a shared timeout and an exception
 

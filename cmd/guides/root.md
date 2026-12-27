@@ -19,8 +19,9 @@ Human reports default to **--format text**. **--format plain** uses the same rea
 ## Check your defaults
 
 Run **swys http --help** and find **--connect-timeout**. Under the built-in
-default, **Config** names the TOML key and **Env** names the environment
-variable. Check the effective value and learn how to change it.
+default, **Config** names the TOML key. The help footer explains how each key
+names its environment variable. Check the effective value and learn how to
+change it.
 
 ```sh
 swys config path

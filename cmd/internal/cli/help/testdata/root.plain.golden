@@ -18,7 +18,7 @@ Start with the task
 
 Check your defaults
 
-Run swys http --help and find --connect-timeout. Under the built-in default, Config names the TOML key and Env names the environment variable. Check the effective value and learn how to change it.
+Run swys http --help and find --connect-timeout. Under the built-in default, Config names the TOML key. The help footer explains how each key names its environment variable. Check the effective value and learn how to change it.
 
   swys config path
   swys config get http.connect-timeout --explain
