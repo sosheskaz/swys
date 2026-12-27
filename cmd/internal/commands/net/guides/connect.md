@@ -91,6 +91,14 @@ reach input EOF. Both ends must agree on an ALPN name. The default is
 TLS setting **net.connect.alpn** does not apply. SwYS adds no framing and
 never falls back to TCP.
 
+**--quic-initial-packet-size** sets the first UDP payload size (1200 to
+1452 bytes). The default of 1200 leaves room for IP and UDP headers on
+constrained IPv4 and IPv6 paths. A larger starting size can prevent the
+handshake. Path MTU discovery can increase the size later. The experimental
+**net.connect.quic-initial-packet-size** setting overrides
+**network.quic-initial-packet-size** only with **--quic**. Neither setting
+changes **net listen**.
+
 The flags and behavior of this experimental stream mode may change
 incompatibly between releases.
 

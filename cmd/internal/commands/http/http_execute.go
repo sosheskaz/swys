@@ -65,7 +65,8 @@ func closeHTTPBodyOnCancellation(ctx context.Context, body io.Closer) func() err
 
 func newHTTPRoutes(options *httpOptions, prepared *httpPreparedRequest) (*httpclient.Transport, error) {
 	opts := httpclient.Options{
-		Mode: options.httpVersion, TLSConfig: prepared.tlsConfig, Resolver: prepared.resolver, Timeout: options.timeout,
+		QUICInitialPacketSize: options.quicInitialPacketSize,
+		Mode:                  options.httpVersion, TLSConfig: prepared.tlsConfig, Resolver: prepared.resolver, Timeout: options.timeout,
 		// An explicitly empty field opts out, while transports otherwise treat it as absent.
 		DisableCompression: len(prepared.request.Header.Values("Accept-Encoding")) != 0,
 	}

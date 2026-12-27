@@ -17,6 +17,7 @@ import (
 	"github.com/sosheskaz/swys/cmd/internal/cli/commandio"
 	"github.com/sosheskaz/swys/cmd/internal/cli/help"
 	"github.com/sosheskaz/swys/cmd/internal/cli/presentation"
+	"github.com/sosheskaz/swys/cmd/internal/cli/settings"
 	"github.com/sosheskaz/swys/cmd/internal/cli/tlsconfig"
 	"github.com/sosheskaz/swys/internal/netconn"
 )
@@ -65,6 +66,7 @@ protocols explicitly; it does not transform the application payload.`,
 	command.Flags().BoolP(netProtocolUDP, "u", false, "use UDP datagrams instead of TCP")
 	command.Flags().BoolP(netProtocolTLS, "T", false, "use a verified TLS stream instead of TCP")
 	command.Flags().Bool(netProtocolQUIC, false, "use one bidirectional QUIC stream (experimental)")
+	settings.AddQUICPacketSize(command, new(int), true)
 	command.Flags().Lookup(netCloseWriteFlagName).Usage += netStreamOnlyHelp
 	command.Flags().Lookup(netDuplexFlagName).Usage += netStreamOnlyHelp
 	command.Flags().Lookup(netWaitFlagName).Usage =

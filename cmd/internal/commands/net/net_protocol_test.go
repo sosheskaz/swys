@@ -33,19 +33,19 @@ func TestNetProtocolCompletionContract(t *testing.T) {
 			name:   "default TCP connect",
 			args:   []string{"net", "connect", "--"},
 			shown:  []string{"--udp", "--tls", "--quic", "--close-write", "--duplex", "--wait"},
-			hidden: []string{"--cert", "--ca", "--servername", "--insecure", "--insecure-no-verify", "--alpn"},
+			hidden: []string{"--cert", "--ca", "--servername", "--insecure", "--insecure-no-verify", "--alpn", "--quic-initial-packet-size"},
 		},
 		{
 			name:   "QUIC connect",
 			args:   []string{"net", "connect", "--quic", "--"},
-			shown:  []string{"--wait", "--cert", "--ca", "--alpn", "--servername"},
+			shown:  []string{"--wait", "--cert", "--ca", "--alpn", "--servername", "--quic-initial-packet-size"},
 			hidden: []string{"--udp", "--tls", "--close-write", "--duplex"},
 		},
 		{
 			name:   "QUIC listen",
 			args:   []string{"net", "listen", "--quic", "--"},
 			shown:  []string{"--wait", "--cert", "--key", "--ca", "--alpn", "--recv-only"},
-			hidden: []string{"--udp", "--tls", "--close-write", "--duplex"},
+			hidden: []string{"--udp", "--tls", "--close-write", "--duplex", "--quic-initial-packet-size"},
 		},
 		{
 			name:   "UDP connect",
@@ -261,7 +261,7 @@ func TestNetProtocolHelpDocumentsFullFlagUnion(t *testing.T) {
 		{
 			verb: "connect",
 			flags: []string{
-				"--udp", "--tls", "--connect-timeout", "--wait", "--close-write", "--duplex",
+				"--udp", "--tls", "--connect-timeout", "--wait", "--close-write", "--duplex", "--quic-initial-packet-size",
 				"--cert", "--key", "--ca", "--system-ca", "--alpn", "--servername", "--insecure", "--insecure-no-verify",
 			},
 		},

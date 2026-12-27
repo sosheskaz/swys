@@ -9,6 +9,7 @@ import (
 
 	"github.com/sosheskaz/swys/cmd/internal/cli/commandio"
 	"github.com/sosheskaz/swys/cmd/internal/cli/flagcompletion"
+	"github.com/sosheskaz/swys/cmd/internal/cli/settings"
 	"github.com/sosheskaz/swys/cmd/internal/cli/tlsconfig"
 )
 
@@ -193,7 +194,7 @@ func setNetProtocolFlagVisibility(command *cobra.Command, protocol string, liste
 			candidate.Hidden = !encryptedStream(protocol)
 		}
 	}
-	for _, name := range []string{netCloseWriteFlagName, netDuplexFlagName, netRecvOnlyFlagName} {
+	for _, name := range []string{netCloseWriteFlagName, netDuplexFlagName, netRecvOnlyFlagName, settings.QUICPacketSizeFlag} {
 		if candidate := command.Flags().Lookup(name); candidate != nil {
 			candidate.Hidden = !netProtocolFlagApplicable(command, protocol, name)
 		}

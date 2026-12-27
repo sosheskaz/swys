@@ -20,6 +20,9 @@ func registerDNSSettings(manager *settings.Manager, command *cobra.Command, opti
 	mode.Description = "HTTP version for DNS over HTTPS. Ignored without an HTTPS resolver."
 	manager.Register(command,
 		mode, httpflags.HintRule(&options.httpMode, usesDNSOverHTTPS, ""),
+		settings.QUICPacketSizeRule(func(cmd *cobra.Command) bool {
+			return usesDNSQUIC(cmd, httpflags.UsesQUIC(options.httpMode))
+		}),
 		settings.Rule{
 			Name: "resolver", Choices: []string{dnsResolverSystem, dnsResolverDirect},
 			Applicable: func(cmd *cobra.Command) bool { return !dnsDirectSelectorSupplied(cmd, cmd.Flags().Args()) },
@@ -62,9 +65,17 @@ func usesDefaultDNSPort(cmd *cobra.Command) bool {
 }
 
 func usesDNSOverHTTPS(cmd *cobra.Command) bool {
+	return usesDNSTransport(cmd, dnsquery.TransportHTTPS)
+}
+
+func usesDNSQUIC(cmd *cobra.Command, allowHTTP3 bool) bool {
+	return usesDNSTransport(cmd, dnsquery.TransportQUIC) || allowHTTP3 && usesDNSOverHTTPS(cmd)
+}
+
+func usesDNSTransport(cmd *cobra.Command, transport dnsquery.Transport) bool {
 	for _, arg := range cmd.Flags().Args() {
 		if raw, ok := strings.CutPrefix(arg, "@"); ok {
-			if endpoint, err := dnsquery.ParseEndpoint(raw, nil); err == nil && endpoint.Transport == dnsquery.TransportHTTPS {
+			if endpoint, err := dnsquery.ParseEndpoint(raw, nil); err == nil && endpoint.Transport == transport {
 				return true
 			}
 		}

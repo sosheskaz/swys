@@ -21,6 +21,7 @@ import (
 	"github.com/sosheskaz/swys/cmd/internal/cli/help"
 	"github.com/sosheskaz/swys/cmd/internal/cli/httpflags"
 	"github.com/sosheskaz/swys/cmd/internal/cli/rpcmode"
+	clisettings "github.com/sosheskaz/swys/cmd/internal/cli/settings"
 	"github.com/sosheskaz/swys/cmd/internal/cli/tlsconfig"
 )
 
@@ -74,7 +75,7 @@ type options struct {
 	ca, cert, key, serverName                        string
 	headers, resolves                                []string
 	connectTimeout, timeout, wait, reflectionTimeout time.Duration
-	maxMessageSize                                   int
+	maxMessageSize, quicInitialPacketSize            int
 	systemCA, insecure, insecureNoVerify, verbose    bool
 	mode                                             rpcmode.Mode
 	reflectSchema, http3DNSHint                      bool
@@ -143,6 +144,7 @@ func newCommand(lifecycle *commandio.Lifecycle) (*cobra.Command, *options) {
 	commandio.AddInputEncodingFlag(command)
 	commandio.AddOutputEncodingFlag(command)
 	httpflags.Register(command, &settings.httpMode, &settings.http3DNSHint)
+	clisettings.AddQUICPacketSize(command, &settings.quicInitialPacketSize, false)
 	flags := command.Flags()
 	flags.StringVar(&settings.protoset, flagProtoset, "", "binary protobuf FileDescriptorSet path")
 	flags.BoolVar(&settings.reflectSchema, flagReflect, false, "use server reflection to validate the method and request")

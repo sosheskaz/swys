@@ -16,6 +16,8 @@ func TestExampleCRPCConfiguredDiscovery(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, []byte(`[crpc]
 format = "jsonl"
 timeout = "invalid during invocation"
+http = "3"
+quic-initial-packet-size = 1453
 `), 0o600))
 	protoset := writeProtoset(t, schemaSet(false))
 	output, _, err := run(t, nil, "--config", path, "connectrpc", "--protoset", protoset)
@@ -25,7 +27,7 @@ timeout = "invalid during invocation"
 	output, _, err = run(t, nil, "--config", path, "crpc", "--protoset", protoset, "example.v1.EchoService", "--list", "--template=false")
 	require.NoError(t, err)
 	require.Equal(t, "Echo\n", output)
-	_, _, err = run(t, nil, "--config", path, "crpc", "http://127.0.0.1:1"+echoMethod, "--list=false")
+	_, _, err = run(t, nil, "--config", path, "crpc", "http://127.0.0.1:1"+echoMethod, "--http", "2", "--list=false")
 	require.ErrorContains(t, err, "crpc.timeout")
 }
 

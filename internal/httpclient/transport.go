@@ -56,6 +56,7 @@ type Options struct {
 	Mode                   string
 	Timeout                time.Duration
 	MaxResponseHeaderBytes int64
+	QUICInitialPacketSize  int
 	RequireDuplex          bool
 	DisableCompression     bool
 }

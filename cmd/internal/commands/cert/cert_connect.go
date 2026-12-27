@@ -63,6 +63,7 @@ func newConnectCmd(lifecycle *commandio.Lifecycle) *cobra.Command {
 	cmd.MarkFlagsMutuallyExclusive(tlsconfig.ServerNameFlagName, certNoServerNameFlagName)
 	mustRegisterCertificateCompletion(cmd, tlsconfig.ServerNameFlagName, cobra.NoFileCompletions)
 	cmd.Flags().Bool(certQUICFlagName, false, "inspect a QUIC handshake over UDP (requires TLS 1.3)")
+	settings.AddQUICPacketSize(cmd, new(int), false)
 	cmd.Flags().String(tlsconfig.ALPNFlagName, "", "comma-separated TLS ALPN protocols to offer (default h3 with --quic, none over TCP)")
 	mustRegisterCertificateCompletion(cmd, tlsconfig.ALPNFlagName, func(c *cobra.Command, _ []string, toComplete string) ([]string, cobra.ShellCompDirective) {
 		if quic, err := c.Flags().GetBool(certQUICFlagName); err == nil && quic {
@@ -92,6 +93,10 @@ func newConnectCmd(lifecycle *commandio.Lifecycle) *cobra.Command {
 	versions := slices.Sorted(maps.Keys(certTLSVersions))
 	lifecycle.Settings.Register(cmd,
 		settings.Rule{Name: commandio.ConnectTimeoutFlagName, Fallback: "network.connect-timeout"},
+		settings.QUICPacketSizeRule(func(c *cobra.Command) bool {
+			quic, err := c.Flags().GetBool(certQUICFlagName)
+			return err == nil && quic
+		}),
 		settings.Rule{Name: tlsconfig.ALPNFlagName, Applicable: func(c *cobra.Command) bool {
 			quic, err := c.Flags().GetBool(certQUICFlagName)
 			return err == nil && !quic
@@ -152,14 +157,22 @@ func connectResolver(cmd *cobra.Command) (netconn.Resolver, error) {
 }
 
 type connectHandshake struct {
-	config *tls.Config
-	quic   bool
+	config            *tls.Config
+	quic              bool
+	initialPacketSize int
 }
 
 func connectHandshakeFromCommand(cmd *cobra.Command) (*connectHandshake, error) {
 	quic, err := cmd.Flags().GetBool(certQUICFlagName)
 	if err != nil {
 		return nil, fmt.Errorf("read quic flag: %w", err)
+	}
+	size, err := cmd.Flags().GetInt(settings.QUICPacketSizeFlag)
+	if err != nil {
+		return nil, fmt.Errorf("read QUIC initial packet size: %w", err)
+	}
+	if err := settings.ValidateQUICPacketSize(cmd, size, quic, "--quic"); err != nil {
+		return nil, fmt.Errorf("%w: %w", errInvalidCertificateFlags, err)
 	}
 	config, err := connectTLSConfig(cmd)
 	if err != nil {
@@ -178,7 +191,7 @@ func connectHandshakeFromCommand(cmd *cobra.Command) (*connectHandshake, error) 
 		}
 		config.NextProtos = []string{"h3"}
 	}
-	return &connectHandshake{config: config, quic: true}, nil
+	return &connectHandshake{config: config, quic: true, initialPacketSize: size}, nil
 }
 
 // Unset versions keep crypto/tls client defaults.
@@ -311,7 +324,9 @@ func prepareConnectedCertificates(cmd *cobra.Command, _ io.Reader) ([]byte, erro
 
 func (h *connectHandshake) peerCertificates(ctx context.Context, address string, resolver netconn.Resolver) ([]*x509.Certificate, error) {
 	if h.quic {
-		connection, closeQUIC, err := quicclient.Dial(ctx, address, h.config, resolver)
+		connection, closeQUIC, err := quicclient.Dial(ctx, address, h.config, quicclient.Options{
+			Resolver: resolver, InitialPacketSize: h.initialPacketSize,
+		})
 		if err != nil {
 			return nil, err
 		}

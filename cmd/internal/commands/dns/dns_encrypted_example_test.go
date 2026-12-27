@@ -83,7 +83,7 @@ func TestExampleDNSOverQUIC(t *testing.T) {
 	endpoint := startDoQTestServer(t, &identity, true, standardDoQReply)
 
 	stdout, stderr, err := executeRootStreams(
-		t, "dns", endpoint, "example.test", "A",
+		t, "dns", endpoint, "example.test", "A", "--quic-initial-packet-size", "1252",
 		"--servername", "resolver.example", "--ca", identity.caCertPath,
 		"--cert", identity.clientCertPath, "--key", identity.clientKeyPath, "--select", "values",
 	)

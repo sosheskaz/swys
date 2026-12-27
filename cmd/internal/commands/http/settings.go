@@ -15,6 +15,7 @@ import (
 func registerHTTPSettings(manager *settings.Manager, cmd *cobra.Command, options *httpOptions) {
 	manager.Register(cmd,
 		httpflags.Rule(),
+		settings.QUICPacketSizeRule(func(*cobra.Command) bool { return httpflags.UsesQUIC(options.httpVersion) }),
 		httpflags.HintRule(&options.httpVersion, nil, settings.NetworkHTTP3Hint),
 		settings.Rule{
 			Name: "stdin", Choices: []string{httpStdinAuto, httpStdinNever, httpStdinAlways},

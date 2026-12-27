@@ -51,6 +51,14 @@ DoQ queries to a multiple of 128 bytes using EDNS(0) and requests padded
 responses. For DNS over HTTPS using QUIC, select **@https://** with
 **--http 3**. HTTP options apply only to HTTPS endpoints.
 
+DoQ and HTTP/3 start with a 1200-byte UDP payload to leave room for IPv4
+or IPv6 headers on constrained paths. To test a known path, use
+**--quic-initial-packet-size 1252** (1200–1452 bytes, excluding UDP and IP
+headers). Too large a value can prevent the handshake. Path MTU discovery
+can increase the size after setup. **dns.quic-initial-packet-size** overrides
+**network.quic-initial-packet-size** for DoQ and the QUIC attempts of HTTPS
+resolvers using **3** or **fullauto**. Other resolvers ignore the setting.
+
 For an unsuccessful HTTP response, DNS-over-HTTPS reports the numeric status code.
 
 TLS certificates and hostnames are verified by default. **--ca roots.pem** selects a custom PEM trust bundle; **--system-ca** adds system roots to that bundle. **--cert client.pem --key client-key.pem** supplies a client identity when the resolver requires one. These files must already exist. **--insecure-no-verify** allows a resolver certificate or hostname that fails verification, even alongside **--ca**; **--insecure** enables every insecure allowance. Shared TLS options apply to all endpoints and require every endpoint to be encrypted; the insecure allowances are the exception and have no effect on plaintext endpoints or the system resolver. Explicitly selecting the system resolver excludes other direct DNS options.

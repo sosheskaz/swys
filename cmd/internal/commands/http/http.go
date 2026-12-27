@@ -16,6 +16,7 @@ import (
 	"github.com/sosheskaz/swys/cmd/internal/cli/encoding"
 	"github.com/sosheskaz/swys/cmd/internal/cli/help"
 	"github.com/sosheskaz/swys/cmd/internal/cli/httpflags"
+	"github.com/sosheskaz/swys/cmd/internal/cli/settings"
 	"github.com/sosheskaz/swys/cmd/internal/cli/tlsconfig"
 )
 
@@ -43,32 +44,33 @@ const (
 )
 
 type httpOptions struct {
-	httpVersion      string
-	data             string
-	jsonData         string
-	stdin            string
-	format           string
-	selection        string
-	inputEncoding    string
-	encoding         string
-	cert             string
-	key              string
-	ca               string
-	serverName       string
-	headers          []string
-	forms            []string
-	files            []string
-	resolves         []string
-	requestTimeout   time.Duration
-	timeout          time.Duration
-	maxRedirects     int
-	http3DNSHint     bool
-	trace            bool
-	follow           bool
-	fail             bool
-	systemCA         bool
-	insecure         bool
-	insecureNoVerify bool
+	httpVersion           string
+	data                  string
+	jsonData              string
+	stdin                 string
+	format                string
+	selection             string
+	inputEncoding         string
+	encoding              string
+	cert                  string
+	key                   string
+	ca                    string
+	serverName            string
+	headers               []string
+	forms                 []string
+	files                 []string
+	resolves              []string
+	requestTimeout        time.Duration
+	timeout               time.Duration
+	maxRedirects          int
+	quicInitialPacketSize int
+	http3DNSHint          bool
+	trace                 bool
+	follow                bool
+	fail                  bool
+	systemCA              bool
+	insecure              bool
+	insecureNoVerify      bool
 }
 
 // NewCommand constructs the HTTP command and registers its I/O behavior.
@@ -164,6 +166,7 @@ func addHTTPCommandShape(cmd *cobra.Command) {
 func registerHTTPFlags(cmd *cobra.Command, options *httpOptions) {
 	flags := cmd.PersistentFlags()
 	httpflags.Register(cmd, &options.httpVersion, &options.http3DNSHint)
+	settings.AddQUICPacketSize(cmd, &options.quicInitialPacketSize, false)
 	flags.StringP("method", "X", http.MethodGet, "HTTP request method")
 	mustRegisterHTTPCompletion(cmd, "method", completeHTTPMethod)
 	flags.StringArrayVarP(&options.headers, "header", "H", nil, "request header (Name: value); repeatable")

@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -90,6 +91,7 @@ func registerCompletion(command *cobra.Command, lifecycle *commandio.Lifecycle) 
 // parse it, with the word being completed filled by a valid placeholder, after
 // it passed execution's checks.
 type completion struct {
+	defaults *clisettings.Manager
 	cmd      *cobra.Command
 	settings *options
 	*validatedLine
@@ -134,8 +136,8 @@ func (p *completionProbe) completionLine(cmd *cobra.Command, slot, prefix string
 	if err := lifecycle.ValidateIO(probe); err != nil {
 		return completion{}, err
 	}
-	// Resolve only the HTTP mode, before validating the line or filtering
-	// methods. Other saved settings must not change the completion probe.
+	// HTTP mode affects method filtering even with a local schema.
+	// Resolve the packet size only if completion needs remote reflection.
 	if !probe.Flags().Changed("http") && settings.remote(probe) {
 		entry, err := p.defaults.Get(probe, "crpc.http")
 		if err != nil {
@@ -144,7 +146,7 @@ func (p *completionProbe) completionLine(cmd *cobra.Command, slot, prefix string
 		settings.httpMode = entry.Value
 	}
 	line, err := validateLine(probe, args, settings, func() bool { return false })
-	return completion{cmd: probe, settings: settings, validatedLine: &line}, err
+	return completion{cmd: probe, defaults: p.defaults, settings: settings, validatedLine: &line}, err
 }
 
 // Static values can precede the URL, but must not bypass a rejected route.
@@ -476,6 +478,17 @@ func remoteCompletionSchema(line completion, prefix string, kind completionKind)
 	if err := httpclient.ValidateRoute(mode, line.target.base); err != nil {
 		return nil, err
 	}
+	size := settings.quicInitialPacketSize
+	if httpflags.UsesQUIC(mode) && !cmd.Flags().Changed(clisettings.QUICPacketSizeFlag) {
+		entry, err := line.defaults.Get(cmd, "crpc."+clisettings.QUICPacketSizeFlag)
+		if err != nil {
+			return nil, err
+		}
+		size, err = strconv.Atoi(entry.Value)
+		if err != nil {
+			return nil, fmt.Errorf("parse QUIC initial packet size: %w", err)
+		}
+	}
 	if err := applyAuthorization(cmd, line.headers); err != nil {
 		return nil, err
 	}
@@ -486,7 +499,10 @@ func remoteCompletionSchema(line completion, prefix string, kind completionKind)
 	ctx, cancel := commandio.NetworkSetupContext(cmd.Context(), settings.reflectionTimeout)
 	defer cancel()
 	ctx, _ = callContext(ctx, line.headers)
-	connection := connectrpc.Options{HTTPMode: mode, TLS: tlsOptions, Resolves: line.resolver, ConnectTimeout: settings.connectTimeout}
+	connection := connectrpc.Options{
+		HTTPMode: mode, TLS: tlsOptions, Resolves: line.resolver, ConnectTimeout: settings.connectTimeout,
+		QUICInitialPacketSize: uint16(size), //nolint:gosec // Explicit and configured sizes are validated before dialing.
+	}
 	return reflectCompletion(ctx, line.target.base, connection, prefix, kind)
 }
 
@@ -700,7 +716,7 @@ func hideInapplicableFlags(command, probe *cobra.Command) {
 	if probe.Flags().Changed(flagProtoset) {
 		hide(flagReflect, flagReflectionTimeout)
 		if hasDiscoveryFlag(probe) {
-			hide("http", httpflags.HintFlag)
+			hide("http", httpflags.HintFlag, clisettings.QUICPacketSizeFlag)
 		}
 	}
 	if probe.Flags().Changed(flagReflect) {

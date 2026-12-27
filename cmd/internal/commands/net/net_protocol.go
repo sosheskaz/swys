@@ -92,7 +92,7 @@ func validateNetProtocolFlagsBeforeIO(cmd *cobra.Command) error {
 		}
 		return fmt.Errorf("%w: --%s is not applicable to %s%s", ErrInvalidFlags, name, protocol, hint)
 	}
-	if err := validateNetResolveFlagsBeforeIO(cmd, protocol); err != nil {
+	if err := validateNetConnectFlagsBeforeIO(cmd, protocol); err != nil {
 		return err
 	}
 	if protocol == netProtocolQUIC && cmd.Flags().Changed(netALPNFlagName) && cmd.Flag(netALPNFlagName).Value.String() == "" {
@@ -107,9 +107,16 @@ func validateNetProtocolFlagsBeforeIO(cmd *cobra.Command) error {
 	return nil
 }
 
-func validateNetResolveFlagsBeforeIO(cmd *cobra.Command, protocol string) error {
-	if cmd.Flags().Lookup(netResolveFlagName) == nil {
+func validateNetConnectFlagsBeforeIO(cmd *cobra.Command, protocol string) error {
+	if cmd.Name() != netConnectCommandName {
 		return nil
+	}
+	size, err := cmd.Flags().GetInt(settings.QUICPacketSizeFlag)
+	if err != nil {
+		return fmt.Errorf("read QUIC initial packet size: %w", err)
+	}
+	if err := settings.ValidateQUICPacketSize(cmd, size, protocol == netProtocolQUIC, "--quic"); err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalidFlags, err)
 	}
 	resolver, err := netResolverFromCommand(cmd)
 	if err != nil {
@@ -150,6 +157,9 @@ func isNetTLSFlag(name string) bool {
 }
 
 func netProtocolFlagApplicable(cmd *cobra.Command, protocol, name string) bool {
+	if name == settings.QUICPacketSizeFlag {
+		return protocol == netProtocolQUIC
+	}
 	if isNetTLSFlag(name) {
 		return encryptedStream(protocol)
 	}

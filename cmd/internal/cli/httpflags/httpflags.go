@@ -47,3 +47,8 @@ func HintRule(mode *string, eligible func(*cobra.Command) bool, fallback string)
 
 // Validate checks a selection before the command opens any files or connections.
 func Validate(mode string) error { return httpclient.ValidateMode(mode) }
+
+// UsesQUIC reports whether this selection can open a QUIC route.
+func UsesQUIC(mode string) bool {
+	return mode == httpclient.HTTP3 || mode == httpclient.FullAuto
+}

@@ -67,6 +67,7 @@ func TestDNSCompletionSuppressesFileFallback(t *testing.T) {
 		{"dns", "example.test", "A", ""},
 		{"dns", "@192.0.2.53", "example.test", "A", ""},
 		{"dns", "--port", ""},
+		{"dns", "--quic-initial-packet-size", ""},
 		{"dns", "-p", ""},
 		{"dns", "--timeout", ""},
 		{"dns", "--servername", ""},
@@ -97,6 +98,7 @@ func TestDNSCompletionFiltersResolverConflicts(t *testing.T) {
 		{"dns", "example.test", "A", "@192.0.2.53", "--resolver", ""},
 		{"dns", "-p", "53", "--resolver", ""},
 		{"dns", "--http", "3", "--resolver", ""},
+		{"dns", "--quic-initial-packet-size", "1252", "--resolver", ""},
 	} {
 		values, directive := executeDNSCompletion(t, args...)
 		assert.Equal(t, []string{"dns"}, values, "complete %q", args)
@@ -106,7 +108,7 @@ func TestDNSCompletionFiltersResolverConflicts(t *testing.T) {
 	values, directive := executeDNSCompletion(t, "dns", "--resolver", "system", "--")
 	assert.Equal(t, cobra.ShellCompDirectiveNoFileComp, directive, "flag directive")
 	joined := strings.Join(values, "\n")
-	for _, conflict := range []string{"--port", "-p", "--http"} {
+	for _, conflict := range []string{"--port", "-p", "--http", "--quic-initial-packet-size"} {
 		assert.NotContains(t, joined, conflict, "flags after --resolver system")
 	}
 	for _, compatible := range []string{"--format", "--select", "--encoding", "--reverse", "--timeout"} {
@@ -143,8 +145,14 @@ func TestDNSCompletionOffersHTTPForMixedResolvers(t *testing.T) {
 	t.Parallel()
 	values, _ := executeDNSCompletion(t, "dns", "@tls://localhost", "--")
 	assert.NotContains(t, values, "--http")
+	assert.NotContains(t, values, "--quic-initial-packet-size")
+	values, _ = executeDNSCompletion(t, "dns", "@tls://localhost", "@quic://localhost", "--")
+	assert.Contains(t, values, "--quic-initial-packet-size")
 	values, _ = executeDNSCompletion(t, "dns", "@tls://localhost", "@https://localhost", "--")
+	assert.Contains(t, values, "--quic-initial-packet-size")
 	assert.Contains(t, values, "--http")
+	values, _ = executeDNSCompletion(t, "dns", "@https://localhost", "--http", "2", "--")
+	assert.NotContains(t, values, "--quic-initial-packet-size")
 }
 
 func TestDNSCompletionFiltersEncryptedTrustValues(t *testing.T) {

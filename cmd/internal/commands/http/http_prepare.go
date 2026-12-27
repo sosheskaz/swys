@@ -17,6 +17,7 @@ import (
 	"github.com/sosheskaz/swys/cmd/internal/cli/commandio"
 	"github.com/sosheskaz/swys/cmd/internal/cli/encoding"
 	"github.com/sosheskaz/swys/cmd/internal/cli/httpflags"
+	"github.com/sosheskaz/swys/cmd/internal/cli/settings"
 	"github.com/sosheskaz/swys/cmd/internal/cli/tlsconfig"
 	"github.com/sosheskaz/swys/internal/httpclient"
 	"github.com/sosheskaz/swys/internal/version"
@@ -130,6 +131,10 @@ func validateHTTPOptions(cmd *cobra.Command, options *httpOptions, method string
 		return fmt.Errorf("%w: %s is reserved by the HTTP/3 transport", ErrInvalidFlags, method)
 	}
 	if err := httpflags.Validate(options.httpVersion); err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalidFlags, err)
+	}
+	if err := settings.ValidateQUICPacketSize(cmd, options.quicInitialPacketSize,
+		httpflags.UsesQUIC(options.httpVersion), "--http 3 or --http fullauto"); err != nil {
 		return fmt.Errorf("%w: %w", ErrInvalidFlags, err)
 	}
 	if options.timeout < 0 || options.requestTimeout < 0 || options.maxRedirects < 0 {

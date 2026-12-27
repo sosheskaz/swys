@@ -27,7 +27,11 @@ func TestResolveNamedUDPService(t *testing.T) {
 func TestQUICHandshakeWithoutDeadline(t *testing.T) {
 	t.Parallel()
 	base := &quic.Config{KeepAlivePeriod: 10 * time.Second}
-	opts := quicclient.HandshakeConfig(base)
+	opts, err := quicclient.HandshakeConfig(base, 0)
+	require.NoError(t, err)
+	require.Equal(t, uint16(1200), opts.InitialPacketSize)
+	require.Zero(t, base.InitialPacketSize)
+	require.False(t, opts.DisablePathMTUDiscovery)
 	require.Greater(t, opts.HandshakeIdleTimeout, 365*24*time.Hour)
 	require.Greater(t, 2*opts.HandshakeIdleTimeout, opts.HandshakeIdleTimeout)
 	require.Equal(t, base.KeepAlivePeriod, opts.KeepAlivePeriod)
@@ -53,7 +57,7 @@ func TestPeerStreamLimits(t *testing.T) {
 			config := tcp.TLSClientConfig.Clone()
 			config.NextProtos = []string{alpn}
 			config.ServerName = "127.0.0.1"
-			_, closeSession, err := quicclient.Dial(ctx, listener.Addr().String(), config, nil)
+			_, closeSession, err := quicclient.Dial(ctx, listener.Addr().String(), config, quicclient.Options{})
 			require.NoError(t, err)
 			defer func() { require.NoError(t, closeSession()) }()
 			peer, err := listener.Accept(ctx)
@@ -90,7 +94,7 @@ func TestHandshakeWaitsForContextDeadline(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 	defer cancel()
 	config := &tls.Config{ServerName: "localhost", NextProtos: []string{"h3"}, MinVersion: tls.VersionTLS13}
-	_, closeSession, err := quicclient.Dial(delayedDeadline{ctx, time.Now()}, silent.LocalAddr().String(), config, nil)
+	_, closeSession, err := quicclient.Dial(delayedDeadline{ctx, time.Now()}, silent.LocalAddr().String(), config, quicclient.Options{})
 	if closeSession != nil {
 		defer func() { require.NoError(t, closeSession()) }()
 	}

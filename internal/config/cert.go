@@ -16,16 +16,17 @@ type Cert struct {
 
 // CertConnect holds defaults for TLS inspection.
 type CertConnect struct {
-	ConnectTimeout *string `toml:"connect-timeout"`
-	ALPN           *string `toml:"alpn"`
-	TLSMin         *string `toml:"tls-min"`
-	TLSMax         *string `toml:"tls-max"`
-	CAEncoding     *string `toml:"ca-encoding"`
-	CertEncoding   *string `toml:"cert-encoding"`
-	KeyEncoding    *string `toml:"key-encoding"`
-	Select         *string `toml:"select"`
-	Format         *string `toml:"format"`
-	Encoding       *string `toml:"encoding"`
+	QUICInitialPacketSize *int    `toml:"quic-initial-packet-size"`
+	ConnectTimeout        *string `toml:"connect-timeout"`
+	ALPN                  *string `toml:"alpn"`
+	TLSMin                *string `toml:"tls-min"`
+	TLSMax                *string `toml:"tls-max"`
+	CAEncoding            *string `toml:"ca-encoding"`
+	CertEncoding          *string `toml:"cert-encoding"`
+	KeyEncoding           *string `toml:"key-encoding"`
+	Select                *string `toml:"select"`
+	Format                *string `toml:"format"`
+	Encoding              *string `toml:"encoding"`
 }
 
 // CertCreate holds defaults for test certificate creation.

@@ -47,6 +47,15 @@ invocation.
   shared by **http** and **rest**. Use **dns.http** for DNS over HTTPS and
   **crpc.http** for Connect RPC, including remote completion.
 - **network.http3-dns-hint** allows direct HTTPS record lookups in **fullauto** for HTTP and Connect RPC. They can bypass split DNS or VPN policy. DNS over HTTPS requires a separate **dns.http3-dns-hint** opt-in. Completion never requests hints.
+- **network.quic-initial-packet-size** sets the initial outbound QUIC UDP
+  payload in bytes (1200–1452). The 1200-byte default leaves room for
+  IPv4 or IPv6 and UDP headers on constrained paths. Larger values can
+  prevent the handshake. Path MTU discovery can increase the size later.
+  Set **SWYS_NETWORK_QUIC_INITIAL_PACKET_SIZE** for a temporary override
+  or **http.quic-initial-packet-size** for an HTTP-specific default.
+  The same key under **crpc**, **dns**, **cert.connect** and experimental
+  **net.connect** applies only to QUIC clients. It never selects QUIC
+  or affects **net listen**.
 - **network.timeout** sets the whole-operation timeout for DNS, HTTP, gRPC and Connect RPC.
 - **network.connect-timeout** sets outbound connection setup timeouts for HTTP, Connect RPC, net connect and cert connect.
 - **global.format** selects text, plain or json for structured reports and RPC discovery. HTTP bodies, RPC calls and templates keep their own formats.

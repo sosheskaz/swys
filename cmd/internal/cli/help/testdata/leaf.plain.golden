@@ -16,6 +16,8 @@ Inspect a QUIC endpoint
 
 --quic uses UDP and TLS 1.3. SwYS offers the HTTP/3 protocol h3 by default and closes the connection after the handshake without sending an application request. The saved cert.connect.alpn setting applies only to TCP. A failed QUIC handshake ends the inspection.
 
+Use --quic-initial-packet-size 1252 to test a larger first datagram. The range is 1200 to 1452 bytes of UDP payload, excluding IP and UDP headers. The 1200-byte default leaves room for those headers on constrained IPv4 and IPv6 paths. A larger value can prevent the handshake. Path MTU discovery can increase the size later. The cert.connect.quic-initial-packet-size setting overrides network.quic-initial-packet-size only with --quic.
+
 Replace example.com:443 with a reachable HTTP/3 server.
 
   swys cert connect example.com:443 --quic

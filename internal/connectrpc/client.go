@@ -22,14 +22,15 @@ import (
 
 // Options bounds individual messages and connection establishment independently.
 type Options struct {
-	TLS            *tls.Config
-	Resolves       netconn.Resolver
-	Hint           httpclient.HintLookup
-	HTTPMode       string
-	ConnectTimeout time.Duration
-	Wait           time.Duration
-	MaxMessageSize int
-	RequireDuplex  bool
+	TLS                   *tls.Config
+	Resolves              netconn.Resolver
+	Hint                  httpclient.HintLookup
+	HTTPMode              string
+	ConnectTimeout        time.Duration
+	Wait                  time.Duration
+	MaxMessageSize        int
+	QUICInitialPacketSize uint16
+	RequireDuplex         bool
 }
 
 // Client owns the HTTP connection pool for one command invocation.
@@ -69,6 +70,7 @@ func newHTTPClient(ctx context.Context, endpoint Endpoint, options Options) (*ht
 		Mode: options.HTTPMode, Hint: options.Hint, RequireDuplex: options.RequireDuplex,
 		TLSConfig: options.TLS, Resolver: options.Resolves,
 		Timeout: options.ConnectTimeout, MaxResponseHeaderBytes: 1 << 20,
+		QUICInitialPacketSize: int(options.QUICInitialPacketSize),
 	})
 	if err != nil {
 		return nil, nil, fmt.Errorf("prepare Connect HTTP transport: %w", err)

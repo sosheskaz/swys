@@ -25,7 +25,7 @@ func TestCRPCConfiguredHTTPMode(t *testing.T) {
 	t.Parallel()
 	server := echoServer(t, true, true)
 	config := filepath.Join(t.TempDir(), "config.toml")
-	require.NoError(t, os.WriteFile(config, []byte("network.http='2'\ncrpc.http='1.1'"), 0o600))
+	require.NoError(t, os.WriteFile(config, []byte("network.http='2'\ncrpc.http='1.1'\ncrpc.quic-initial-packet-size=1199"), 0o600))
 	args := []string{"--config", config, "crpc", server.URL + echoMethod, "--insecure-no-verify", "-d", "{}", "-v"}
 	_, diagnostics, err := run(t, nil, args...)
 	require.NoError(t, err)
@@ -51,6 +51,8 @@ func TestCRPCRejectsIncompatibleHTTPBeforeContact(t *testing.T) {
 		{"reflected unary", []string{server.URL + echoMethod, "--reflect", "--http", "1.1"}},
 		{"explicit bidi", []string{server.URL + echoMethod, "--stream", "bidi", "--http", "1.1"}},
 		{"inferred bidi", []string{server.URL, elizaService + "/Converse", "--protoset", protoset, "--http", "1.1"}},
+		{"TCP packet size", []string{server.URL, "--http", "2", "--quic-initial-packet-size", "1252"}},
+		{"offline packet size", []string{"--protoset", protoset, "--quic-initial-packet-size", "1252"}},
 		{"offline hint", []string{"--protoset", protoset, "--http3-dns-hint"}},
 		{"offline discovery", []string{"--protoset", protoset, "--http", "2"}},
 	} {
@@ -104,7 +106,11 @@ func TestCRPCCompletionUsesConfiguredHTTP(t *testing.T) {
 	complete := configuredHTTPCompletion(t, "network.http='3'\ncrpc.timeout='unrelated invalid value'")
 	methods := func(args ...string) string { return complete(append(args, elizaService+"/")...) }
 	assert.Contains(t, methods(url, "--ca", ca), elizaService+"/Say")
-	// The completion probe consumes only the mode, never the hint preference.
+	t.Setenv("SWYS_NETWORK_QUIC_INITIAL_PACKET_SIZE", "1199")
+	assert.NotContains(t, methods(url, "--ca", ca), elizaService+"/Say")
+	assert.Contains(t, methods(url, "--ca", ca, "--quic-initial-packet-size", "1252"), elizaService+"/Say")
+	t.Setenv("SWYS_CRPC_QUIC_INITIAL_PACKET_SIZE", "1252")
+	// Completion never consumes the hint preference.
 	t.Setenv("SWYS_NETWORK_HTTP", "fullauto")
 	t.Setenv("SWYS_CRPC_HTTP3_DNS_HINT", "invalid")
 	assert.Contains(t, methods(url, "--ca", ca, "--http3-dns-hint"), elizaService+"/Say")
@@ -135,6 +141,8 @@ func TestCRPCCompletionFiltersConfiguredHTTP(t *testing.T) {
 	t.Setenv("SWYS_NETWORK_HTTP", "3")
 	assert.Equal(t, ":4\n", complete(base+echoMethod, "-d", "{}", "--stream", ""))
 	assert.Equal(t, ":4\n", complete(base+echoMethod, "-d", "{}", "--format", ""))
+	t.Setenv("SWYS_CRPC_QUIC_INITIAL_PACKET_SIZE", "invalid")
+	assert.Contains(t, complete("https://127.0.0.1:1", "--protoset", protoset, elizaService+"/"), elizaService+"/Say")
 	t.Setenv("SWYS_NETWORK_HTTP", "invalid")
 	assert.Contains(t, complete("--protoset", protoset, "--template", elizaService+"/"), elizaService+"/Converse")
 }
@@ -143,7 +151,7 @@ func configuredHTTPCompletion(t *testing.T, contents string) func(...string) str
 	t.Helper()
 	config := filepath.Join(t.TempDir(), "config.toml")
 	require.NoError(t, os.WriteFile(config, []byte(contents), 0o600))
-	for _, name := range []string{"SWYS_CRPC_HTTP", "SWYS_NETWORK_HTTP"} {
+	for _, name := range []string{"SWYS_CRPC_HTTP", "SWYS_NETWORK_HTTP", "SWYS_NETWORK_QUIC_INITIAL_PACKET_SIZE", "SWYS_CRPC_QUIC_INITIAL_PACKET_SIZE"} {
 		t.Setenv(name, "")
 		require.NoError(t, os.Unsetenv(name))
 	}
