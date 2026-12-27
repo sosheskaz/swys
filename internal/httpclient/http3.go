@@ -31,9 +31,7 @@ type http3Route struct {
 	client    *http3.Transport
 	transport *quic.Transport
 	ready     atomic.Pointer[quic.Conn]
-	pending   map[string]*handshakes
 	targets   []netip.AddrPort
-	mu        sync.Mutex
 }
 
 func openHTTP3Route(ctx context.Context, tlsConfig *tls.Config, resolver netconn.Resolver, options Options) (*http3Route, error) {
@@ -41,7 +39,7 @@ func openHTTP3Route(ctx context.Context, tlsConfig *tls.Config, resolver netconn
 	if err != nil {
 		return nil, err
 	}
-	route := &http3Route{transport: transport, pending: make(map[string]*handshakes)}
+	route := &http3Route{transport: transport}
 	route.client = &http3.Transport{
 		TLSClientConfig:        tlsConfig,
 		DisableCompression:     options.DisableCompression,
@@ -67,35 +65,17 @@ func openHTTP3Route(ctx context.Context, tlsConfig *tls.Config, resolver netconn
 
 // RoundTrip preserves request cancellation errors while streaming the response.
 func (r *http3Route) RoundTrip(request *http.Request) (*http.Response, error) {
-	// quic-go shares a dial across requests and detaches its cancellation.
-	// Use its own pool key and stop observing as soon as it hands off a session.
-	observer := observerFromContext(request.Context())
+	// quic-go detaches dial cancellation but preserves the initiating
+	// request's context values. A concurrent waiter on a pooled dial
+	// gets its own deadline error without borrowing another request's trace.
 	watch := new(setupWatch)
-	var address string
-	var setup *handshakes
-	release := func() {
-		if setup != nil {
-			r.release(address, setup)
-			setup = nil
-		}
+	ctx := context.WithValue(request.Context(), setupWatchKey{}, watch)
+	if observer := observerFromContext(ctx); observer != nil {
+		// GotConn clears the observer. Reattach it if quic-go retries.
+		ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+			GetConn: func(string) { observer.Store(watch) },
+		})
 	}
-	defer release()
-	trace := &httptrace.ClientTrace{
-		GetConn: func(origin string) {
-			release()
-			address = origin
-			setup = r.track(address)
-			watch.Store(setup)
-			if observer != nil {
-				observer.Store(watch)
-			}
-		},
-		GotConn: func(httptrace.GotConnInfo) {
-			watch.Store(nil)
-			release()
-		},
-	}
-	ctx := httptrace.WithClientTrace(context.WithValue(request.Context(), setupWatchKey{}, watch), trace)
 	response, err := r.client.RoundTrip(request.WithContext(ctx))
 	if err != nil {
 		if detail := watch.timeout(err, true); detail != nil {
@@ -136,8 +116,15 @@ func (body *http3ResponseBody) Read(p []byte) (int, error) {
 func (r *http3Route) dialHTTP3(ctx context.Context, resolver netconn.Resolver, address string,
 	tlsConfig *tls.Config, config *quic.Config,
 ) (*quic.Conn, error) {
-	setup := r.beginSetup(ctx, address)
-	defer r.retireSetup(address, setup)
+	setup := new(handshakes)
+	if watch, ok := ctx.Value(setupWatchKey{}).(*setupWatch); ok {
+		watch.Store(setup)
+	} else if observer := observerFromContext(ctx); observer != nil {
+		// Fullauto preconnects before RoundTrip.
+		watch = new(setupWatch)
+		watch.Store(setup)
+		observer.Store(watch)
+	}
 	targets, override, err := quicclient.Resolve(httpLookupContext(ctx), address, resolver, r.targets)
 	if err != nil {
 		return nil, err

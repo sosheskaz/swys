@@ -28,7 +28,6 @@ func TestSharedHTTP3HandshakeDeadline(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() {
 		assert.NoError(t, route.Close())
-		assert.Empty(t, route.pending)
 	})
 	endpoint := peer.LocalAddr().String()
 	var starts, finishes atomic.Int32
@@ -47,13 +46,10 @@ func TestSharedHTTP3HandshakeDeadline(t *testing.T) {
 		}
 		return err
 	}
-	first, cancel := context.WithCancel(t.Context())
+	first, cancel := context.WithCancelCause(t.Context())
 	result := make(chan error, 1)
 	go func() { result <- request(first) }()
-	t.Cleanup(func() {
-		cancel()
-		assert.ErrorIs(t, <-result, context.Canceled)
-	})
+	t.Cleanup(func() { cancel(context.Canceled) })
 	require.NoError(t, peer.SetDeadline(time.Now().Add(3*time.Second)))
 	_, client, err := peer.ReadFrom(make([]byte, 1500))
 	require.NoError(t, err)
@@ -64,10 +60,20 @@ func TestSharedHTTP3HandshakeDeadline(t *testing.T) {
 	defer stop()
 	err = request(second)
 	require.ErrorIs(t, err, context.DeadlineExceeded)
-	assert.Contains(t, err.Error(), "no QUIC response from "+endpoint)
+	assert.NotErrorAs(t, err, new(*quicclient.HandshakeTimeoutError))
 	assert.EqualValues(t, 1, starts.Load())
 	assert.Zero(t, finishes.Load(), "a waiter's deadline must not end the original dial")
 	assert.Empty(t, result)
+
+	cancel(context.DeadlineExceeded)
+	select {
+	case err = <-result:
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		assert.Contains(t, err.Error(), "no QUIC response from "+endpoint)
+		assert.EqualValues(t, 1, finishes.Load())
+	case <-time.After(3 * time.Second):
+		t.Fatal("dial owner did not return")
+	}
 }
 
 func TestHTTP3ReplacementDialDoesNotReportEarlierTimeout(t *testing.T) {
@@ -119,7 +125,7 @@ func TestHTTP3ReplacementDialDoesNotReportEarlierTimeout(t *testing.T) {
 	first := request(ctx, &httptrace.ClientTrace{ConnectStart: func(_, _ string) { close(firstDial) }})
 	wait(firstDial)
 
-	// Hold a request in GetConn after SwYS starts tracking the origin,
+	// Hold a request in GetConn while the first dial is active,
 	// but before quic-go looks up the first dial in its pool.
 	waiterAtLookup, resumeWaiter := make(chan struct{}), make(chan struct{})
 	releaseWaiter := sync.OnceFunc(func() { close(resumeWaiter) })
@@ -176,7 +182,7 @@ func TestHTTP3HandshakeTimeoutEvidenceAcrossAddresses(t *testing.T) {
 	setup.start(first)
 	setup.done(first, first.Diagnose(context.DeadlineExceeded))
 	setup.start(second)
-	err := setup.timeout(nil, context.DeadlineExceeded, false)
+	err := setup.timeout(context.DeadlineExceeded, false)
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 	assert.Contains(t, err.Error(), "no QUIC response from 127.0.0.1:443")
 	assert.Contains(t, err.Error(), "no QUIC response from [::1]:443")
@@ -186,7 +192,7 @@ func TestHTTP3HandshakeTimeoutEvidenceAcrossAddresses(t *testing.T) {
 	fallback := attempt("127.0.0.2:443")
 	setup.start(fallback)
 	setup.done(fallback, nil)
-	require.NoError(t, setup.timeout(nil, context.DeadlineExceeded, false))
+	require.NoError(t, setup.timeout(context.DeadlineExceeded, false))
 	setup.done(second, second.Diagnose(context.DeadlineExceeded))
-	assert.NoError(t, setup.timeout(nil, context.DeadlineExceeded, false))
+	assert.NoError(t, setup.timeout(context.DeadlineExceeded, false))
 }
