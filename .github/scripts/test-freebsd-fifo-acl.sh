@@ -20,7 +20,7 @@ cleanup() {
     fi
     sudo mdconfig -d -u "$unit"
   fi
-  rm -f "$work_dir/securefile.test" "$work_dir/results"
+  rm -f "$work_dir/securefile.test" "$work_dir/config.test" "$work_dir/results"
   if [[ -d $mount_dir ]]; then rmdir "$mount_dir"; fi
   rmdir "$work_dir"
 }
@@ -29,6 +29,7 @@ trap 'exit 1' HUP INT TERM
 
 mkdir "$mount_dir"
 CGO_ENABLED=1 go test -race -c -o "$work_dir/securefile.test" ./internal/securefile
+CGO_ENABLED=1 go test -race -c -o "$work_dir/config.test" ./internal/config
 # Let mdconfig report its allocated unit before the parent handles cancellation.
 unit=$(
   trap '' HUP INT TERM
@@ -49,10 +50,14 @@ if [[ $acl_support != 1 ]]; then
   exit 1
 fi
 
-test_name=TestFreeBSDFIFOAccessOnNFSv4ACLFilesystem
-TMPDIR="$fixture" "$work_dir/securefile.test" -test.v -test.run "^${test_name}$" | tee "$work_dir/results"
-# A skipped test or empty selection also exits successfully.
-if ! grep -q "^--- PASS: $test_name (" "$work_dir/results"; then
-  printf 'Missing PASS for %s on the NFSv4 ACL filesystem\n' "$test_name" >&2
-  exit 1
-fi
+run_acl_test() {
+  local package=$1 test_name=$2
+  TMPDIR="$fixture" "$work_dir/$package.test" -test.v -test.run "^${test_name}$" | tee "$work_dir/results"
+  # A skipped test or empty selection also exits successfully.
+  if ! grep -q "^--- PASS: $test_name (" "$work_dir/results"; then
+    printf 'Missing PASS for %s on the NFSv4 ACL filesystem\n' "$test_name" >&2
+    exit 1
+  fi
+}
+run_acl_test securefile TestFreeBSDFIFOAccessOnNFSv4ACLFilesystem
+run_acl_test config TestFreeBSDConfigurationACLConflict
