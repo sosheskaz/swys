@@ -134,7 +134,7 @@ func TestHTTPTraceTextOmitsUnavailableFieldsAndAlignsSections(t *testing.T) {
 				method: "GET", url: "https://example.test", start: start, end: start.Add(time.Second),
 				network: "tcp", address: "192.0.2.1:443", reused: "new", firstByte: start.Add(time.Millisecond),
 				connectAttempts: []*httpTraceConnectAttempt{{network: "tcp", address: "192.0.2.1:443", start: start, end: start.Add(time.Millisecond)}},
-				tls:             &httpTraceTLS{version: "TLS 1.3", cipher: "TLS_AES_128_GCM_SHA256"},
+				tls:             &httpTraceTLS{version: "TLS 1.3", cipher: "TLS_AES_128_GCM_SHA256", verified: new(false)},
 			},
 			want: `http trace 1: GET https://example.test
 
@@ -167,6 +167,53 @@ func TestHTTPTraceTextOmitsUnavailableFieldsAndAlignsSections(t *testing.T) {
 	}
 }
 
+func TestHTTPTraceOmitsUnavailableVerification(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		err   error
+		name  string
+		state tls.ConnectionState
+	}{
+		{name: "incomplete state"},
+		{name: "failed callback", state: tls.ConnectionState{HandshakeComplete: true}, err: errHTTPRenderTest},
+		{
+			name:  "completed without certificates",
+			state: tls.ConnectionState{HandshakeComplete: true, Version: tls.VersionTLS13, CipherSuite: tls.TLS_AES_128_GCM_SHA256},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			trace := newHTTPTrace()
+			request := &http.Request{Method: http.MethodGet, URL: &url.URL{Scheme: "https", Host: "example.test"}}
+			response, err := trace.roundTrip(request, httpRoundTripperFunc(func(request *http.Request) (*http.Response, error) {
+				callbacks := httptrace.ContextClientTrace(request.Context())
+				callbacks.TLSHandshakeStart()
+				callbacks.TLSHandshakeDone(test.state, test.err)
+				return nil, errHTTPRenderTest
+			}))
+			if response != nil {
+				require.NoError(t, response.Body.Close())
+			}
+			require.ErrorIs(t, err, errHTTPRenderTest)
+			views := trace.views()
+			require.Len(t, views, 1)
+			detail := views[0].TLS
+			require.NotNil(t, detail)
+			_, err = time.ParseDuration(detail.Handshake)
+			require.NoError(t, err)
+			data, err := json.Marshal(detail)
+			require.NoError(t, err)
+			assert.NotContains(t, string(data), `"verified"`)
+			if test.err != nil || !test.state.HandshakeComplete {
+				assert.Empty(t, detail.Version)
+				assert.Empty(t, detail.Cipher)
+			} else {
+				assert.Equal(t, "TLS 1.3", detail.Version)
+			}
+		})
+	}
+}
+
 func TestHTTPTracePairsSelectedConnectAttemptAndCertificateVerification(t *testing.T) {
 	t.Parallel()
 	verifiedDER := newTLSCertificateChain(t).Certificate[0]
@@ -185,15 +232,16 @@ func TestHTTPTracePairsSelectedConnectAttemptAndCertificateVerification(t *testi
 		callbacks.ConnectStart("tcp4", "192.0.2.10:443")
 		time.Sleep(time.Millisecond)
 		callbacks.ConnectDone("tcp4", "192.0.2.10:443", nil)
-		callbacks.GotConn(httptrace.GotConnInfo{Conn: httpTraceTestConn{remote: httpTraceTestAddr("192.0.2.10:443")}})
 		time.Sleep(time.Millisecond)
 		callbacks.ConnectDone("tcp6", "[2001:db8::1]:443", errHTTPRenderTest)
 		callbacks.TLSHandshakeStart()
 		callbacks.TLSHandshakeDone(tls.ConnectionState{
-			Version: tls.VersionTLS13, CipherSuite: tls.TLS_AES_128_GCM_SHA256,
+			HandshakeComplete: true, Version: tls.VersionTLS13, CipherSuite: tls.TLS_AES_128_GCM_SHA256,
 			PeerCertificates: []*x509.Certificate{verifiedCertificate, unrelatedCertificate},
 			VerifiedChains:   [][]*x509.Certificate{{verifiedCertificate}},
 		}, nil)
+		callbacks.GotConn(httptrace.GotConnInfo{Conn: httpTraceTestConn{remote: httpTraceTestAddr("192.0.2.10:443")}})
+		callbacks.TLSHandshakeDone(tls.ConnectionState{}, errHTTPRenderTest)
 		return &http.Response{
 			StatusCode: http.StatusOK, Status: "200 OK", Proto: "HTTP/1.1",
 			Header: http.Header{}, Body: http.NoBody, Request: request,
@@ -214,7 +262,7 @@ func TestHTTPTracePairsSelectedConnectAttemptAndCertificateVerification(t *testi
 	if len(views[0].Attempts) != 2 || views[0].Attempts[0].Selected || !views[0].Attempts[1].Selected {
 		t.Fatalf("connect attempts = %+v, want only tcp4 selected", views[0].Attempts)
 	}
-	if views[0].TLS == nil || !views[0].TLS.Verified || len(views[0].TLS.Certificates) != 2 {
+	if views[0].TLS == nil || views[0].TLS.Verified == nil || !*views[0].TLS.Verified || len(views[0].TLS.Certificates) != 2 {
 		t.Fatalf("TLS trace = %+v, want verified handshake with two peer certificates", views[0].TLS)
 	}
 	for i, wantVerified := range []bool{true, false} {

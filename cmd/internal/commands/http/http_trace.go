@@ -47,7 +47,7 @@ type httpTraceConnectAttempt struct {
 type httpTraceTLS struct { //nolint:govet // Grouping TLS labels keeps snapshot construction readable.
 	certificates                       []*asym.CertInfo
 	version, cipher, alpn, verifyError string
-	verified                           bool
+	verified                           *bool
 }
 
 type httpTraceView struct { //nolint:govet // Field order keeps timing JSON in its documented reading order.
@@ -74,14 +74,15 @@ type httpTraceConnectView struct {
 	Selected bool   `json:"selected"`
 }
 
-type httpTraceTLSView struct { //nolint:govet // Field order keeps the human-oriented JSON representation stable.
-	Version      string            `json:"version"`
-	Cipher       string            `json:"cipher"`
+type httpTraceTLSView struct {
+	Version      string            `json:"version,omitempty"`
+	Cipher       string            `json:"cipher,omitempty"`
 	ALPN         string            `json:"alpn,omitempty"`
-	Verified     bool              `json:"verified"`
+	Verified     *bool             `json:"verified,omitempty"`
 	VerifyError  string            `json:"verification_error,omitempty"`
 	Handshake    string            `json:"handshake,omitempty"`
 	Certificates []json.RawMessage `json:"certificates,omitempty"`
+	incomplete   bool
 }
 
 func newHTTPTrace() *httpTrace { return &httpTrace{} }
@@ -136,24 +137,27 @@ func (trace *httpTrace) roundTrip(request *http.Request, transport http.RoundTri
 			}
 			trace.mu.Unlock()
 		},
-		TLSHandshakeStart: func() { setTime(&hop.tlsStart) },
-		TLSHandshakeDone: func(state tls.ConnectionState, _ error) {
-			certificates := make([]*asym.CertInfo, len(state.PeerCertificates))
-			chains, verifyErr := tlsconfig.VerifiedChains(&state, trace.tlsConfig, request.URL.Hostname())
-			for i, certificate := range state.PeerCertificates {
-				certificates[i] = asym.NewCertInfo(certificate)
-				certificates[i].Verified = certificateInVerifiedChains(certificate, chains)
-			}
-			detail := &httpTraceTLS{
-				version: tls.VersionName(state.Version), cipher: tls.CipherSuiteName(state.CipherSuite),
-				alpn: state.NegotiatedProtocol, verified: len(chains) > 0, certificates: certificates,
-			}
-			if verifyErr != nil {
-				detail.verifyError = verifyErr.Error()
-			}
+		TLSHandshakeStart: func() {
 			trace.mu.Lock()
-			hop.tlsDone = time.Now()
-			hop.tls = detail
+			defer trace.mu.Unlock()
+			if hop.selectedConnect == nil {
+				// A proxy handshake can precede the origin handshake on the same hop.
+				hop.tlsStart, hop.tlsDone, hop.tls = time.Now(), time.Time{}, nil
+			}
+		},
+		TLSHandshakeDone: func(state tls.ConnectionState, err error) {
+			done := time.Now()
+			if err != nil || !state.HandshakeComplete {
+				trace.mu.Lock()
+				if hop.tls == nil {
+					hop.tlsDone = done
+				}
+				trace.mu.Unlock()
+				return
+			}
+			detail := trace.tlsDetails(&state, request.URL.Hostname())
+			trace.mu.Lock()
+			hop.tlsDone, hop.tls = done, detail
 			trace.mu.Unlock()
 		},
 		GotConn: func(info httptrace.GotConnInfo) {
@@ -191,6 +195,27 @@ func (trace *httpTrace) roundTrip(request *http.Request, transport http.RoundTri
 	return response, nil
 }
 
+func (trace *httpTrace) tlsDetails(state *tls.ConnectionState, host string) *httpTraceTLS {
+	detail := &httpTraceTLS{
+		version: tls.VersionName(state.Version), cipher: tls.CipherSuiteName(state.CipherSuite),
+		alpn: state.NegotiatedProtocol,
+	}
+	if len(state.PeerCertificates) == 0 {
+		return detail
+	}
+	chains, verifyErr := tlsconfig.VerifiedChains(state, trace.tlsConfig, host)
+	detail.verified = new(len(chains) > 0)
+	if verifyErr != nil {
+		detail.verifyError = verifyErr.Error()
+	}
+	detail.certificates = make([]*asym.CertInfo, len(state.PeerCertificates))
+	for i, certificate := range state.PeerCertificates {
+		detail.certificates[i] = asym.NewCertInfo(certificate)
+		detail.certificates[i].Verified = certificateInVerifiedChains(certificate, chains)
+	}
+	return detail
+}
+
 func unfinishedConnectAttempt(attempts []*httpTraceConnectAttempt, network, address string) *httpTraceConnectAttempt {
 	for i := len(attempts) - 1; i >= 0; i-- {
 		attempt := attempts[i]
@@ -212,8 +237,11 @@ func connectAttemptForAddress(attempts []*httpTraceConnectAttempt, network, addr
 
 // httpTraceVerified explains a verification failure that an --insecure* flag tolerated.
 func httpTraceVerified(detail *httpTraceTLSView) string {
+	if detail.Verified == nil {
+		return ""
+	}
 	if detail.VerifyError == "" {
-		return strconv.FormatBool(detail.Verified)
+		return strconv.FormatBool(*detail.Verified)
 	}
 	return "false (" + detail.VerifyError + ")"
 }
@@ -279,10 +307,14 @@ func (trace *httpTrace) views() []httpTraceView {
 				Handshake:    elapsed(hop.tlsStart, firstNonZero(hop.tlsDone, hop.firstByte, hop.end)),
 				Certificates: certificates,
 			}
-		} else if selected != nil && !selected.tlsDone.IsZero() {
-			// A failed handshake still has a measured duration, even when
-			// no session established a TLS version or peer identity.
-			view.TLS = &httpTraceTLSView{Handshake: elapsed(selected.tlsStart, selected.tlsDone)}
+		} else {
+			start, done := hop.tlsStart, firstNonZero(hop.tlsDone, hop.end)
+			if selected != nil && !selected.tlsDone.IsZero() {
+				start, done = selected.tlsStart, selected.tlsDone
+			}
+			if duration := elapsed(start, done); duration != "" {
+				view.TLS = &httpTraceTLSView{Handshake: duration, incomplete: true}
+			}
 		}
 		views = append(views, view)
 	}
@@ -378,12 +410,16 @@ func (trace *httpTrace) writeText(output io.Writer, options textdisplay.Options)
 			{Label: "total", Value: view.Total},
 		})
 		if detail := view.TLS; detail != nil {
+			handshake := detail.Handshake
+			if detail.incomplete {
+				handshake = "not completed after " + handshake
+			}
 			fields := []textdisplay.Field{
 				{Label: "version", Value: detail.Version},
 				{Label: "cipher", Value: detail.Cipher},
 				{Label: "alpn", Value: detail.ALPN},
 				{Label: "verified", Value: httpTraceVerified(detail)},
-				{Label: "handshake", Value: detail.Handshake},
+				{Label: "handshake", Value: handshake},
 			}
 			for _, certificate := range detail.Certificates {
 				fields = append(fields, textdisplay.Field{Label: "certificate", Value: string(certificate)})

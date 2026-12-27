@@ -195,7 +195,7 @@ func TestHTTP3VerifiesOriginBeforeSending(t *testing.T) {
 	)
 	require.NoError(t, err)
 	assert.Equal(t, "ok", body)
-	assert.Regexp(t, `(?m)^\s*verified\s+false\b`, trace)
+	assert.Regexp(t, `(?m)^\s*verified\s+false \(verify TLS peer: .+\)$`, trace)
 }
 
 func TestHTTP3RejectsCleartextBeforeIO(t *testing.T) {
@@ -279,7 +279,7 @@ func TestHTTP3ConnectTimeoutDoesNotFallBackToTCP(t *testing.T) {
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 	assert.Empty(t, stdout)
 	assert.Contains(t, httpTraceLineContaining(stderr, address), "udp")
-	assert.Regexp(t, `(?m)^\s*handshake\s+\S+`, stderr)
+	assertIncompleteTLSHandshake(t, stderr)
 	assert.NotContains(t, stderr, "tcp")
 }
 

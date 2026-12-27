@@ -127,7 +127,10 @@ For HTTP/3, **--connect-timeout 0** removes the SwYS setup deadline. SwYS sends 
 
 SwYS follows redirects by default. A 307 or 308 preserves the current method and body. If that hop still needs a body streamed from stdin, SwYS writes the redirect response and returns an error. Once a 301, 302, or 303 drops the body, later redirects continue without it. File and multipart uploads reopen their files only for a replay. Use --follow=false to return the first response.
 
-Tracing writes connection and timing diagnostics to stderr, leaving ordinary body output on stdout. TLS verification is enabled by default; use custom trust settings for private services instead of disabling verification when possible. --insecure-no-verify lets a request proceed when the certificate or hostname fails verification, and --trace still reports the result, including against --ca. --insecure enables every insecure carve-out, including cleartext credentials.
+Tracing writes connection and timing diagnostics to stderr, leaving ordinary body output on stdout.
+If a TLS handshake does not complete, the trace shows how long it ran and omits
+the verification result. TLS verification is enabled by default. Use custom
+trust settings for private services instead of disabling verification when possible. --insecure-no-verify lets a request proceed when the certificate or hostname fails verification, and --trace still reports the result, including against --ca. --insecure enables every insecure carve-out, including cleartext credentials.
 
 ## Authenticate
 
