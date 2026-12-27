@@ -474,7 +474,7 @@ func applyDNSTransportOptions(cmd *cobra.Command, queries []dnsQuery, options *d
 			queries[i].httpMode = options.httpMode
 			queries[i].http3DNSHint = options.http3DNSHint
 		}
-		if transport == dnsquery.TransportQUIC || httpflags.UsesQUIC(queries[i].httpMode) {
+		if endpoint := queries[i].endpoint; endpoint != nil && endpoint.CanUseQUIC(queries[i].httpMode) {
 			hasQUIC = true
 			queries[i].quicSize = options.quicSize
 		}
@@ -490,7 +490,7 @@ func applyDNSTransportOptions(cmd *cobra.Command, queries []dnsQuery, options *d
 		return fmt.Errorf("%w: %w", ErrInvalidDNSOptions, err)
 	}
 	if err := settings.ValidateQUICPacketSize(cmd, options.quicSize, hasQUIC,
-		"an @quic:// resolver or an @https:// resolver with --http 3 or fullauto"); err != nil {
+		"an @quic:// resolver or a direct @https:// resolver with --http 3 or fullauto"); err != nil {
 		return fmt.Errorf("%w: %w", ErrInvalidDNSOptions, err)
 	}
 	return nil

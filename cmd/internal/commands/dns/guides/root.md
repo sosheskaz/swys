@@ -56,8 +56,9 @@ or IPv6 headers on constrained paths. To test a known path, use
 **--quic-initial-packet-size 1252** (1200–1452 bytes, excluding UDP and IP
 headers). Too large a value can prevent the handshake. Path MTU discovery
 can increase the size after setup. **dns.quic-initial-packet-size** overrides
-**network.quic-initial-packet-size** for DoQ and the QUIC attempts of HTTPS
-resolvers using **3** or **fullauto**. Other resolvers ignore the setting.
+**network.quic-initial-packet-size** for DoQ and the QUIC attempts of direct
+HTTPS resolvers using **3** or **fullauto**. The flag requires at least one
+such resolver. Other resolvers ignore the setting.
 
 For an unsuccessful HTTP response, DNS-over-HTTPS reports the numeric status code.
 

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -35,6 +36,60 @@ func TestCRPCConfiguredHTTPMode(t *testing.T) {
 	assert.Contains(t, diagnostics, "Connect transport: HTTP/2.0")
 }
 
+func TestCRPCCleartextFullAutoIgnoresSavedPacketSize(t *testing.T) { //nolint:paralleltest // Completion reads process-wide configuration.
+	handler, calls := elizaHandler(t)
+	server := startSchemaServer(t, handler)
+	complete := configuredHTTPCompletion(t, "crpc.http='fullauto'\ncrpc.quic-initial-packet-size=1199")
+	args := []string{"--config", os.Getenv("SWYS_CONFIG"), "crpc", server.URL, "--list"}
+	out, _, err := run(t, nil, args...)
+	if assert.NoError(t, err) {
+		assert.Contains(t, out, elizaService)
+	}
+	assert.Contains(t, complete(server.URL, elizaService+"/"), elizaService+"/Say")
+	_, _, err = run(t, &unexpectedInput{t: t}, append(args, "--quic-initial-packet-size", "1252")...)
+	require.ErrorContains(t, err, "--quic-initial-packet-size")
+	assert.Equal(t, ":4\n", complete(server.URL, "--quic-initial-packet-size", "1252", elizaService+"/"))
+	assert.Zero(t, calls.Load(), "schema discovery invoked an application method")
+}
+
+func TestCRPCProxiedFullAutoIgnoresSavedPacketSize(t *testing.T) {
+	// net/http caches the proxy environment, so use a fresh process.
+	if os.Getenv("SWYS_CRPC_PROXY_CHILD") == "1" {
+		complete := configuredHTTPCompletion(t, "crpc.http='fullauto'\ncrpc.quic-initial-packet-size=1199")
+		args := []string{"--config", os.Getenv("SWYS_CONFIG"), "crpc", "https://invoke.test" + echoMethod, "-d", "{}"}
+		_, _, err := run(t, nil, args...)
+		require.ErrorContains(t, err, "Forbidden")
+		assert.Equal(t, ":4\n", complete("https://complete.test", elizaService+"/"))
+		args[3] = "https://reject.test" + echoMethod
+		_, _, err = run(t, &unexpectedInput{t: t}, append(args, "--quic-initial-packet-size", "1252")...)
+		require.ErrorContains(t, err, "--quic-initial-packet-size")
+		assert.Equal(t, ":4\n", complete("https://reject.test", "--quic-initial-packet-size", "1252", elizaService+"/"))
+		return
+	}
+	t.Parallel()
+	var invoked, completed atomic.Bool
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, http.MethodConnect, r.Method)
+		switch r.Host {
+		case "invoke.test:443":
+			invoked.Store(true)
+		case "complete.test:443":
+			completed.Store(true)
+		default:
+			t.Errorf("unexpected proxy request for %q", r.Host)
+		}
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	t.Cleanup(proxy.Close)
+	child := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^"+t.Name()+"$")
+	child.Env = append(os.Environ(), "SWYS_CRPC_PROXY_CHILD=1", "HTTPS_PROXY="+proxy.URL,
+		"https_proxy="+proxy.URL, "NO_PROXY=", "no_proxy=")
+	output, err := child.CombinedOutput()
+	require.NoError(t, err, "client subprocess: %s", output)
+	assert.True(t, invoked.Load(), "invocation did not reach the proxy")
+	assert.True(t, completed.Load(), "completion did not reach the proxy")
+}
+
 func TestCRPCRejectsIncompatibleHTTPBeforeContact(t *testing.T) {
 	t.Parallel()
 	var requests atomic.Int32
@@ -52,6 +107,7 @@ func TestCRPCRejectsIncompatibleHTTPBeforeContact(t *testing.T) {
 		{"explicit bidi", []string{server.URL + echoMethod, "--stream", "bidi", "--http", "1.1"}},
 		{"inferred bidi", []string{server.URL, elizaService + "/Converse", "--protoset", protoset, "--http", "1.1"}},
 		{"TCP packet size", []string{server.URL, "--http", "2", "--quic-initial-packet-size", "1252"}},
+		{"cleartext fullauto packet size", []string{server.URL, "--http", "fullauto", "--quic-initial-packet-size", "1252"}},
 		{"offline packet size", []string{"--protoset", protoset, "--quic-initial-packet-size", "1252"}},
 		{"offline hint", []string{"--protoset", protoset, "--http3-dns-hint"}},
 		{"offline discovery", []string{"--protoset", protoset, "--http", "2"}},

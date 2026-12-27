@@ -95,6 +95,10 @@ func prepareHTTPHeaders(cmd *cobra.Command, options *httpOptions, method string,
 	if err != nil {
 		return nil, err
 	}
+	if err := settings.ValidateQUICPacketSize(cmd, options.quicInitialPacketSize,
+		options.quicPacketSizeApplies(method, address, headers), "a QUIC route with --http 3 or --http fullauto"); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInvalidFlags, err)
+	}
 	if len(options.files) != 0 && headers.Get("Content-Type") != "" {
 		return nil, fmt.Errorf("%w: multipart Content-Type is generated with its boundary", ErrInvalidFlags)
 	}
@@ -133,10 +137,6 @@ func validateHTTPOptions(cmd *cobra.Command, options *httpOptions, method string
 	if err := httpflags.Validate(options.httpVersion); err != nil {
 		return fmt.Errorf("%w: %w", ErrInvalidFlags, err)
 	}
-	if err := settings.ValidateQUICPacketSize(cmd, options.quicInitialPacketSize,
-		httpflags.UsesQUIC(options.httpVersion), "--http 3 or --http fullauto"); err != nil {
-		return fmt.Errorf("%w: %w", ErrInvalidFlags, err)
-	}
 	if options.timeout < 0 || options.requestTimeout < 0 || options.maxRedirects < 0 {
 		return fmt.Errorf("%w: timeouts and --max-redirects cannot be negative", ErrInvalidFlags)
 	}
@@ -147,6 +147,13 @@ func validateHTTPOptions(cmd *cobra.Command, options *httpOptions, method string
 		return err
 	}
 	return validateHTTPTLSOptions(cmd, options)
+}
+
+func (options *httpOptions) quicPacketSizeApplies(method string, address *url.URL, headers http.Header) bool {
+	// A fullauto redirect can reach a direct HTTPS origin even when the
+	// initial route cannot use QUIC. HTTP/3 requires a direct first hop.
+	return options.httpVersion == httpclient.FullAuto && options.follow && options.maxRedirects > 0 && headers.Get("Upgrade") == "" ||
+		httpclient.CanUseQUIC(options.httpVersion, &http.Request{URL: address, Method: method, Header: headers})
 }
 
 func validateHTTPOutputOptions(options *httpOptions, formatChanged bool) error {

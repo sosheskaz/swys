@@ -15,7 +15,6 @@ import (
 func registerHTTPSettings(manager *settings.Manager, cmd *cobra.Command, options *httpOptions) {
 	manager.Register(cmd,
 		httpflags.Rule(),
-		settings.QUICPacketSizeRule(func(*cobra.Command) bool { return httpflags.UsesQUIC(options.httpVersion) }),
 		httpflags.HintRule(&options.httpVersion, nil, settings.NetworkHTTP3Hint),
 		settings.Rule{
 			Name: "stdin", Choices: []string{httpStdinAuto, httpStdinNever, httpStdinAlways},
@@ -58,6 +57,14 @@ func registerHTTPSettings(manager *settings.Manager, cmd *cobra.Command, options
 		},
 		settings.Rule{Name: commandio.ConnectTimeoutFlagName, Fallback: "network.connect-timeout"},
 		settings.Rule{Name: "timeout", Fallback: "network.timeout"},
+		settings.QUICPacketSizeRule(func(c *cobra.Command) bool {
+			method, address, err := httpMethodURL(c, c.Flags().Args())
+			if err != nil {
+				return false
+			}
+			headers, err := parseHTTPHeaders(options.headers)
+			return err == nil && options.quicPacketSizeApplies(method, address, headers)
+		}),
 	)
 	auth.ExplicitFlags(manager, cmd)
 	manager.Explicit(cmd, "header", "resolve", httpDataFlagName, httpFormatJSON, "form", "file",

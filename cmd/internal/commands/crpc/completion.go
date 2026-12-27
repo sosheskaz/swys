@@ -479,7 +479,7 @@ func remoteCompletionSchema(line completion, prefix string, kind completionKind)
 		return nil, err
 	}
 	size := settings.quicInitialPacketSize
-	if httpflags.UsesQUIC(mode) && !cmd.Flags().Changed(clisettings.QUICPacketSizeFlag) {
+	if settings.quicPacketSizeApplies(line.target) && !cmd.Flags().Changed(clisettings.QUICPacketSizeFlag) {
 		entry, err := line.defaults.Get(cmd, "crpc."+clisettings.QUICPacketSizeFlag)
 		if err != nil {
 			return nil, err

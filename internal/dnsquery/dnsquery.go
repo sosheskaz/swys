@@ -73,6 +73,21 @@ type Endpoint struct {
 // Address returns the endpoint's normalized host and port.
 func (e Endpoint) Address() string { return e.address }
 
+// CanUseQUIC reports whether this resolver can use DoQ or HTTP/3.
+func (e Endpoint) CanUseQUIC(httpMode string) bool {
+	if e.dohURL == nil {
+		return e.Transport == TransportQUIC
+	}
+	u := e.httpsURL()
+	return httpclient.CanUseQUIC(httpMode, &http.Request{URL: &u, Method: http.MethodPost})
+}
+
+func (e Endpoint) httpsURL() url.URL {
+	u := *e.dohURL
+	u.Host = e.address
+	return u
+}
+
 // Request describes one DNS lookup.
 type Request struct { //nolint:govet // Field order follows request semantics and the public contract.
 	Resolver              Resolver
@@ -720,8 +735,7 @@ func exchangeHTTPS(ctx context.Context, q *externalDNS.Msg, e Endpoint, request 
 	if err != nil {
 		return nil, "", err
 	}
-	u := *e.dohURL
-	u.Host = e.address
+	u := e.httpsURL()
 	config, err := tlsConfig(e, request.TLSConfig)
 	if err != nil {
 		return nil, "", err

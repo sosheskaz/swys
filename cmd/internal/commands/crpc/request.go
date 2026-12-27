@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"strings"
 	"sync"
 
@@ -102,7 +103,7 @@ func validateDiscoveryURL(cmd *cobra.Command, args []string, settings *options, 
 func validateHTTP(cmd *cobra.Command, settings *options, target targetSelection) error {
 	offline := target.mode.Discovery() && settings.protoset != ""
 	if err := clisettings.ValidateQUICPacketSize(cmd, settings.quicInitialPacketSize,
-		!offline && httpflags.UsesQUIC(settings.httpMode), "a remote operation with --http 3 or --http fullauto"); err != nil {
+		settings.quicPacketSizeApplies(target), "a direct HTTPS route with --http 3 or --http fullauto"); err != nil {
 		return fmt.Errorf("%w: %w", ErrInvalidFlags, err)
 	}
 	if offline {
@@ -124,6 +125,10 @@ func validateHTTP(cmd *cobra.Command, settings *options, target targetSelection)
 		return fmt.Errorf("%w: --http %s: %w", ErrInvalidFlags, settings.httpMode, err)
 	}
 	return nil
+}
+
+func (opts *options) quicPacketSizeApplies(target targetSelection) bool {
+	return (!target.mode.Discovery() || opts.protoset == "") && httpclient.CanUseQUIC(opts.httpMode, &http.Request{URL: target.base})
 }
 
 var errDuplexHTTP = fmt.Errorf("%w: --http 1.1 is incompatible with reflection and bidirectional streaming, which require HTTP/2 or HTTP/3", ErrInvalidFlags)

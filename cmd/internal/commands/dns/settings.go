@@ -21,7 +21,15 @@ func registerDNSSettings(manager *settings.Manager, command *cobra.Command, opti
 	manager.Register(command,
 		mode, httpflags.HintRule(&options.httpMode, usesDNSOverHTTPS, ""),
 		settings.QUICPacketSizeRule(func(cmd *cobra.Command) bool {
-			return usesDNSQUIC(cmd, httpflags.UsesQUIC(options.httpMode))
+			for _, arg := range cmd.Flags().Args() {
+				if raw, ok := strings.CutPrefix(arg, "@"); ok {
+					query := dnsQuery{server: raw, port: options.port, portSet: cmd.Flags().Changed("port")}
+					if err := parseDNSEndpoint(&query); err == nil && query.endpoint.CanUseQUIC(options.httpMode) {
+						return true
+					}
+				}
+			}
+			return false
 		}),
 		settings.Rule{
 			Name: "resolver", Choices: []string{dnsResolverSystem, dnsResolverDirect},

@@ -54,7 +54,8 @@ For **--http 3** or **--http fullauto**, the first QUIC datagram carries
 bytes) for both reflection and calls. Allow space for UDP and IP headers.
 A large override can prevent the handshake. Path MTU discovery can increase
 the size later. **crpc.quic-initial-packet-size** overrides the shared
-**network.quic-initial-packet-size** setting for Connect RPC.
+**network.quic-initial-packet-size** setting for Connect RPC. The flag
+requires direct HTTPS. Cleartext and proxied routes ignore the settings.
 
 ## Work with files and pipelines
 
