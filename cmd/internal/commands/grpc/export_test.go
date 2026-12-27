@@ -50,7 +50,7 @@ func ExportReadRequestFile(ctx context.Context, path string, limit int64) ([]byt
 }
 
 func ExportReflectSchema(ctx context.Context, connection *grpcapi.ClientConn) ([]string, error) {
-	schema, _, err := reflectGRPCSchema(ctx, connection, "", "", "")
+	schema, _, err := reflectGRPCSchema(ctx, connection, "")
 	if err != nil {
 		return nil, err
 	}
