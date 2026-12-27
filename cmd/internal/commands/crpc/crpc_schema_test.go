@@ -483,3 +483,62 @@ func TestCRPCDiscoveryRequiresALiteralTrailingSlash(t *testing.T) {
 	require.ErrorIs(t, err, connectrpc.ErrEndpoint)
 	assert.Empty(t, output)
 }
+
+func TestCRPCDiscoveryModes(t *testing.T) {
+	t.Parallel()
+	file := writeProtoset(t, schemaSet(false))
+	out, _, err := run(t, &unexpectedInput{t: t}, "crpc", "--protoset", file, "--list")
+	require.NoError(t, err)
+	assert.Equal(t, "example.v1.EchoService\n", out)
+	out, _, err = run(t, &unexpectedInput{t: t}, "crpc", "--protoset", file, echoMethod, "--describe", "--list=false")
+	require.NoError(t, err)
+	assert.Contains(t, out, "example.v1.Request")
+	for _, tc := range []struct {
+		want string
+		args []string
+	}{
+		{"--protoset requires a file path", []string{"--protoset", "", "--list"}},
+		{"pass SERVICE/METHOD", []string{"--protoset", "missing.pb", "https://example.test" + echoMethod, "--template"}},
+		{"requires a SYMBOL", []string{"--describe", "example.v1.EchoService"}},
+		{"SERVICE/METHOD", []string{"--template", "example.v1.EchoService"}},
+		{"mutually exclusive", []string{"--protoset", "missing.pb", "--list", "--describe"}},
+		{"names a method", []string{"--protoset", "missing.pb", echoMethod, "--list"}},
+		{"pass the target as an argument", []string{"--describe=example.v1.Request"}},
+		{"--input applies only to invocation", []string{"--protoset", "missing.pb", echoMethod, "--template", "-i", "missing.json"}},
+	} {
+		_, _, err = run(t, &unexpectedInput{t: t}, append([]string{"crpc"}, tc.args...)...)
+		require.ErrorContains(t, err, tc.want)
+	}
+}
+
+func TestCRPCDiscoveryExplainsAmbiguousURL(t *testing.T) {
+	t.Parallel()
+	const service = "example.v1.EchoService"
+	for _, args := range [][]string{
+		{"--list", service},
+		{"--list", service, "localhost"},
+		{"--list", service, "localhost", "--auth-bearer-file", "missing-token"},
+		{"--describe", service, "https://localhost"},
+		{"--describe", service},
+		{"--template", service + "/Echo"},
+	} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			t.Parallel()
+			// Expire reflection immediately and keep the endpoint on loopback.
+			flags := []string{"crpc", "--reflection-timeout", "1ns", "--resolve", service + ":443:127.0.0.1"}
+			_, _, err := run(t, &unexpectedInput{t: t}, append(flags, args...)...)
+			hint := "read the argument as the URL"
+			if len(args) > 2 {
+				hint = "read the first argument as the URL"
+			}
+			require.ErrorContains(t, err, hint)
+			assert.ErrorContains(t, err, "provide a URL or --protoset")
+		})
+	}
+	server := startSchemaServer(t, http.NotFoundHandler())
+	for _, address := range []string{server.URL, server.Listener.Addr().String()} {
+		_, _, err := run(t, nil, "crpc", "--list", address)
+		require.Error(t, err)
+		assert.NotContains(t, err.Error(), "as the URL", address)
+	}
+}

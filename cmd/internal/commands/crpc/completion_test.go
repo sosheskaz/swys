@@ -113,6 +113,19 @@ func TestCRPCCompletionHidesInapplicableFlags(t *testing.T) {
 			assert.NotContains(t, output, absent+"\t")
 		}
 	}
+}
+
+func TestCRPCDisabledListCompletion(t *testing.T) {
+	t.Parallel()
+	output, _, err := run(t, nil, "__complete", "crpc", "https://example.test", "example.v1.EchoService/Echo", "--list=false", "--")
+	require.NoError(t, err)
+	assert.Contains(t, output, "--template\t")
+	assert.Contains(t, output, "--describe\t")
+	assert.Contains(t, output, "--data\t")
+}
+
+func TestCRPCDiscoveryStreamCompletion(t *testing.T) {
+	t.Parallel()
 	for _, flag := range []string{"--list", "--describe", "--template"} {
 		t.Run("stream values with "+flag, func(t *testing.T) {
 			t.Parallel()
@@ -302,4 +315,11 @@ func TestCRPCCompletionFailureDoesNotPrintServerMessages(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, ":4\n", output)
 	assert.NotContains(t, diagnostics, "private server details")
+}
+
+func TestCRPCListBooleanCompletion(t *testing.T) {
+	t.Parallel()
+	output, _, err := run(t, nil, "__complete", "crpc", "https://127.0.0.1:1"+echoMethod, "--auth-basic", "user:pass", "--list=")
+	require.NoError(t, err)
+	assert.Equal(t, "true\nfalse\n:4\n", output)
 }

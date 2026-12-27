@@ -56,16 +56,22 @@ type completionProbe struct {
 func registerCompletion(command *cobra.Command, lifecycle *commandio.Lifecycle) {
 	probe := &completionProbe{defaults: lifecycle.Settings}
 	command.ValidArgsFunction = func(cmd *cobra.Command, args []string, prefix string) ([]string, cobra.ShellCompDirective) {
-		if len(args) != 1 {
+		mode, err := rpcmode.Selected(cmd.Flags(), ErrInvalidFlags)
+		offline := len(args) == 0 && mode.Discovery() && cmd.Flags().Changed(flagProtoset)
+		if err != nil || (!offline && len(args) != 1) {
 			return nil, cobra.ShellCompDirectiveNoFileComp
 		}
-		return probe.completeSchema(cmd, prefix, "", completeMethod)
-	}
-	for name, kind := range map[string]completionKind{flagList: completeService, flagDescribe: completeSymbol, flagTemplate: completeMethod} {
-		register := func(cmd *cobra.Command, _ []string, prefix string) ([]string, cobra.ShellCompDirective) {
-			return probe.completeSchema(cmd, prefix, name, kind)
+		switch mode {
+		case rpcmode.List:
+			return probe.completeSchema(cmd, prefix, flagList, completeService)
+		case rpcmode.Describe:
+			return probe.completeSchema(cmd, prefix, flagDescribe, completeSymbol)
+		case rpcmode.Template:
+			return probe.completeSchema(cmd, prefix, flagTemplate, completeMethod)
+		case rpcmode.Invoke:
+			return probe.completeSchema(cmd, prefix, "", completeMethod)
 		}
-		mustComplete(command, name, register)
+		return nil, cobra.ShellCompDirectiveNoFileComp
 	}
 	mustComplete(command, "format", probe.formatCompletion())
 	mustComplete(command, flagStream, probe.streamCompletion())
@@ -644,19 +650,8 @@ func addEnums(enums protoreflect.EnumDescriptors, add func(string, string)) {
 }
 
 func hasDiscoveryFlag(cmd *cobra.Command) bool {
-	return cmd.Flags().Changed(flagList) || cmd.Flags().Changed(flagDescribe) || cmd.Flags().Changed(flagTemplate)
-}
-
-func incompatibleDiscovery(cmd *cobra.Command, selected string) bool {
-	for _, name := range []string{
-		flagList, flagDescribe, flagTemplate,
-		flagData, flagInput, flagInputEncoding, flagStdin, flagStream, flagWait, flagTimeout, flagMaxMessageSize,
-	} {
-		if name != selected && cmd.Flags().Changed(name) {
-			return true
-		}
-	}
-	return false
+	mode, err := rpcmode.Selected(cmd.Flags(), ErrInvalidFlags)
+	return err != nil || mode.Discovery()
 }
 
 // prepareCompletion reports whether a completion request completes command.
@@ -687,11 +682,13 @@ func hideInapplicableFlags(command, probe *cobra.Command) {
 		}
 	}
 	if hasDiscoveryFlag(probe) {
-		hide(flagData, flagInput, flagInputEncoding, flagStdin, flagStream, flagWait, flagTimeout, flagMaxMessageSize)
+		hide(invocationOnlyFlags...)
 	}
-	for _, name := range []string{flagList, flagDescribe, flagTemplate} {
-		if incompatibleDiscovery(probe, name) {
-			hide(name)
+	hide(rpcmode.HiddenForCompletion(probe.Flags(), probe.Flags().Arg(1))...)
+	for _, name := range invocationOnlyFlags {
+		if probe.Flags().Changed(name) {
+			hide(flagList, flagDescribe, flagTemplate)
+			break
 		}
 	}
 	if probe.Flags().Changed(flagData) {

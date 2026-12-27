@@ -18,6 +18,7 @@ import (
 	"github.com/sosheskaz/swys/cmd/internal/cli/auth"
 	"github.com/sosheskaz/swys/cmd/internal/cli/commandio"
 	"github.com/sosheskaz/swys/cmd/internal/cli/httpflags"
+	"github.com/sosheskaz/swys/cmd/internal/cli/rpcmode"
 	"github.com/sosheskaz/swys/internal/connectrpc"
 	"github.com/sosheskaz/swys/internal/contextio"
 	"github.com/sosheskaz/swys/internal/dnsquery"
@@ -45,9 +46,9 @@ type validatedLine struct {
 // validateLine runs those checks for execution and shell completion alike;
 // piped reports whether stdin is a pipe when --stdin auto leaves the choice open.
 func validateLine(cmd *cobra.Command, args []string, settings *options, piped func() bool) (validatedLine, error) {
-	target, err := selectTarget(args, settings)
+	target, err := selectTarget(cmd, args)
 	if err != nil {
-		return validatedLine{}, err
+		return validatedLine{}, discoveryError(cmd, args, err)
 	}
 	settings.mode = target.mode
 	if err := validateHTTP(cmd, settings, target); err != nil {
@@ -55,6 +56,9 @@ func validateLine(cmd *cobra.Command, args []string, settings *options, piped fu
 	}
 	if source, ok := auth.Selected(cmd.Flags()); ok && target.base == nil {
 		return validatedLine{}, fmt.Errorf("%w: --%s requires a remote target", ErrInvalidFlags, source)
+	}
+	if err := validateDiscoveryURL(cmd, args, settings, target); err != nil {
+		return validatedLine{}, discoveryError(cmd, args, err)
 	}
 	secure := target.base != nil && target.base.Scheme == "https"
 	if err := validate(cmd, settings, secure, selectsStdin(cmd, settings, piped)); err != nil {
@@ -72,6 +76,26 @@ func validateLine(cmd *cobra.Command, args []string, settings *options, piped fu
 		return validatedLine{}, err
 	}
 	return validatedLine{target: target, headers: headers, resolver: resolver}, nil
+}
+
+// The old --list SERVICE HOST and --describe SYMBOL HOST forms put the
+// intended host last. Never send credentials to an inferred origin, even
+// during completion. Custom headers can also carry application secrets.
+func validateDiscoveryURL(cmd *cobra.Command, args []string, settings *options, target targetSelection) error {
+	if target.base == nil || settings.protoset != "" || !hasDiscoveryFlag(cmd) {
+		return nil
+	}
+	if target.mode != rpcmode.List && target.mode != rpcmode.Describe {
+		return nil
+	}
+	address := strings.ToLower(args[0])
+	if strings.HasPrefix(address, "https://") || strings.HasPrefix(address, "http://") {
+		return nil
+	}
+	if _, authFlag := auth.Selected(cmd.Flags()); authFlag || settings.cert != "" || len(settings.headers) > 0 {
+		return fmt.Errorf("%w: --%s with credentials or --header requires an explicit https:// or http:// URL first", ErrInvalidFlags, target.mode.FlagName())
+	}
+	return nil
 }
 
 func validateHTTP(cmd *cobra.Command, settings *options, target targetSelection) error {
@@ -119,7 +143,7 @@ func prepare(cmd *cobra.Command, args []string, settings *options) (*preparation
 	}
 	schema, err := loadSchema(cmd, settings, target, connection, headers)
 	if err != nil {
-		return nil, err
+		return nil, discoveryError(cmd, args, err)
 	}
 	if target.mode.Discovery() {
 		output, err := renderDiscovery(schema, settings, target)

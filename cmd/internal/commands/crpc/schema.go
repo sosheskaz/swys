@@ -30,52 +30,82 @@ type targetSelection struct {
 	mode     rpcmode.Mode
 }
 
-func (settings *options) selection() (rpcmode.Mode, string) {
-	switch {
-	case settings.list != "":
-		return rpcmode.List, settings.list
-	case settings.describe != "":
-		return rpcmode.Describe, settings.describe
-	case settings.template != "":
-		return rpcmode.Template, settings.template
-	default:
-		return rpcmode.Invoke, ""
+// Only the diagnostic depends on spelling. Argument roles are always
+// determined by the flags and positional count, even for a bare hostname.
+func discoveryError(cmd *cobra.Command, args []string, err error) error {
+	if len(args) == 0 || cmd.Flags().Changed(flagProtoset) {
+		return err
 	}
+	mode, modeErr := rpcmode.Selected(cmd.Flags(), ErrInvalidFlags)
+	if modeErr != nil || !mode.Discovery() {
+		return err
+	}
+	if !protoreflect.FullName(args[0]).IsValid() && !connectrpc.ValidMethod(args[0]) {
+		return err
+	}
+	argument := "the argument"
+	if len(args) > 1 {
+		argument = "the first argument"
+	}
+	return fmt.Errorf("%w (SwYS read %s as the URL. For discovery, provide a URL or --protoset. Put the URL before the target)", err, argument)
 }
 
-func selectTarget(args []string, settings *options) (targetSelection, error) {
-	mode, name := settings.selection()
-	discovery := targetSelection{mode: mode, name: name}
-	if !mode.Discovery() {
-		discovery.mode = rpcmode.List
+func selectTarget(cmd *cobra.Command, args []string) (targetSelection, error) {
+	mode, err := rpcmode.Selected(cmd.Flags(), ErrInvalidFlags)
+	if err != nil {
+		return targetSelection{}, err
 	}
-	if len(args) == 0 {
-		if settings.protoset == "" {
-			return targetSelection{}, fmt.Errorf("%w: provide a URL, or --protoset for offline discovery", ErrInvalidFlags)
+	offline := cmd.Flags().Changed(flagProtoset)
+	pos := rpcmode.Args(args, mode, offline)
+	if !pos.HasEndpoint && !offline {
+		return targetSelection{}, fmt.Errorf("%w: provide a URL, or --protoset for offline discovery", ErrInvalidFlags)
+	}
+	// Only a remote template may take its method from the URL.
+	if mode == rpcmode.Template && pos.HasEndpoint && !pos.HasTarget {
+		return procedureTarget(pos, mode)
+	}
+	name, err := rpcmode.Target(mode, pos.Target, pos.HasTarget, ErrInvalidFlags)
+	if err != nil {
+		return targetSelection{}, err
+	}
+	if !pos.HasEndpoint {
+		if mode == rpcmode.Template && !connectrpc.ValidMethod(name) {
+			return targetSelection{}, fmt.Errorf("%w: with --protoset and --template, pass SERVICE/METHOD as the argument", ErrInvalidFlags)
 		}
-		return discovery, nil
+		if mode == rpcmode.Invoke {
+			mode = rpcmode.List
+		}
+		return targetSelection{mode: mode, name: strings.TrimPrefix(name, "/")}, nil
 	}
-	base, err := connectrpc.ParseBase(args[0])
-	if err != nil {
-		return targetSelection{}, err
-	}
-	if mode.Discovery() && len(args) > 1 {
-		return targetSelection{}, fmt.Errorf("%w: discovery does not take a positional method", ErrInvalidFlags)
-	}
-	if len(args) == 1 && (mode.Discovery() || base.Path == "" || strings.HasSuffix(base.EscapedPath(), "/")) {
-		discovery.base = base
-		return discovery, nil
-	}
-	method := ""
-	if len(args) == 2 {
-		method = args[1]
-	}
-	endpoint, err := connectrpc.ParseEndpoint(args[0], method)
-	if err != nil {
-		return targetSelection{}, err
-	}
-	return targetSelection{endpoint: endpoint, base: endpoint.BaseURL()}, nil
+	return remoteTarget(pos, mode, name)
 }
+
+func remoteTarget(pos rpcmode.Positionals, mode rpcmode.Mode, name string) (targetSelection, error) {
+	if mode == rpcmode.Template || (mode == rpcmode.Invoke && pos.HasTarget) {
+		return procedureTarget(pos, mode)
+	}
+	base, err := connectrpc.ParseBase(pos.Endpoint)
+	if err != nil {
+		return targetSelection{}, err
+	}
+	if mode == rpcmode.Invoke {
+		if base.Path != "" && !strings.HasSuffix(base.EscapedPath(), "/") {
+			return procedureTarget(pos, mode)
+		}
+		mode = rpcmode.List
+	}
+	return targetSelection{base: base, mode: mode, name: name}, nil
+}
+
+func procedureTarget(pos rpcmode.Positionals, mode rpcmode.Mode) (targetSelection, error) {
+	endpoint, err := connectrpc.ParseEndpoint(pos.Endpoint, pos.Target)
+	if err != nil {
+		return targetSelection{}, err
+	}
+	return targetSelection{endpoint: endpoint, base: endpoint.BaseURL(), mode: mode, name: strings.TrimPrefix(endpoint.Procedure, "/")}, nil
+}
+
+var invocationOnlyFlags = []string{flagData, flagInput, flagInputEncoding, flagStdin, flagStream, flagWait, flagTimeout, flagMaxMessageSize}
 
 func validateSchemaOptions(cmd *cobra.Command, settings *options) error {
 	if settings.protoset != "" && settings.reflectSchema {
@@ -84,20 +114,8 @@ func validateSchemaOptions(cmd *cobra.Command, settings *options) error {
 	if cmd.Flags().Changed(flagProtoset) && (settings.protoset == "" || settings.protoset == "-") {
 		return fmt.Errorf("%w: --protoset requires a file path", ErrInvalidFlags)
 	}
-	selections := 0
-	for _, name := range []string{flagList, flagDescribe, flagTemplate} {
-		if cmd.Flags().Changed(name) {
-			if cmd.Flag(name).Value.String() == "" {
-				return fmt.Errorf("%w: --%s requires a nonempty symbol", ErrInvalidFlags, name)
-			}
-			selections++
-		}
-	}
-	if selections > 1 {
-		return fmt.Errorf("%w: --list, --describe, and --template are mutually exclusive", ErrInvalidFlags)
-	}
 	if settings.mode.Discovery() {
-		for _, name := range []string{flagData, flagInput, flagInputEncoding, flagStdin, flagStream, flagWait, flagTimeout, flagMaxMessageSize} {
+		for _, name := range invocationOnlyFlags {
 			if cmd.Flags().Changed(name) {
 				return fmt.Errorf("%w: --%s applies only to invocation", ErrInvalidFlags, name)
 			}
@@ -116,10 +134,8 @@ func loadSchema(
 		return nil, nil //nolint:nilnil // no explicit schema source means schema-free invocation
 	}
 	symbol := target.name
-	if target.mode == rpcmode.Template {
+	if target.mode == rpcmode.Template || target.mode == rpcmode.Invoke {
 		symbol, _, _ = strings.Cut(target.name, "/")
-	} else if !target.mode.Discovery() {
-		symbol, _, _ = strings.Cut(strings.TrimPrefix(target.endpoint.Procedure, "/"), "/")
 	}
 	ctx, cancel := commandio.NetworkSetupContext(cmd.Context(), settings.reflectionTimeout)
 	defer cancel()

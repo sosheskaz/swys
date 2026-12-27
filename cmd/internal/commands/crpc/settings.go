@@ -14,7 +14,7 @@ import (
 )
 
 func (opts *options) invocation(cmd *cobra.Command) bool {
-	target, err := selectTarget(cmd.Flags().Args(), opts)
+	target, err := selectTarget(cmd, cmd.Flags().Args())
 	return err == nil && !target.mode.Discovery()
 }
 
@@ -25,7 +25,7 @@ func (opts *options) remote(cmd *cobra.Command) bool {
 func registerCRPCSettings(manager *settings.Manager, cmd *cobra.Command, opts *options) {
 	invocation, remote := opts.invocation, opts.remote
 	textDiscovery := func(c *cobra.Command) bool {
-		target, err := selectTarget(c.Flags().Args(), opts)
+		target, err := selectTarget(c, c.Flags().Args())
 		return err == nil && target.mode.Discovery() && target.mode != rpcmode.Template
 	}
 	mode := httpflags.Rule()

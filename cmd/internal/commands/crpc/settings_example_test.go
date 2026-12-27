@@ -22,7 +22,10 @@ timeout = "invalid during invocation"
 	require.NoError(t, err)
 	require.Equal(t, "example.v1.EchoService\n", output)
 
-	_, _, err = run(t, nil, "--config", path, "crpc", "http://127.0.0.1:1"+echoMethod)
+	output, _, err = run(t, nil, "--config", path, "crpc", "--protoset", protoset, "example.v1.EchoService", "--list", "--template=false")
+	require.NoError(t, err)
+	require.Equal(t, "Echo\n", output)
+	_, _, err = run(t, nil, "--config", path, "crpc", "http://127.0.0.1:1"+echoMethod, "--list=false")
 	require.ErrorContains(t, err, "crpc.timeout")
 }
 

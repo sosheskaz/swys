@@ -69,7 +69,7 @@ const (
 type options struct {
 	// tlsConfig is the dialed configuration, kept so diagnostics can report tolerated verification failures.
 	tlsConfig                                        *tls.Config
-	stream, protoset, list, describe, template       string
+	stream, protoset                                 string
 	data, stdin, format, httpMode                    string
 	ca, cert, key, serverName                        string
 	headers, resolves                                []string
@@ -92,7 +92,7 @@ func newCommand(lifecycle *commandio.Lifecycle) (*cobra.Command, *options) {
 	var pending *preparation
 	command := &cobra.Command{
 		Annotations:       lifecycle.FlagCompletions.Annotations(),
-		Use:               "crpc [URL] [SERVICE/METHOD]",
+		Use:               "crpc [URL] [SERVICE/METHOD|SYMBOL]",
 		Aliases:           []string{"connectrpc"},
 		Short:             "Call Connect RPC services with JSON",
 		Args:              cobra.MaximumNArgs(2),
@@ -108,7 +108,7 @@ func newCommand(lifecycle *commandio.Lifecycle) (*cobra.Command, *options) {
 		SupportsInput: true, SupportsOutput: true,
 		InputPrepared: true, ClearInheritedStreams: true,
 		UsesStdin: func(cmd *cobra.Command) bool {
-			target, err := selectTarget(cmd.Flags().Args(), settings)
+			target, err := selectTarget(cmd, cmd.Flags().Args())
 			return auth.UsesStdin(cmd.Flags()) || tlsconfig.UsesStdin(cmd) ||
 				err == nil && !target.mode.Discovery() && requestSourceUsesStdin(cmd, settings, pipedStdin(cmd))
 		},
@@ -147,9 +147,11 @@ func newCommand(lifecycle *commandio.Lifecycle) (*cobra.Command, *options) {
 	flags.StringVar(&settings.protoset, flagProtoset, "", "binary protobuf FileDescriptorSet path")
 	flags.BoolVar(&settings.reflectSchema, flagReflect, false, "use server reflection to validate the method and request")
 	flags.DurationVar(&settings.reflectionTimeout, flagReflectionTimeout, commandio.DefaultNetworkTimeout, "whole reflection lookup timeout (0 disables)")
-	flags.StringVar(&settings.list, flagList, "", "list methods of a service")
-	flags.StringVar(&settings.describe, flagDescribe, "", "describe a protobuf symbol")
-	flags.StringVar(&settings.template, flagTemplate, "", "print an editable JSON request for SERVICE/METHOD")
+	rpcmode.AddFlags(flags, rpcmode.Usage{
+		List:     "list services or the methods of SERVICE",
+		Describe: "describe SYMBOL or SERVICE/METHOD",
+		Template: "print an editable JSON request for SERVICE/METHOD or a procedure URL",
+	})
 	flags.StringVar(&settings.stream, flagStream, "", "RPC mode: unary, server, client, or bidi (default unary)")
 	flags.DurationVarP(&settings.wait, flagWait, "w", 0, "response drain timeout after sending ends (0 disables)")
 	flags.StringVarP(&settings.data, flagData, "d", "", "literal JSON request")

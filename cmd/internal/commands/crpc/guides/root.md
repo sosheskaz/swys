@@ -98,9 +98,24 @@ write their single response only after successful final status.
 
 ## Discover a schema
 
-A bare origin lists services. Add --list SERVICE to list its methods, or
---describe SYMBOL to inspect a protobuf descriptor. A literal trailing slash
-marks a routed base URL. Explicit discovery flags always treat the URL as a base.
+A bare origin lists services. A literal trailing slash marks a routed base
+URL. Choose one boolean flag before or after the positional target.
+**--list** lists services or the methods of a service. **--describe** accepts
+a symbol, SERVICE/METHOD or /SERVICE/METHOD. Both treat the URL as a base.
+**--template** accepts a procedure URL or a separate method. Omit request
+flags during discovery.
+
+Keep the URL first and pass the target separately. For example, replace
+--list=SERVICE with --list SERVICE after the URL. Without a protoset,
+**swys crpc --list SERVICE** treats SERVICE as the URL and attempts reflection.
+The old order **--list SERVICE HOST** sends the lookup to SERVICE.
+
+For remote **--list** and **--describe** with --auth-*, --cert or --header,
+put an explicit **https://** or **http://** URL first. This also applies to
+Tab completion. Sending --auth-* credentials over http:// still requires
+--insecure-cleartext-auth or --insecure.
+
+The following commands require a reachable server with Connect reflection.
 
 ```sh
 swys crpc demo.connectrpc.com
@@ -116,7 +131,10 @@ swys crpc --protoset api.protoset --list example.v1.EchoService
 ```
 
 --protoset loads a binary FileDescriptorSet, including imports, without
-reflection. Offline discovery needs no URL. Discovery defaults to text;
+reflection. With a discovery flag and --protoset, a single argument is always
+the target. Pass SERVICE/METHOD instead of a procedure URL for an offline
+template. With two arguments the first is the URL. Authentication flags
+require a URL. Discovery defaults to text.
 --format plain uses the same undecorated list/protobuf layout, and --format
 json emits a JSON list or protobuf descriptor.
 Descriptor and template strings, including templates completed after -d, write
@@ -153,7 +171,7 @@ decoding the descriptors. --max-message-size controls RPC payloads only.
 method. Reflection supplies the schema:
 
 ```sh
-swys crpc demo.connectrpc.com --template connectrpc.eliza.v1.ElizaService/Say -o request.json
+swys crpc demo.connectrpc.com connectrpc.eliza.v1.ElizaService/Say --template -o request.json
 swys crpc demo.connectrpc.com connectrpc.eliza.v1.ElizaService/Say --reflect -i request.json -o response.json
 ```
 
@@ -207,7 +225,7 @@ as Authorization: Bearer; the matching --auth-basic forms take USER:PASSWORD.
 Prefer files or variables because literal values appear in process listings
 and shell history. These flags own the Authorization header, apply to
 reflection and completion, and conflict with an Authorization --header.
-Credentials over http:// also need --insecure-cleartext-auth or --insecure.
+Using --auth-* over http:// requires --insecure-cleartext-auth or --insecure.
 
 --insecure-no-verify lets a call proceed when the certificate or hostname
 fails verification; -v still reports the result. --insecure enables every
