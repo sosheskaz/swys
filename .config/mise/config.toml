@@ -47,6 +47,7 @@ depends = [
   "lint:platforms",
   "test:coverage-report",
   "test:coverage-publisher",
+  "test:native-selector",
   "test:tasks",
   "test:unit",
 ]
@@ -67,3 +68,8 @@ run = "lefthook install"
 [tasks."test:coverage-publisher"]
 description = "Test trusted coverage publication with local API fixtures"
 run = "node .github/tests/coverage-comment.test.cjs"
+
+# Go's ./... pattern skips dot directories, so test:unit never reaches this package.
+[tasks."test:native-selector"]
+description = "Test which native platforms a PR selects"
+run = "go test ./.github/scripts/native"

@@ -44,8 +44,9 @@ mise run scan:vuln
 ```
 
 `mise run check` runs Go lint, platform-specific vet checks, coverage-reporter
-tests, task-runner tests, and unit tests. Every CI run includes shuffled unit
-tests with coverage on Ubuntu and `mise run lint:platforms` for all eight
+tests, native selector tests, task-runner tests, and unit tests.
+Every CI run includes shuffled unit tests with coverage on Ubuntu and
+`mise run lint:platforms` for all eight
 targets. PRs touching platform-specific Go code also run native tests for
 the affected systems on Windows, macOS, or FreeBSD. The `ci: windows`
 label requests Windows tests for shared changes. Same-repository Release
