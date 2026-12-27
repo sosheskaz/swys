@@ -18,6 +18,7 @@ import (
 	"github.com/sosheskaz/swys/cmd/internal/cli/auth"
 	"github.com/sosheskaz/swys/cmd/internal/cli/commandio"
 	"github.com/sosheskaz/swys/cmd/internal/cli/httpflags"
+	"github.com/sosheskaz/swys/cmd/internal/cli/rpcmode"
 	"github.com/sosheskaz/swys/internal/connectrpc"
 	"github.com/sosheskaz/swys/internal/contextio"
 	"github.com/sosheskaz/swys/internal/dnsquery"
@@ -45,7 +46,7 @@ type validatedLine struct {
 // validateLine runs those checks for execution and shell completion alike;
 // piped reports whether stdin is a pipe when --stdin auto leaves the choice open.
 func validateLine(cmd *cobra.Command, args []string, settings *options, piped func() bool) (validatedLine, error) {
-	target, err := selectTarget(args, settings)
+	target, err := selectTarget(cmd, args)
 	if err != nil {
 		return validatedLine{}, err
 	}
@@ -119,6 +120,9 @@ func prepare(cmd *cobra.Command, args []string, settings *options) (*preparation
 	}
 	schema, err := loadSchema(cmd, settings, target, connection, headers)
 	if err != nil {
+		if target.mode == rpcmode.List && target.name == "" && settings.protoset == "" && hasDiscoveryFlag(cmd) {
+			return nil, fmt.Errorf("%w (SwYS read the argument as the URL. For discovery, provide a URL or --protoset)", err)
+		}
 		return nil, err
 	}
 	if target.mode.Discovery() {

@@ -483,3 +483,37 @@ func TestCRPCDiscoveryRequiresALiteralTrailingSlash(t *testing.T) {
 	require.ErrorIs(t, err, connectrpc.ErrEndpoint)
 	assert.Empty(t, output)
 }
+
+func TestCRPCDiscoveryModes(t *testing.T) {
+	t.Parallel()
+	file := writeProtoset(t, schemaSet(false))
+	out, _, err := run(t, &unexpectedInput{t: t}, "crpc", "--protoset", file, "--list")
+	require.NoError(t, err)
+	assert.Equal(t, "example.v1.EchoService\n", out)
+	out, _, err = run(t, &unexpectedInput{t: t}, "crpc", "--protoset", file, echoMethod, "--describe", "--list=false")
+	require.NoError(t, err)
+	assert.Contains(t, out, "example.v1.Request")
+	for _, tc := range []struct {
+		want string
+		args []string
+	}{
+		{"pass SERVICE/METHOD", []string{"--protoset", "missing.pb", "https://example.test" + echoMethod, "--template"}},
+		{"requires a SYMBOL", []string{"--describe", "example.v1.EchoService"}},
+		{"SERVICE/METHOD", []string{"--template", "example.v1.EchoService"}},
+		{"mutually exclusive", []string{"--protoset", "missing.pb", "--list", "--describe"}},
+		{"names a method", []string{"--protoset", "missing.pb", echoMethod, "--list"}},
+		{"pass the target as an argument", []string{"--describe=example.v1.Request"}},
+		{"--input applies only to invocation", []string{"--protoset", "missing.pb", echoMethod, "--template", "-i", "missing.json"}},
+	} {
+		_, _, err = run(t, &unexpectedInput{t: t}, append([]string{"crpc"}, tc.args...)...)
+		require.ErrorContains(t, err, tc.want)
+	}
+}
+
+func TestCRPCListExplainsLoneURL(t *testing.T) {
+	t.Parallel()
+	server := startSchemaServer(t, http.NotFoundHandler())
+	_, _, err := run(t, &unexpectedInput{t: t}, "crpc", "--list", server.URL)
+	require.ErrorContains(t, err, "read the argument as the URL")
+	require.ErrorContains(t, err, "provide a URL or --protoset")
+}

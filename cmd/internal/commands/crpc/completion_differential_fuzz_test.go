@@ -188,7 +188,7 @@ var crpcFuzzSlots = []crpcFuzzSlot{
 	// -v is boolean, so pflag gives the cluster's value to -d.
 	{name: "data-cluster", flag: "-vd", prefixes: crpcFuzzDataPrefixes, fill: "{}", data: true},
 	{name: "data-cluster-inline", flag: "-vd=", prefixes: crpcFuzzDataPrefixes, fill: "{}", data: true, joined: true},
-	{name: "list-inline", flag: "--list=", prefixes: []string{"", "example.", "zz"}, fill: crpcFuzzService, joined: true},
+	{name: "list-inline", flag: "--list=", prefixes: []string{"", "t", "f"}, fill: "true", joined: true, static: true},
 }
 
 var crpcFuzzDataPrefixes = []string{"", "{", `'{"`, `"{"`, "zz"}
@@ -212,6 +212,7 @@ func FuzzCRPCCompletionStaysWithinExecution(f *testing.F) {
 	add := func(target uint8, slot string, prefix uint8, elements ...string) {
 		f.Add(target, crpcFuzzSlotIndex(f, slot), prefix, crpcFuzzElementIndexes(f, elements...))
 	}
+	add(0, "list-inline", 0)
 	add(0, "method", 2, "cleartext-auth", "bearer")
 	add(1, "method", 2, "ca")
 	add(1, "describe", 2, "ca", "bearer")
@@ -260,6 +261,13 @@ func decodeCRPCFuzzLine(targetChoice, slotChoice, prefixChoice uint8, choices []
 		}
 		positional = positional || target == "" && element.positional
 		line.elements = append(line.elements, element)
+	}
+	// The discovery selectors are booleans. Their following symbols are
+	// positional too, and a lone symbol without a protoset would be a real host.
+	if target == "" && !line.changed("protoset") && (slot.flag == "--list" || slot.flag == "--describe" || slot.flag == "--template" ||
+		line.changed("list") || line.changed("describe") || line.changed("template")) {
+
+		return nil, "", false
 	}
 	return line, prefix, targetOK && slotOK && prefixOK && !positional
 }

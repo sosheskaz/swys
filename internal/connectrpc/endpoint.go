@@ -20,6 +20,11 @@ type Endpoint struct {
 	Procedure string
 }
 
+// ValidMethod checks a positional procedure without requiring a server URL.
+func ValidMethod(method string) bool {
+	return procedurePattern.MatchString("/" + strings.TrimPrefix(method, "/"))
+}
+
 // ParseEndpoint accepts a full procedure URL or a base URL and SERVICE/METHOD.
 func ParseEndpoint(address, method string) (Endpoint, error) {
 	parsed, err := parseAddress(address)
@@ -32,11 +37,10 @@ func ParseEndpoint(address, method string) (Endpoint, error) {
 		if len(parts) >= 3 && procedurePattern.MatchString("/"+strings.Join(parts[len(parts)-2:], "/")) {
 			return Endpoint{}, fmt.Errorf("%w: URL already names a method; use a trailing slash for a routed base URL", ErrEndpoint)
 		}
-		method = "/" + strings.TrimPrefix(method, "/")
-		if !procedurePattern.MatchString(method) {
+		if !ValidMethod(method) {
 			return Endpoint{}, fmt.Errorf("%w: expected SERVICE/METHOD", ErrEndpoint)
 		}
-		path = strings.TrimRight(path, "/") + method
+		path = strings.TrimRight(path, "/") + "/" + strings.TrimPrefix(method, "/")
 	}
 	parts := strings.Split(path, "/")
 	if len(parts) < 3 {
