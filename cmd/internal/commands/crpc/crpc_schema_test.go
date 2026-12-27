@@ -510,10 +510,34 @@ func TestCRPCDiscoveryModes(t *testing.T) {
 	}
 }
 
-func TestCRPCListExplainsLoneURL(t *testing.T) {
+func TestCRPCDiscoveryExplainsAmbiguousURL(t *testing.T) {
 	t.Parallel()
+	const service = "example.v1.EchoService"
+	for _, args := range [][]string{
+		{"--list", service},
+		{"--list", service, "localhost"},
+		{"--list", service, "localhost", "--auth-bearer-file", "missing-token"},
+		{"--describe", service, "https://localhost"},
+		{"--describe", service},
+		{"--template", service + "/Echo"},
+	} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			t.Parallel()
+			// Expire reflection immediately and keep the endpoint on loopback.
+			flags := []string{"crpc", "--reflection-timeout", "1ns", "--resolve", service + ":443:127.0.0.1"}
+			_, _, err := run(t, &unexpectedInput{t: t}, append(flags, args...)...)
+			hint := "read the argument as the URL"
+			if len(args) > 2 {
+				hint = "read the first argument as the URL"
+			}
+			require.ErrorContains(t, err, hint)
+			assert.ErrorContains(t, err, "provide a URL or --protoset")
+		})
+	}
 	server := startSchemaServer(t, http.NotFoundHandler())
-	_, _, err := run(t, &unexpectedInput{t: t}, "crpc", "--list", server.URL)
-	require.ErrorContains(t, err, "read the argument as the URL")
-	require.ErrorContains(t, err, "provide a URL or --protoset")
+	for _, address := range []string{server.URL, server.Listener.Addr().String()} {
+		_, _, err := run(t, nil, "crpc", "--list", address)
+		require.Error(t, err)
+		assert.NotContains(t, err.Error(), "as the URL", address)
+	}
 }

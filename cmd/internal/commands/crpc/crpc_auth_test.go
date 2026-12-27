@@ -64,6 +64,59 @@ func TestCRPCAuthValidationPrecedesNetwork(t *testing.T) {
 	})
 }
 
+func TestCRPCDiscoveryCredentialsRequireExplicitHTTPS(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, mode string
+		flags      []string
+	}{
+		{"bearer", "--list", []string{"--auth-bearer", "fixture-token"}},
+		{"header", "--describe", []string{"-H", "authorization: Bearer fixture-token"}},
+		{"custom header", "--list", []string{"-H", "X-API-Key: fixture-token"}},
+		{"client identity", "--describe", []string{"--cert", "missing.crt", "--key", "missing.key"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			recorder := &authorizationRecorder{}
+			server, ca := startTLSSchemaServer(t, recorder)
+			// Stand in for the old SERVICE HOST order with a reachable first argument.
+			args := append([]string{"crpc", "--ca", ca}, tc.flags...)
+			args = append(args, tc.mode, server.Listener.Addr().String())
+			_, _, err := run(t, &unexpectedInput{t: t}, append(args, "localhost")...)
+			output, _, completionErr := run(t, &unexpectedInput{t: t}, append(append([]string{"__complete"}, args...), "example.v1.E")...)
+			require.NoError(t, completionErr)
+			assert.NotContains(t, output, "example.v1.EchoService")
+			reflection, calls := recorder.split()
+			assert.Empty(t, reflection, "execution or completion contacted the first argument")
+			assert.Empty(t, calls)
+			require.ErrorIs(t, err, errInvalidCRPCFlags)
+			require.ErrorContains(t, err, "explicit https://")
+		})
+	}
+}
+
+func TestCRPCDiscoveryExplicitScheme(t *testing.T) {
+	t.Parallel()
+	recorder := &authorizationRecorder{}
+	server, ca := startTLSSchemaServer(t, recorder)
+	args := []string{"crpc", "--auth-bearer", "fixture-token", "--ca", ca, server.URL, "--list"}
+	output, _, err := run(t, nil, append(args, "example.v1.EchoService")...)
+	require.NoError(t, err)
+	assert.Equal(t, "Echo\n", output)
+	output, _, err = run(t, nil, append(append([]string{"__complete"}, args...), "example.v1.E")...)
+	require.NoError(t, err)
+	assert.Contains(t, output, "example.v1.EchoService")
+	reflection, _ := recorder.split()
+	require.GreaterOrEqual(t, len(reflection), 2)
+	for _, values := range reflection {
+		assert.Equal(t, []string{"Bearer fixture-token"}, values)
+	}
+
+	plain, _ := schemaServer(t, schemaSet(false), "")
+	_, _, err = run(t, nil, "crpc", plain.URL, "--list", "--auth-basic", "user:pass", "--insecure")
+	require.ErrorContains(t, err, "explicit https://")
+}
+
 func TestCRPCAuthFileCannotBeOutput(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "token")

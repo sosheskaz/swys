@@ -48,7 +48,7 @@ type validatedLine struct {
 func validateLine(cmd *cobra.Command, args []string, settings *options, piped func() bool) (validatedLine, error) {
 	target, err := selectTarget(cmd, args)
 	if err != nil {
-		return validatedLine{}, err
+		return validatedLine{}, discoveryError(cmd, args, err)
 	}
 	settings.mode = target.mode
 	if err := validateHTTP(cmd, settings, target); err != nil {
@@ -57,12 +57,15 @@ func validateLine(cmd *cobra.Command, args []string, settings *options, piped fu
 	if source, ok := auth.Selected(cmd.Flags()); ok && target.base == nil {
 		return validatedLine{}, fmt.Errorf("%w: --%s requires a remote target", ErrInvalidFlags, source)
 	}
-	secure := target.base != nil && target.base.Scheme == "https"
-	if err := validate(cmd, settings, secure, selectsStdin(cmd, settings, piped)); err != nil {
-		return validatedLine{}, err
-	}
 	headers, err := parseHeaders(settings.headers)
 	if err != nil {
+		return validatedLine{}, err
+	}
+	if err := validateDiscoveryURL(cmd, args, settings, headers); err != nil {
+		return validatedLine{}, discoveryError(cmd, args, err)
+	}
+	secure := target.base != nil && target.base.Scheme == "https"
+	if err := validate(cmd, settings, secure, selectsStdin(cmd, settings, piped)); err != nil {
 		return validatedLine{}, err
 	}
 	if err := auth.RejectHeader(cmd.Flags(), len(headers.Values("Authorization")) != 0, ErrInvalidFlags); err != nil {
@@ -73,6 +76,29 @@ func validateLine(cmd *cobra.Command, args []string, settings *options, piped fu
 		return validatedLine{}, err
 	}
 	return validatedLine{target: target, headers: headers, resolver: resolver}, nil
+}
+
+// The old --list SERVICE HOST and --describe SYMBOL HOST forms put the
+// intended host last. Never send credentials to an inferred origin, even
+// during completion. Custom headers can also carry application secrets.
+func validateDiscoveryURL(cmd *cobra.Command, args []string, settings *options, headers *connect.Header) error {
+	if settings.protoset != "" || (settings.mode != rpcmode.List && settings.mode != rpcmode.Describe) || !hasDiscoveryFlag(cmd) {
+		return nil
+	}
+	address := strings.ToLower(args[0])
+	if strings.HasPrefix(address, "https://") {
+		return nil
+	}
+	_, authFlag := auth.Selected(cmd.Flags())
+	if authFlag || settings.cert != "" || len(headers.Values("Authorization")) > 0 ||
+		len(headers.Values("Proxy-Authorization")) > 0 || len(headers.Values("Cookie")) > 0 {
+
+		return fmt.Errorf("%w: --%s with credentials requires an explicit https:// URL first", ErrInvalidFlags, settings.mode.FlagName())
+	}
+	if len(settings.headers) > 0 && !strings.HasPrefix(address, "http://") {
+		return fmt.Errorf("%w: --%s with --header requires an explicit https:// or http:// URL first", ErrInvalidFlags, settings.mode.FlagName())
+	}
+	return nil
 }
 
 func validateHTTP(cmd *cobra.Command, settings *options, target targetSelection) error {
@@ -120,10 +146,7 @@ func prepare(cmd *cobra.Command, args []string, settings *options) (*preparation
 	}
 	schema, err := loadSchema(cmd, settings, target, connection, headers)
 	if err != nil {
-		if target.mode == rpcmode.List && target.name == "" && settings.protoset == "" && hasDiscoveryFlag(cmd) {
-			return nil, fmt.Errorf("%w (SwYS read the argument as the URL. For discovery, provide a URL or --protoset)", err)
-		}
-		return nil, err
+		return nil, discoveryError(cmd, args, err)
 	}
 	if target.mode.Discovery() {
 		output, err := renderDiscovery(schema, settings, target)

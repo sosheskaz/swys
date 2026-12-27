@@ -108,6 +108,12 @@ flags during discovery.
 Keep the URL first and pass the target separately. For example, replace
 --list=SERVICE with --list SERVICE after the URL. Without a protoset,
 **swys crpc --list SERVICE** treats SERVICE as the URL and attempts reflection.
+The old order **--list SERVICE HOST** sends the lookup to SERVICE.
+
+For remote **--list** and **--describe** with --auth-*, a client certificate,
+or an Authorization, Proxy-Authorization or Cookie header, put an explicit
+**https://** URL first. This applies to completion too, even with --insecure.
+Other custom headers require an explicit http:// or https:// URL.
 
 The following commands require a reachable server with Connect reflection.
 
@@ -219,7 +225,8 @@ as Authorization: Bearer; the matching --auth-basic forms take USER:PASSWORD.
 Prefer files or variables because literal values appear in process listings
 and shell history. These flags own the Authorization header, apply to
 reflection and completion, and conflict with an Authorization --header.
-Credentials over http:// also need --insecure-cleartext-auth or --insecure.
+Where cleartext authentication is allowed, --auth-* over http:// requires
+--insecure-cleartext-auth or --insecure.
 
 --insecure-no-verify lets a call proceed when the certificate or hostname
 fails verification; -v still reports the result. --insecure enables every

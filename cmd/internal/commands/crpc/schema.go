@@ -30,6 +30,26 @@ type targetSelection struct {
 	mode     rpcmode.Mode
 }
 
+// Only the diagnostic depends on spelling. Argument roles are always
+// determined by the flags and positional count, even for a bare hostname.
+func discoveryError(cmd *cobra.Command, args []string, err error) error {
+	if len(args) == 0 || cmd.Flags().Changed(flagProtoset) {
+		return err
+	}
+	mode, modeErr := rpcmode.Selected(cmd.Flags(), ErrInvalidFlags)
+	if modeErr != nil || !mode.Discovery() {
+		return err
+	}
+	if !protoreflect.FullName(args[0]).IsValid() && !connectrpc.ValidMethod(args[0]) {
+		return err
+	}
+	argument := "the argument"
+	if len(args) > 1 {
+		argument = "the first argument"
+	}
+	return fmt.Errorf("%w (SwYS read %s as the URL. For discovery, provide a URL or --protoset. Put the URL before the target)", err, argument)
+}
+
 func selectTarget(cmd *cobra.Command, args []string) (targetSelection, error) {
 	mode, err := rpcmode.Selected(cmd.Flags(), ErrInvalidFlags)
 	if err != nil {
