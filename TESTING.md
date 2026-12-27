@@ -34,8 +34,9 @@ more assertions, fixtures, or coverage do not automatically mean better tests.
 
    For shared files, CI also looks for `runtime.GOOS` and a quoted OS name
    in the same file. This can select extra tests and can miss indirect checks.
-   Add the **ci: windows** label to request Windows tests immediately and on
-   subsequent pushes. Remove it to stop requesting runs on future pushes.
+   Add the **ci: windows**, **ci: macos** or **ci: freebsd** label to request
+   that system's tests immediately and on subsequent pushes. Remove it to stop
+   requesting runs on future pushes.
 
    Same-repository PRs from `release-please--branches--main` into `main`
    run the full native matrix once. CI runs `go vet` and shuffled tests on Linux, macOS,
@@ -265,7 +266,7 @@ never fixture data; generate ephemeral private fixtures during test setup.
 
 | Policy                                | Enforced by                                                                                                         |
 | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| Unit tests and platform checks        | Ubuntu vets eight targets. Platform changes add the corresponding native tests. `ci: windows` requests Windows. Release PRs run all OSes. |
+| Unit tests and platform checks        | Ubuntu vets eight targets. Platform changes add the corresponding native tests. `ci: windows`, `ci: macos` and `ci: freebsd` request a system. Release PRs run all OSes. |
 | Coverage changes investigated         | CI summary and artifact; sticky comment for same-repository PRs; explain meaningful losses                          |
 | Benchmarks don't rot                  | CI benchmark smoke run (`-benchtime=1x`)                                                                            |
 | Runnable fuzz targets mutate          | CI discovery-driven smoke campaign (`-fuzztime=100x` per target); weekly and on-demand `explore` in `fuzz.yml`      |

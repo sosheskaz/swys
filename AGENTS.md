@@ -48,10 +48,11 @@ tests, native selector tests, task-runner tests, and unit tests.
 Every CI run includes shuffled unit tests with coverage on Ubuntu and
 `mise run lint:platforms` for all eight
 targets. PRs touching platform-specific Go code also run native tests for
-the affected systems on Windows, macOS, or FreeBSD. The `ci: windows`
-label requests Windows tests for shared changes. Same-repository Release
-Please PRs into `main` run the full native matrix on Linux, macOS, and
-Windows runners and in a FreeBSD amd64 QEMU VM, with `-race` once per OS.
+the affected systems on Windows, macOS, or FreeBSD. The `ci: windows`,
+`ci: macos`, and `ci: freebsd` labels request a system's tests for shared
+changes. Same-repository Release Please PRs into `main` run the full native
+matrix on Linux, macOS, and Windows runners and in a FreeBSD amd64 QEMU VM,
+with `-race` once per OS.
 Fuzz mutation, benchmarks, vulnerability scanning, and changed-file
 configuration checks remain separate.
 Lefthook configures formatting and configuration checks in `.config/lefthook.yml`.
