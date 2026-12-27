@@ -25,8 +25,9 @@ It uses Cobra; `.config/mise/config.toml` defines the toolchain and task configu
 - `internal/contextio/` handles cancellable reads and opens;
   `internal/securefile/` implements platform-specific private-file protections.
 - `cmd/guides/` contains root and generated-command guides; each
-  `cmd/internal/commands/<family>/guides/` directory contains that family's guides. Follow
-  [the help authoring standard](docs/help-authoring.md) when changing them.
+  `cmd/internal/commands/<family>/guides/` directory contains that family's
+  guides. Follow [the help authoring standard](docs/help-authoring.md) when
+  changing them.
 
 ## Commands and validation
 
@@ -69,11 +70,22 @@ fixtures small, consolidate related tests, and review assertion failure paths
 for panics, blocked workers, and missed cleanup. Prefer deterministic coordination
 and applicable facilities in the pinned Go version over custom timing machinery.
 
+For platform-specific failures, distinguish a test fixture assumption from a
+product defect. Reproduce on the affected OS and architecture when possible.
+Check that the regression test actually ran there. Cross-platform vet and a
+passing job with a skipped test leave runtime behavior unverified.
+
 ## Command behavior
 
 - Register command-specific preparation with the shared `commandio` lifecycle.
   Keep family-specific validation and state in the owning command package;
   preserve shared flag, completion, and I/O behavior.
+- When changing argument parsing, try the previous syntax as well as the new
+  syntax. Check which host, file, or stream each form selects before allowing
+  side effects. An old command line must not silently redirect credentials.
+- Treat remote shell completion as a network client. Share destination and
+  credential validation with execution. Test both paths against a local
+  server and verify that locally invalid arguments send no requests.
 - Use Cobra's configured input, output, and error streams. Preserve error
   identity when wrapping failures, and close output filters before their files.
 - Preserve validation before output-file mutation and the existing same-file
