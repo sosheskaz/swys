@@ -3,19 +3,16 @@ package http_test
 import (
 	"context"
 	"crypto/tls"
-	"errors"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"testing"
 	"time"
 
@@ -23,6 +20,8 @@ import (
 	"github.com/quic-go/quic-go/http3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/sosheskaz/swys/cmd/internal/testcmd"
 )
 
 func TestHTTPFullAutoWithSilentUDP(t *testing.T) {
@@ -232,25 +231,14 @@ func TestHTTPFullAutoHonorsHTTPSProxy(t *testing.T) {
 	assert.True(t, contacted.Load())
 }
 
-// A TCP port selected by the OS may already be occupied on UDP.
 func fullAutoListeners(t *testing.T, handler http.HandlerFunc) (*httptest.Server, net.PacketConn) {
 	t.Helper()
-	addrInUse := syscall.EADDRINUSE
-	if runtime.GOOS == "windows" {
-		addrInUse = 10048 // Winsock returns WSAEADDRINUSE directly.
-	}
-	for attempt := 0; ; attempt++ {
-		server := httptest.NewUnstartedServer(handler)
-		udp, err := (&net.ListenConfig{}).ListenPacket(t.Context(), "udp", server.Listener.Addr().String())
-		if err != nil {
-			server.Close()
-			if attempt < 4 && errors.Is(err, addrInUse) {
-				continue
-			}
-			t.Fatalf("listen for QUIC on TCP port: %v", err)
-		}
-		t.Cleanup(server.Close)
-		t.Cleanup(func() { assert.NoError(t, udp.Close()) })
-		return server, udp
-	}
+	server := httptest.NewUnstartedServer(handler)
+	// Replace httptest's TCP-only listener before starting TLS.
+	require.NoError(t, server.Listener.Close())
+	tcp, udp := testcmd.ListenLocalTCPAndUDP(t)
+	server.Listener = tcp
+	t.Cleanup(server.Close)
+	t.Cleanup(func() { assert.NoError(t, udp.Close()) })
+	return server, udp
 }
