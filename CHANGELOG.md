@@ -1,5 +1,45 @@
 # Changelog
 
+## [0.6.0](https://github.com/sosheskaz/swys/compare/v0.5.2...v0.6.0) (2026-12-27)
+
+
+### ⚠ BREAKING CHANGES
+
+* **crpc:** swys crpc --list, --describe and --template no longer take a value. Put the URL first, then the target: swys crpc https://HOST SERVICE --list
+* **grpc:** swys grpc --list, --describe and --template no longer take a value. Put HOST:PORT first, then the target: swys grpc HOST:PORT SERVICE --list
+
+### Features
+
+* **cert:** inspect peer certificates over QUIC ([#292](https://github.com/sosheskaz/swys/issues/292)) ([8551815](https://github.com/sosheskaz/swys/commit/85518159371323f214f4c3bfd2837d149eddafba))
+* **config:** share HTTP negotiation defaults across commands ([#288](https://github.com/sosheskaz/swys/issues/288)) ([f6d84f7](https://github.com/sosheskaz/swys/commit/f6d84f7491b6a6bddb8fae062e74b71392f6e99e))
+* **config:** support TOML defaults and environment overrides ([#281](https://github.com/sosheskaz/swys/issues/281)) ([71bd423](https://github.com/sosheskaz/swys/commit/71bd42361c776daa14201b5b10b09f5eb4fff746))
+* **crpc:** select discovery modes with boolean flags ([#321](https://github.com/sosheskaz/swys/issues/321)) ([2dd270a](https://github.com/sosheskaz/swys/commit/2dd270afb2030e8ab5c77b15fa88c523a3166c49))
+* **crpc:** support HTTP version selection for Connect RPC ([#290](https://github.com/sosheskaz/swys/issues/290)) ([c61a909](https://github.com/sosheskaz/swys/commit/c61a9094946576de169daedb1f6525e15642285f))
+* **dns:** support HTTP version selection for DNS over HTTPS ([#289](https://github.com/sosheskaz/swys/issues/289)) ([57f9591](https://github.com/sosheskaz/swys/commit/57f95919fc31a05dff00d0559cb27291918f87ef))
+* **dns:** support native DNS over QUIC ([#293](https://github.com/sosheskaz/swys/issues/293)) ([4fb66e7](https://github.com/sosheskaz/swys/commit/4fb66e75c1c494cb76febf9e0f746340cf38bb72))
+* **grpc:** discover protosets without HOST:PORT ([#317](https://github.com/sosheskaz/swys/issues/317)) ([1e0d2ea](https://github.com/sosheskaz/swys/commit/1e0d2ea7f297299d38d848badb74fc14c94f9fa6))
+* **grpc:** select discovery modes with boolean flags ([#318](https://github.com/sosheskaz/swys/issues/318)) ([3658389](https://github.com/sosheskaz/swys/commit/3658389d95ffd6cf4ed47fbe5d7d2348c2e91585))
+* **help:** show one config line per configurable flag ([#300](https://github.com/sosheskaz/swys/issues/300)) ([1acbc81](https://github.com/sosheskaz/swys/commit/1acbc815f8b839cc11a31d85335765e30387375c))
+* **http:** add HTTP version selection and rest alias ([#277](https://github.com/sosheskaz/swys/issues/277)) ([d23357b](https://github.com/sosheskaz/swys/commit/d23357b3fdd067f51672b94abaa96c6339d7160d))
+* **http:** negotiate HTTP/3 with fullauto ([#282](https://github.com/sosheskaz/swys/issues/282)) ([b53a654](https://github.com/sosheskaz/swys/commit/b53a654b67c483f7e45c32a28fdcfb5dd418eb3f))
+* **http:** share optional HTTP/3 discovery hints ([#291](https://github.com/sosheskaz/swys/issues/291)) ([bb62459](https://github.com/sosheskaz/swys/commit/bb62459711eea74e7b37c3ed6fe3a50056947bd4))
+* **http:** support HTTP/3 over QUIC ([#278](https://github.com/sosheskaz/swys/issues/278)) ([27e0173](https://github.com/sosheskaz/swys/commit/27e017308a2cad21b847cc57f977e946cbf76fa0))
+* **net:** exchange raw bytes over experimental QUIC streams ([#298](https://github.com/sosheskaz/swys/issues/298)) ([e526ecf](https://github.com/sosheskaz/swys/commit/e526ecf05bda23899aa597538fdad0a82d8b0250))
+
+
+### Bug Fixes
+
+* **config:** distinguish FreeBSD UFS cleanup from concurrent edits ([#314](https://github.com/sosheskaz/swys/issues/314)) ([9f184c3](https://github.com/sosheskaz/swys/commit/9f184c36df7117b0dfb382df301b961b43d7792d))
+* **quic:** let the dial context own the handshake deadline ([#312](https://github.com/sosheskaz/swys/issues/312)) ([de899fa](https://github.com/sosheskaz/swys/commit/de899fa0899f85a543b05088bc0cf99433e8b2b6))
+
+
+### Dependencies
+
+* **go:** update module codeberg.org/miekg/dns to v0.6.158 ([#286](https://github.com/sosheskaz/swys/issues/286)) ([c7016fd](https://github.com/sosheskaz/swys/commit/c7016fdf58743a67e2351f01812cf2dfb67391ae))
+* **go:** update module github.com/yuin/goldmark/v2 to v2.2.0 ([#303](https://github.com/sosheskaz/swys/issues/303)) ([84b54ee](https://github.com/sosheskaz/swys/commit/84b54eeb5de4cd70045b9724583d2753045e18c7))
+* **go:** update module golang.org/x/crypto to v0.62.0 ([#305](https://github.com/sosheskaz/swys/issues/305)) ([acd6998](https://github.com/sosheskaz/swys/commit/acd69982dc9e5ce619991bced5c11c1ecfda9a5b))
+* **go:** update module google.golang.org/grpc to v1.86.0 ([#269](https://github.com/sosheskaz/swys/issues/269)) ([6c103d3](https://github.com/sosheskaz/swys/commit/6c103d37524c1d1086a5cf841b519a72a7d9246b))
+
 ## [0.5.2](https://github.com/sosheskaz/swys/compare/v0.5.1...v0.5.2) (2026-12-16)
 
 
