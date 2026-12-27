@@ -81,7 +81,7 @@ func TestExampleGRPCEncodesCompleteOutput(t *testing.T) {
 	}{
 		{name: "services", args: []string{"grpc", address, "--plaintext"}},
 		{name: "methods", args: []string{"grpc", address, "--plaintext", "--list", grpcFixtureServiceName, "--format", "json"}},
-		{name: "descriptor", args: []string{"grpc", "127.0.0.1:1", "--protoset", protoset, "--describe", "fixture.v1.EchoRequest"}},
+		{name: "descriptor", args: []string{"grpc", "--protoset", protoset, "--describe", "fixture.v1.EchoRequest"}},
 		{name: "unary response", args: []string{"grpc", address, grpcFixtureMethodName, "--plaintext", "--data", `{"text":"hello"}`}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -106,8 +106,8 @@ func TestExampleGRPCDiscoversOfflineFromProtoset(t *testing.T) {
 
 	_, set, _ := grpcFixtureSchema(t)
 	protoset := writeGRPCFixtureProtoset(t, set)
-	stdout, stderr, err := executeRootStreams(t, "grpc", "127.0.0.1:1", "--protoset", protoset)
-	require.NoError(t, err, "swys grpc HOST:PORT --protoset FILE: %v", err)
+	stdout, stderr, err := executeRootStreams(t, "grpc", "--protoset", protoset)
+	require.NoError(t, err, "swys grpc --protoset FILE: %v", err)
 	assert.Contains(t, stdout, grpcFixtureServiceName)
 	assert.Empty(t, stderr)
 }
@@ -118,7 +118,7 @@ func TestExampleGRPCBootstrapsRequestFromTemplate(t *testing.T) {
 	address, _, record := startGRPCFixture(t, grpcFixtureReflectionBoth, false)
 	_, set, _ := grpcFixtureSchema(t)
 	protoset := writeGRPCFixtureProtoset(t, set)
-	for _, source := range [][]string{{address, "--plaintext"}, {"127.0.0.1:1", "--protoset", protoset}} {
+	for _, source := range [][]string{{address, "--plaintext"}, {"--protoset", protoset}} {
 		args := append([]string{"grpc"}, source...)
 		template, stderr, err := executeRootStreams(t, append(args, "--template", grpcFixtureMethodName)...)
 		require.NoError(t, err, "swys grpc %v --template SERVICE/METHOD: %v", source, err)

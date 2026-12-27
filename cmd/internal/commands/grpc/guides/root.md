@@ -1,6 +1,6 @@
 # Discover and call a gRPC service
 
-Put the endpoint first. With no selector, SwYS lists services using server reflection. A reflected service name that is not a valid protobuf full name fails the listing.
+For a remote call, put the endpoint first. With no selector, SwYS lists services using server reflection. A reflected service name that is not a valid protobuf full name fails the listing.
 
 **--format plain** keeps the text representation without generated ANSI controls. Text discovery lists stay one name per line, and descriptor and invocation output retain protobuf text syntax. **--style auto|rich|plain** controls human text and verbose diagnostics; plain format takes precedence. Invocation still defaults to protobuf JSON. Styling never changes JSON or encoded payload framing. JSON and protobuf text output write raw C1 and bidirectional formatting controls in strings as \u escapes; decoding yields the original values.
 
@@ -85,8 +85,8 @@ With protoc installed and your service schema available as service.proto, build 
 
 ```sh
 protoc --include_imports --descriptor_set_out=service.protoset service.proto
-swys grpc 127.0.0.1:1 --protoset service.protoset
-swys grpc 127.0.0.1:1 --protoset service.protoset --describe example.v1.EchoRequest
+swys grpc --protoset service.protoset
+swys grpc --protoset service.protoset --describe example.v1.EchoRequest
 ```
 
 ## Decode TLS credentials independently
@@ -102,7 +102,7 @@ swys grpc localhost:9443 example.v1.EchoService/Echo -d '{"text":"hello"}' \
 
 The --ca option requires a nonempty path. An exact - selects original stdin for one credential, and ./- names a file. Invocation owns non-terminal stdin implicitly, and --input - owns it explicitly. Use a literal --data request or an input file to release stdin for credentials. Implicit terminal input defaults to an empty object; discovery has no request stdin. Multiple stdin owners fail before reads or connections. Reflection completion stays quiet when any credential selects stdin.
 
-The endpoint is still required syntactically for offline discovery; these protoset-only commands do not contact it. Completion can suggest message, enum, and declared nested types from the local set. Live reflection completion lists services and resolves descriptors only for a selected service prefix; it does not crawl every service to discover unrelated type names. Completion contacts the endpoint or suggests schema names only when the completed command passes the option checks SwYS runs before connecting. Offline suggestions check credential files, and for a method invocation TLS files, without reading them, so a credential variable or file content that the command later rejects can still get suggestions. Protoset discovery ignores TLS files, as the command does.
+Omit HOST:PORT for offline discovery. Authentication flags require an endpoint. Completion can suggest message, enum, and declared nested types from the local set. Live reflection completion lists services and resolves descriptors only for a selected service prefix; it does not crawl every service to discover unrelated type names. Completion contacts the endpoint or suggests schema names only when the completed command passes the option checks SwYS runs before connecting. Offline suggestions check credential files, and for a method invocation TLS files, without reading them, so a credential variable or file content that the command later rejects can still get suggestions. Protoset discovery ignores TLS files, as the command does.
 
 ## Understand input, limits, and remote effects
 
