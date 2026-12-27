@@ -61,3 +61,5 @@ run_acl_test() {
 }
 run_acl_test securefile TestFreeBSDFIFOAccessOnNFSv4ACLFilesystem
 run_acl_test config TestFreeBSDConfigurationACLConflict
+# The mounted volume uses soft updates, so this cannot skip as it may on the VM's own disk.
+run_acl_test config TestUpdateAfterUFSLinkCleanup
