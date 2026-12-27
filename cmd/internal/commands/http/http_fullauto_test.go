@@ -235,16 +235,12 @@ func TestHTTPFullAutoHonorsHTTPSProxy(t *testing.T) {
 // A TCP port selected by the OS may already be occupied on UDP.
 func fullAutoListeners(t *testing.T, handler http.HandlerFunc) (*httptest.Server, net.PacketConn) {
 	t.Helper()
-	addrInUse := syscall.EADDRINUSE
-	if runtime.GOOS == "windows" {
-		addrInUse = 10048 // Winsock returns WSAEADDRINUSE directly.
-	}
 	for attempt := 0; ; attempt++ {
 		server := httptest.NewUnstartedServer(handler)
 		udp, err := (&net.ListenConfig{}).ListenPacket(t.Context(), "udp", server.Listener.Addr().String())
 		if err != nil {
 			server.Close()
-			if attempt < 4 && errors.Is(err, addrInUse) {
+			if retryFullAutoBind(runtime.GOOS, attempt, err) {
 				continue
 			}
 			t.Fatalf("listen for QUIC on TCP port: %v", err)
@@ -253,4 +249,31 @@ func fullAutoListeners(t *testing.T, handler http.HandlerFunc) (*httptest.Server
 		t.Cleanup(func() { assert.NoError(t, udp.Close()) })
 		return server, udp
 	}
+}
+
+func retryFullAutoBind(goos string, attempt int, err error) bool {
+	if attempt >= 4 {
+		return false
+	}
+	if goos == "windows" {
+		// Winsock can report an exclusive UDP bind as access denied even
+		// though the same port was available for TCP.
+		const (
+			wsaAccessDenied syscall.Errno = 10013
+			wsaAddrInUse    syscall.Errno = 10048
+		)
+		return errors.Is(err, wsaAccessDenied) || errors.Is(err, wsaAddrInUse)
+	}
+	return errors.Is(err, syscall.EADDRINUSE)
+}
+
+func TestFullAutoBindRetry(t *testing.T) {
+	t.Parallel()
+	denied := &net.OpError{Op: "listen", Net: "udp", Err: os.NewSyscallError("bind", syscall.Errno(10013))}
+	assert.True(t, retryFullAutoBind("windows", 0, denied))
+	assert.False(t, retryFullAutoBind("windows", 4, denied))
+	assert.False(t, retryFullAutoBind("linux", 0, denied))
+	assert.True(t, retryFullAutoBind("windows", 0, syscall.Errno(10048)))
+	assert.True(t, retryFullAutoBind("linux", 0, syscall.EADDRINUSE))
+	assert.False(t, retryFullAutoBind("windows", 0, context.Canceled))
 }
