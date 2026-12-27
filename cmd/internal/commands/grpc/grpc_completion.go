@@ -203,13 +203,10 @@ func (line *grpcCompletionLine) validate(ctx context.Context, definitions *pflag
 	if err != nil {
 		return err
 	}
-	selector, selectorPresent := "", len(args) == 2
-	if selectorPresent {
-		selector = args[1]
-	}
-	payloadStdin := selectorPresent && !probe.Flags().Changed(grpcDataFlagName) &&
+	action := grpcActionFor(probe, args)
+	payloadStdin := action.invokes() && !probe.Flags().Changed(grpcDataFlagName) &&
 		probe.Flags().Changed(grpcInputFlagName) && grpcCompletionString(probe, grpcInputFlagName) == "-"
-	if err := validateGRPCOptions(probe, args[0], selector, selectorPresent, payloadStdin, options); err != nil {
+	if err := validateGRPCOptions(probe, action, payloadStdin, options); err != nil {
 		return err
 	}
 	md, err := parseGRPCMetadata(options.headers)
@@ -225,7 +222,7 @@ func (line *grpcCompletionLine) validate(ctx context.Context, definitions *pflag
 			return fmt.Errorf("validate completed credential: %w", err)
 		}
 	}
-	return grpcCompletionInputsUsable(probe, options, selectorPresent)
+	return grpcCompletionInputsUsable(probe, options, action.invokes())
 }
 
 // probe parses the completed line on a fresh command and fills the completed word.
@@ -496,7 +493,7 @@ func completeGRPC(
 	service := grpcCompletionService(schema.services, prefix, kind)
 	if connection != nil && service != "" {
 		var err error
-		schema, _, err = reflectGRPCSchema(reflectionCtx, connection, service, "", "")
+		schema, _, err = reflectGRPCSchema(reflectionCtx, connection, service)
 		if err != nil {
 			return nil, directive
 		}
@@ -526,7 +523,7 @@ func completeGRPCData(command *cobra.Command, args []string, prefix string, opti
 	}
 	if connection != nil {
 		var err error
-		if schema, _, err = reflectGRPCSchema(reflectionCtx, connection, args[1], "", ""); err != nil {
+		if schema, _, err = reflectGRPCSchema(reflectionCtx, connection, grpcActionFor(command, args).symbol()); err != nil {
 			return nil
 		}
 	}
@@ -581,7 +578,7 @@ func grpcCompletionSchema(
 	if err != nil {
 		return nil, nil, ctx
 	}
-	schema, _, err := reflectGRPCSchema(ctx, connection, "", "", "")
+	schema, _, err := reflectGRPCSchema(ctx, connection, "")
 	if err != nil {
 		return nil, connection, ctx
 	}
