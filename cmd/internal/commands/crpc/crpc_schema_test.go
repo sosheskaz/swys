@@ -497,6 +497,7 @@ func TestCRPCDiscoveryModes(t *testing.T) {
 		want string
 		args []string
 	}{
+		{"--protoset requires a file path", []string{"--protoset", "", "--list"}},
 		{"pass SERVICE/METHOD", []string{"--protoset", "missing.pb", "https://example.test" + echoMethod, "--template"}},
 		{"requires a SYMBOL", []string{"--describe", "example.v1.EchoService"}},
 		{"SERVICE/METHOD", []string{"--template", "example.v1.EchoService"}},

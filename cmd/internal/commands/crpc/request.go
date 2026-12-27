@@ -57,15 +57,15 @@ func validateLine(cmd *cobra.Command, args []string, settings *options, piped fu
 	if source, ok := auth.Selected(cmd.Flags()); ok && target.base == nil {
 		return validatedLine{}, fmt.Errorf("%w: --%s requires a remote target", ErrInvalidFlags, source)
 	}
-	headers, err := parseHeaders(settings.headers)
-	if err != nil {
-		return validatedLine{}, err
-	}
-	if err := validateDiscoveryURL(cmd, args, settings, headers); err != nil {
+	if err := validateDiscoveryURL(cmd, args, settings, target); err != nil {
 		return validatedLine{}, discoveryError(cmd, args, err)
 	}
 	secure := target.base != nil && target.base.Scheme == "https"
 	if err := validate(cmd, settings, secure, selectsStdin(cmd, settings, piped)); err != nil {
+		return validatedLine{}, err
+	}
+	headers, err := parseHeaders(settings.headers)
+	if err != nil {
 		return validatedLine{}, err
 	}
 	if err := auth.RejectHeader(cmd.Flags(), len(headers.Values("Authorization")) != 0, ErrInvalidFlags); err != nil {
@@ -81,22 +81,19 @@ func validateLine(cmd *cobra.Command, args []string, settings *options, piped fu
 // The old --list SERVICE HOST and --describe SYMBOL HOST forms put the
 // intended host last. Never send credentials to an inferred origin, even
 // during completion. Custom headers can also carry application secrets.
-func validateDiscoveryURL(cmd *cobra.Command, args []string, settings *options, headers *connect.Header) error {
-	if settings.protoset != "" || (settings.mode != rpcmode.List && settings.mode != rpcmode.Describe) || !hasDiscoveryFlag(cmd) {
+func validateDiscoveryURL(cmd *cobra.Command, args []string, settings *options, target targetSelection) error {
+	if target.base == nil || settings.protoset != "" || !hasDiscoveryFlag(cmd) {
+		return nil
+	}
+	if target.mode != rpcmode.List && target.mode != rpcmode.Describe {
 		return nil
 	}
 	address := strings.ToLower(args[0])
-	if strings.HasPrefix(address, "https://") {
+	if strings.HasPrefix(address, "https://") || strings.HasPrefix(address, "http://") {
 		return nil
 	}
-	_, authFlag := auth.Selected(cmd.Flags())
-	if authFlag || settings.cert != "" || len(headers.Values("Authorization")) > 0 ||
-		len(headers.Values("Proxy-Authorization")) > 0 || len(headers.Values("Cookie")) > 0 {
-
-		return fmt.Errorf("%w: --%s with credentials requires an explicit https:// URL first", ErrInvalidFlags, settings.mode.FlagName())
-	}
-	if len(settings.headers) > 0 && !strings.HasPrefix(address, "http://") {
-		return fmt.Errorf("%w: --%s with --header requires an explicit https:// or http:// URL first", ErrInvalidFlags, settings.mode.FlagName())
+	if _, authFlag := auth.Selected(cmd.Flags()); authFlag || settings.cert != "" || len(settings.headers) > 0 {
+		return fmt.Errorf("%w: --%s with credentials or --header requires an explicit https:// or http:// URL first", ErrInvalidFlags, target.mode.FlagName())
 	}
 	return nil
 }

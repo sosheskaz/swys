@@ -110,10 +110,10 @@ Keep the URL first and pass the target separately. For example, replace
 **swys crpc --list SERVICE** treats SERVICE as the URL and attempts reflection.
 The old order **--list SERVICE HOST** sends the lookup to SERVICE.
 
-For remote **--list** and **--describe** with --auth-*, a client certificate,
-or an Authorization, Proxy-Authorization or Cookie header, put an explicit
-**https://** URL first. This applies to completion too, even with --insecure.
-Other custom headers require an explicit http:// or https:// URL.
+For remote **--list** and **--describe** with --auth-*, --cert or --header,
+put an explicit **https://** or **http://** URL first. This also applies to
+Tab completion. Sending --auth-* credentials over http:// still requires
+--insecure-cleartext-auth or --insecure.
 
 The following commands require a reachable server with Connect reflection.
 
@@ -225,8 +225,7 @@ as Authorization: Bearer; the matching --auth-basic forms take USER:PASSWORD.
 Prefer files or variables because literal values appear in process listings
 and shell history. These flags own the Authorization header, apply to
 reflection and completion, and conflict with an Authorization --header.
-Where cleartext authentication is allowed, --auth-* over http:// requires
---insecure-cleartext-auth or --insecure.
+Using --auth-* over http:// requires --insecure-cleartext-auth or --insecure.
 
 --insecure-no-verify lets a call proceed when the certificate or hostname
 fails verification; -v still reports the result. --insecure enables every
