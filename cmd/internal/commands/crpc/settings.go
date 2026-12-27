@@ -9,12 +9,13 @@ import (
 	"github.com/sosheskaz/swys/cmd/internal/cli/auth"
 	"github.com/sosheskaz/swys/cmd/internal/cli/commandio"
 	"github.com/sosheskaz/swys/cmd/internal/cli/httpflags"
+	"github.com/sosheskaz/swys/cmd/internal/cli/rpcmode"
 	"github.com/sosheskaz/swys/cmd/internal/cli/settings"
 )
 
 func (opts *options) invocation(cmd *cobra.Command) bool {
 	target, err := selectTarget(cmd.Flags().Args(), opts)
-	return err == nil && !target.discovery
+	return err == nil && !target.mode.Discovery()
 }
 
 func (opts *options) remote(cmd *cobra.Command) bool {
@@ -23,6 +24,10 @@ func (opts *options) remote(cmd *cobra.Command) bool {
 
 func registerCRPCSettings(manager *settings.Manager, cmd *cobra.Command, opts *options) {
 	invocation, remote := opts.invocation, opts.remote
+	textDiscovery := func(c *cobra.Command) bool {
+		target, err := selectTarget(c.Flags().Args(), opts)
+		return err == nil && target.mode.Discovery() && target.mode != rpcmode.Template
+	}
 	mode := httpflags.Rule()
 	mode.Applicable = remote
 	manager.Register(cmd,
@@ -45,10 +50,10 @@ func registerCRPCSettings(manager *settings.Manager, cmd *cobra.Command, opts *o
 		},
 		settings.Rule{
 			Name: commandio.FormatFlagName, Builtin: "text (discovery), json (calls and templates), jsonl (multi-response streams)",
-			FallbackApplicable: func(c *cobra.Command) bool { return !invocation(c) && opts.template == "" },
+			FallbackApplicable: textDiscovery,
 			Choices:            []string{formatText, formatPlain, formatJSON, formatJSONL},
 			Accept: func(c *cobra.Command, format string) bool {
-				return validCRPCFormat(!invocation(c) && opts.template == "", format)
+				return validCRPCFormat(textDiscovery(c), format)
 			},
 		},
 		settings.Rule{Name: flagMaxMessageSize, Fallback: settings.RPCMessageSize, Applicable: invocation, Validate: func(value string) error {

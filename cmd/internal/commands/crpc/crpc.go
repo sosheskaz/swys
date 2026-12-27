@@ -20,6 +20,7 @@ import (
 	"github.com/sosheskaz/swys/cmd/internal/cli/commandio"
 	"github.com/sosheskaz/swys/cmd/internal/cli/help"
 	"github.com/sosheskaz/swys/cmd/internal/cli/httpflags"
+	"github.com/sosheskaz/swys/cmd/internal/cli/rpcmode"
 	"github.com/sosheskaz/swys/cmd/internal/cli/tlsconfig"
 )
 
@@ -75,7 +76,8 @@ type options struct {
 	connectTimeout, timeout, wait, reflectionTimeout time.Duration
 	maxMessageSize                                   int
 	systemCA, insecure, insecureNoVerify, verbose    bool
-	reflectSchema, discovery, http3DNSHint           bool
+	mode                                             rpcmode.Mode
+	reflectSchema, http3DNSHint                      bool
 }
 
 // NewCommand constructs Connect RPC invocation and registers its I/O lifecycle.
@@ -108,7 +110,7 @@ func newCommand(lifecycle *commandio.Lifecycle) (*cobra.Command, *options) {
 		UsesStdin: func(cmd *cobra.Command) bool {
 			target, err := selectTarget(cmd.Flags().Args(), settings)
 			return auth.UsesStdin(cmd.Flags()) || tlsconfig.UsesStdin(cmd) ||
-				err == nil && !target.discovery && requestSourceUsesStdin(cmd, settings, pipedStdin(cmd))
+				err == nil && !target.mode.Discovery() && requestSourceUsesStdin(cmd, settings, pipedStdin(cmd))
 		},
 		Destination: &commandio.DestinationBehavior{
 			DeferredContext: func() context.Context { return pending.ctx },
@@ -225,7 +227,7 @@ func validate(cmd *cobra.Command, settings *options, secure, payloadStdin bool) 
 }
 
 func validateFormat(settings *options) error {
-	discovery := settings.discovery && settings.template == ""
+	discovery := settings.mode.Discovery() && settings.mode != rpcmode.Template
 	if settings.format == "" || validCRPCFormat(discovery, settings.format) {
 		return nil
 	}
@@ -291,7 +293,7 @@ func pipedStdin(cmd *cobra.Command) func() bool {
 // selectsStdin reports whether the request comes from stdin, consulting
 // piped only when --stdin auto leaves the choice to stdin's state.
 func selectsStdin(cmd *cobra.Command, settings *options, piped func() bool) bool {
-	return !settings.discovery && requestSourceUsesStdin(cmd, settings, piped)
+	return !settings.mode.Discovery() && requestSourceUsesStdin(cmd, settings, piped)
 }
 
 func requestSourceUsesStdin(cmd *cobra.Command, settings *options, piped func() bool) bool {

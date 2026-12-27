@@ -49,7 +49,7 @@ func validateLine(cmd *cobra.Command, args []string, settings *options, piped fu
 	if err != nil {
 		return validatedLine{}, err
 	}
-	settings.discovery = target.discovery
+	settings.mode = target.mode
 	if err := validateHTTP(cmd, settings, target); err != nil {
 		return validatedLine{}, err
 	}
@@ -75,7 +75,7 @@ func validateLine(cmd *cobra.Command, args []string, settings *options, piped fu
 }
 
 func validateHTTP(cmd *cobra.Command, settings *options, target targetSelection) error {
-	if target.discovery && settings.protoset != "" {
+	if target.mode.Discovery() && settings.protoset != "" {
 		if cmd.Flags().Changed(httpflags.HintFlag) {
 			return fmt.Errorf("%w: --http3-dns-hint requires a remote operation", ErrInvalidFlags)
 		}
@@ -87,7 +87,7 @@ func validateHTTP(cmd *cobra.Command, settings *options, target targetSelection)
 	if err := httpflags.Validate(settings.httpMode); err != nil {
 		return fmt.Errorf("%w: %w", ErrInvalidFlags, err)
 	}
-	if settings.httpMode == httpclient.HTTP11 && (target.discovery || settings.reflectSchema || settings.stream == streamBidi) {
+	if settings.httpMode == httpclient.HTTP11 && (target.mode.Discovery() || settings.reflectSchema || settings.stream == streamBidi) {
 		return errDuplexHTTP
 	}
 	if err := httpclient.ValidateRoute(settings.httpMode, target.base); err != nil {
@@ -121,8 +121,8 @@ func prepare(cmd *cobra.Command, args []string, settings *options) (*preparation
 	if err != nil {
 		return nil, err
 	}
-	if target.discovery {
-		output, err := renderDiscovery(schema, settings)
+	if target.mode.Discovery() {
+		output, err := renderDiscovery(schema, settings, target)
 		if err != nil {
 			return nil, err
 		}
