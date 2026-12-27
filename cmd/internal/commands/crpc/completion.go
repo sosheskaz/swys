@@ -17,6 +17,7 @@ import (
 	"github.com/sosheskaz/swys/cmd/internal/cli/flagcompletion"
 	"github.com/sosheskaz/swys/cmd/internal/cli/httpflags"
 	"github.com/sosheskaz/swys/cmd/internal/cli/presentation"
+	"github.com/sosheskaz/swys/cmd/internal/cli/rpcmode"
 	clisettings "github.com/sosheskaz/swys/cmd/internal/cli/settings"
 	"github.com/sosheskaz/swys/cmd/internal/cli/tlsconfig"
 	"github.com/sosheskaz/swys/internal/connectrpc"
@@ -155,8 +156,8 @@ func (p *completionProbe) formatCompletion() cobra.CompletionFunc {
 		}
 		formats := []string{formatJSON, formatJSONL}
 		switch {
-		case err == nil && line.target.discovery:
-			if line.settings.template == "" {
+		case err == nil && line.target.mode.Discovery():
+			if line.target.mode != rpcmode.Template {
 				formats = []string{formatText, formatPlain, formatJSON}
 			}
 		case err == nil:
@@ -296,7 +297,7 @@ func (p *completionProbe) dataCompletion() cobra.CompletionFunc {
 		if err == nil {
 			line.cmd.SetContext(ctx)
 		}
-		if err != nil || line.target.discovery {
+		if err != nil || line.target.mode.Discovery() {
 			return nil, cobra.ShellCompDirectiveNoFileComp
 		}
 		probe := line.cmd

@@ -17,34 +17,54 @@ import (
 	"google.golang.org/protobuf/types/dynamicpb"
 
 	"github.com/sosheskaz/swys/cmd/internal/cli/commandio"
+	"github.com/sosheskaz/swys/cmd/internal/cli/rpcmode"
 	"github.com/sosheskaz/swys/internal/connectrpc"
 	"github.com/sosheskaz/swys/internal/contextio"
 	"github.com/sosheskaz/swys/internal/protoschema"
 )
 
 type targetSelection struct {
-	base      *url.URL
-	endpoint  connectrpc.Endpoint
-	discovery bool
+	base     *url.URL
+	endpoint connectrpc.Endpoint
+	name     string
+	mode     rpcmode.Mode
+}
+
+func (settings *options) selection() (rpcmode.Mode, string) {
+	switch {
+	case settings.list != "":
+		return rpcmode.List, settings.list
+	case settings.describe != "":
+		return rpcmode.Describe, settings.describe
+	case settings.template != "":
+		return rpcmode.Template, settings.template
+	default:
+		return rpcmode.Invoke, ""
+	}
 }
 
 func selectTarget(args []string, settings *options) (targetSelection, error) {
-	explicit := settings.list != "" || settings.describe != "" || settings.template != ""
+	mode, name := settings.selection()
+	discovery := targetSelection{mode: mode, name: name}
+	if !mode.Discovery() {
+		discovery.mode = rpcmode.List
+	}
 	if len(args) == 0 {
 		if settings.protoset == "" {
 			return targetSelection{}, fmt.Errorf("%w: provide a URL, or --protoset for offline discovery", ErrInvalidFlags)
 		}
-		return targetSelection{discovery: true}, nil
+		return discovery, nil
 	}
 	base, err := connectrpc.ParseBase(args[0])
 	if err != nil {
 		return targetSelection{}, err
 	}
-	if explicit && len(args) > 1 {
+	if mode.Discovery() && len(args) > 1 {
 		return targetSelection{}, fmt.Errorf("%w: discovery does not take a positional method", ErrInvalidFlags)
 	}
-	if len(args) == 1 && (explicit || base.Path == "" || strings.HasSuffix(base.EscapedPath(), "/")) {
-		return targetSelection{base: base, discovery: true}, nil
+	if len(args) == 1 && (mode.Discovery() || base.Path == "" || strings.HasSuffix(base.EscapedPath(), "/")) {
+		discovery.base = base
+		return discovery, nil
 	}
 	method := ""
 	if len(args) == 2 {
@@ -76,7 +96,7 @@ func validateSchemaOptions(cmd *cobra.Command, settings *options) error {
 	if selections > 1 {
 		return fmt.Errorf("%w: --list, --describe, and --template are mutually exclusive", ErrInvalidFlags)
 	}
-	if settings.discovery {
+	if settings.mode.Discovery() {
 		for _, name := range []string{flagData, flagInput, flagInputEncoding, flagStdin, flagStream, flagWait, flagTimeout, flagMaxMessageSize} {
 			if cmd.Flags().Changed(name) {
 				return fmt.Errorf("%w: --%s applies only to invocation", ErrInvalidFlags, name)
@@ -92,17 +112,13 @@ func loadSchema(
 	if settings.protoset != "" {
 		return loadProtoset(cmd, settings.protoset)
 	}
-	if !settings.reflectSchema && !target.discovery {
+	if !settings.reflectSchema && !target.mode.Discovery() {
 		return nil, nil //nolint:nilnil // no explicit schema source means schema-free invocation
 	}
-	symbol := settings.describe
-	if settings.list != "" {
-		symbol = settings.list
-	}
-	if settings.template != "" {
-		symbol, _, _ = strings.Cut(settings.template, "/")
-	}
-	if !target.discovery {
+	symbol := target.name
+	if target.mode == rpcmode.Template {
+		symbol, _, _ = strings.Cut(target.name, "/")
+	} else if !target.mode.Discovery() {
 		symbol, _, _ = strings.Cut(strings.TrimPrefix(target.endpoint.Procedure, "/"), "/")
 	}
 	ctx, cancel := commandio.NetworkSetupContext(cmd.Context(), settings.reflectionTimeout)
@@ -189,14 +205,14 @@ func validateMessage(data []byte, method protoreflect.MethodDescriptor, schema *
 	return value, nil
 }
 
-func renderDiscovery(schema *protoschema.Schema, settings *options) ([]byte, error) {
-	if settings.template != "" {
-		return renderTemplate(schema, settings.template, settings.format)
+func renderDiscovery(schema *protoschema.Schema, settings *options, target targetSelection) ([]byte, error) {
+	if target.mode == rpcmode.Template {
+		return renderTemplate(schema, target.name, settings.format)
 	}
-	if settings.describe != "" {
-		return renderDescriptor(schema, settings.describe, settings.format)
+	if target.mode == rpcmode.Describe {
+		return renderDescriptor(schema, target.name, settings.format)
 	}
-	values, err := discoveryValues(schema, settings.list)
+	values, err := discoveryValues(schema, target.name)
 	if err != nil {
 		return nil, err
 	}
