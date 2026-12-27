@@ -92,11 +92,11 @@ func tryLock(lock *os.File) (bool, error) {
 	return true, nil
 }
 
-func finishStage(tmp *os.File, target string, info fs.FileInfo, data []byte) error {
+func finishStage(tmp *os.File, target string, snap snapshot, data []byte) error {
 	if err := writeAndClose(tmp, data); err != nil {
 		return err
 	}
-	if info == nil {
+	if snap.info == nil {
 		return nil
 	}
 	staged := tmp.Name()

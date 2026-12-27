@@ -5,7 +5,6 @@ package config
 import (
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -23,34 +22,39 @@ var (
 	errConfigACL         = errors.New("cannot preserve configuration ACL")
 )
 
-func finishStage(tmp *os.File, target string, info fs.FileInfo, data []byte) error {
+func finishStage(tmp *os.File, target string, snap snapshot, data []byte) error {
 	// Check effective permissions while the staging file is still empty.
 	// Applying mode bits alone could temporarily bypass a source deny ACL.
-	if info != nil {
-		if err := copyPermissions(tmp, target, info); err != nil {
+	if snap.info != nil {
+		if err := copyPermissions(tmp, target, snap); err != nil {
 			return errors.Join(err, tmp.Close())
 		}
 	}
 	return writeAndClose(tmp, data)
 }
 
-func copyPermissions(tmp *os.File, target string, info fs.FileInfo) error {
+func copyPermissions(tmp *os.File, target string, snap snapshot) error {
 	source, err := os.OpenFile(target, os.O_RDONLY|readFlags|unix.O_NOFOLLOW, 0) //nolint:gosec // recheck the resolved target's ACL on the original inode
 	if err != nil {
 		return fmt.Errorf("inspect source permissions: %w", err)
 	}
-	err = checkPermissions(tmp, source, info)
+	err = checkPermissions(tmp, source, snap)
 	return errors.Join(err, source.Close())
 }
 
 // Mode bits alone cannot represent ACLs or keep permissions tied to the same
 // principals if replacement would change the file's owner or group.
-func checkPermissions(tmp, source *os.File, info fs.FileInfo) error {
+func checkPermissions(tmp, source *os.File, snap snapshot) error {
 	current, err := source.Stat()
 	if err != nil {
 		return fmt.Errorf("stat configuration: %w", err)
 	}
-	if !unchanged(info, current) {
+	access, err := inspectAccess(source)
+	if err != nil {
+		return err
+	}
+	info := snap.info
+	if !snap.matches(current, access) {
 		return ErrConflict
 	}
 	staged, err := tmp.Stat()

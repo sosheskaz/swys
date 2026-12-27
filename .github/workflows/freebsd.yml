@@ -78,5 +78,5 @@ jobs:
       - name: Test
         run: GOTOOLCHAIN=local bash .config/mise/tasks/test/race -shuffle=on
 
-      - name: Test FIFO permissions on UFS with NFSv4 ACLs
+      - name: Test FIFO and configuration permissions on UFS with NFSv4 ACLs
         run: GOTOOLCHAIN=local bash .github/scripts/test-freebsd-fifo-acl.sh

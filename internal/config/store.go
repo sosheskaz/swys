@@ -52,25 +52,26 @@ func DefaultPath() (string, error) {
 
 // Read reads up to 4 MiB from a regular file without waiting on a FIFO. A missing file wraps fs.ErrNotExist.
 func Read(path string) ([]byte, error) {
-	s, err := readFile(path)
+	s, err := readFile(path, false)
 	return s.data, err
 }
 
 type snapshot struct {
-	info fs.FileInfo
-	data []byte
+	access accessSnapshot
+	info   fs.FileInfo
+	data   []byte
 }
 
-func readFile(path string) (snapshot, error) {
+func readFile(path string, forEdit bool) (snapshot, error) {
 	f, err := os.OpenFile(path, os.O_RDONLY|readFlags, 0) //nolint:gosec // path is the selected user configuration
 	if err != nil {
 		return snapshot{}, err //nolint:wrapcheck // preserve the PathError without formatting a common missing-file result
 	}
-	return readSnapshot(f)
+	return readSnapshot(f, forEdit)
 }
 
 // readSnapshot consumes the descriptor, including on error.
-func readSnapshot(f *os.File) (snapshot, error) {
+func readSnapshot(f *os.File, forEdit bool) (snapshot, error) {
 	info, err := f.Stat()
 	if err != nil {
 		return snapshot{}, errors.Join(err, f.Close())
@@ -80,6 +81,13 @@ func readSnapshot(f *os.File) (snapshot, error) {
 	}
 	if info.Size() < 0 || info.Size() > maxConfigBytes {
 		return snapshot{}, errors.Join(errConfigTooLarge, f.Close())
+	}
+	var access accessSnapshot
+	if forEdit {
+		access, err = inspectAccess(f)
+		if err != nil {
+			return snapshot{}, errors.Join(err, f.Close())
+		}
 	}
 	// Read one byte past the reported size to detect growth without a
 	// second buffer. Never parse a partial snapshot if the file changed.
@@ -94,7 +102,7 @@ func readSnapshot(f *os.File) (snapshot, error) {
 	if int64(n) != info.Size() {
 		return snapshot{}, fmt.Errorf("%s: %w", f.Name(), ErrConflict)
 	}
-	return snapshot{info: info, data: data[:n]}, nil
+	return snapshot{info: info, data: data[:n], access: access}, nil
 }
 
 // Writer optionally reports lock contention once per transaction.
@@ -264,7 +272,7 @@ func (tx *transaction) run(ctx context.Context, edit func(snapshot) ([]byte, err
 	if err != nil && (!tx.create || !errors.Is(err, fs.ErrNotExist)) {
 		return false, fmt.Errorf("inspect configuration path: %w", err)
 	}
-	old, err := readFile(tx.target)
+	old, err := readFile(tx.target, true)
 	if err != nil && (!tx.create || !errors.Is(err, fs.ErrNotExist)) {
 		return false, err
 	}
@@ -307,7 +315,7 @@ func (tx *transaction) lockForSave(ctx context.Context, old snapshot, linkInfo f
 }
 
 func (tx *transaction) writeStage(ctx context.Context, tmp *os.File, old snapshot, linkInfo fs.FileInfo, data []byte) (bool, error) {
-	if err := finishStage(tmp, tx.target, old.info, data); err != nil {
+	if err := finishStage(tmp, tx.target, old, data); err != nil {
 		return false, fmt.Errorf("finalize configuration permissions and data: %w", err)
 	}
 	if err := old.check(tx.path, tx.target, linkInfo); err != nil {
@@ -335,19 +343,22 @@ func (old snapshot) check(path, target string, linkInfo fs.FileInfo) error {
 	if err != nil || resolved != target {
 		return errors.Join(ErrConflict, err)
 	}
-	now, err := readFile(target)
+	now, err := readFile(target, true)
 	if old.info == nil && errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
-	if err != nil || old.info == nil || !unchanged(old.info, now.info) || !bytes.Equal(old.data, now.data) {
+	if err != nil || old.info == nil || !old.matches(now.info, now.access) || !bytes.Equal(old.data, now.data) {
 		return errors.Join(ErrConflict, err)
 	}
 	return nil
 }
 
 func unchanged(before, after fs.FileInfo) bool {
-	return os.SameFile(before, after) && before.Mode() == after.Mode() && before.ModTime().Equal(after.ModTime()) &&
-		sameMetadata(before, after)
+	return sameFileState(before, after) && sameMetadata(before, after)
+}
+
+func sameFileState(before, after fs.FileInfo) bool {
+	return os.SameFile(before, after) && before.Mode() == after.Mode() && before.ModTime().Equal(after.ModTime())
 }
 
 func writeAndClose(tmp *os.File, data []byte) error {

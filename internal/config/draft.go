@@ -73,7 +73,7 @@ func (e Editor) seed(old snapshot) ([]byte, error) {
 	if e.Resume == "" {
 		return old.data, nil
 	}
-	backup, err := readFile(e.Resume)
+	backup, err := readFile(e.Resume, false)
 	if err != nil {
 		return nil, fmt.Errorf("read recovery draft: %w", err)
 	}
@@ -179,7 +179,7 @@ func (d *editDraft) read(old []byte) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open configuration draft: %w", err)
 	}
-	saved, err := readSnapshot(file)
+	saved, err := readSnapshot(file, false)
 	if err != nil {
 		return nil, fmt.Errorf("read configuration draft: %w", err)
 	}

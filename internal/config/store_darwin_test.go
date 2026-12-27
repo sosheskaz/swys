@@ -16,7 +16,7 @@ func TestUpdatePreservesExistingDarwinACL(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, []byte("a = 1"), 0o600))
 	target, err := filepath.EvalSymlinks(path)
 	require.NoError(t, err)
-	snap, err := readFile(path)
+	snap, err := readFile(path, true)
 	require.NoError(t, err)
 	output, err := exec.CommandContext(t.Context(), "/bin/chmod", "+a", "_www deny read", path).CombinedOutput()
 	require.NoError(t, err, "%s", output)
