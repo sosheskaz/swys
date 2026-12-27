@@ -94,6 +94,8 @@ For direct HTTPS, --http fullauto races QUIC (HTTP/3) against TCP/TLS
 (HTTP/2 or HTTP/1.1). Add --http3-dns-hint to query configured DNS servers
 for an HTTPS record and give advertised HTTP/3 a head start. The default
 auto uses TCP.
+If --http 3 fails, use swys cert connect --quic HOST:PORT to test the QUIC
+handshake without sending an HTTP request.
 Use --resolve HOST:PORT:ADDRESS[,ADDRESS] to override direct connection
 addresses without changing the URL host or TLS identity.
 Explicit methods other than GET and HEAD automatically read non-terminal stdin

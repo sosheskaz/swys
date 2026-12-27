@@ -33,6 +33,10 @@ service that accepts cleartext HTTP/2 on localhost, try
 swys crpc http://localhost:8080/example.v1.EchoService/Echo --http 2 -d '{}'
 ```
 
+If **--http 3** fails, use **swys cert connect --quic HOST:PORT** with
+the service host and port to test the **h3** handshake without sending
+a reflection request or invoking a method.
+
 With **--http fullauto**, direct HTTPS races QUIC and TCP handshakes, then
 sends the RPC over the winner. Both handshakes can present a client certificate.
 Reflection and invocation negotiate separately. A server can accept HTTP/3

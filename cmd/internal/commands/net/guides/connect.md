@@ -109,6 +109,10 @@ response. If it finishes while SwYS is still reading input or writing the
 final bytes, SwYS reports an error because delivery is unconfirmed. SwYS
 never replays the payload. QUIC does not accept --duplex or --close-write.
 
+If the QUIC handshake times out, SwYS reports whether it saw a QUIC
+response. To test the handshake alone with the default
+stream protocol, use **swys cert connect --quic --alpn swys-raw/1 HOST:PORT**.
+
 ## Decode credentials separately from payload
 
 --ca-encoding, --cert-encoding, and --key-encoding independently decode the

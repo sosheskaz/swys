@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptrace"
 	"net/netip"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -30,7 +31,9 @@ type http3Route struct {
 	client    *http3.Transport
 	transport *quic.Transport
 	ready     atomic.Pointer[quic.Conn]
+	pending   map[string]*handshakes
 	targets   []netip.AddrPort
+	mu        sync.Mutex
 }
 
 func openHTTP3Route(ctx context.Context, tlsConfig *tls.Config, resolver netconn.Resolver, options Options) (*http3Route, error) {
@@ -38,7 +41,7 @@ func openHTTP3Route(ctx context.Context, tlsConfig *tls.Config, resolver netconn
 	if err != nil {
 		return nil, err
 	}
-	route := &http3Route{transport: transport}
+	route := &http3Route{transport: transport, pending: make(map[string]*handshakes)}
 	route.client = &http3.Transport{
 		TLSClientConfig:        tlsConfig,
 		DisableCompression:     options.DisableCompression,
@@ -64,8 +67,34 @@ func openHTTP3Route(ctx context.Context, tlsConfig *tls.Config, resolver netconn
 
 // RoundTrip preserves request cancellation errors while streaming the response.
 func (r *http3Route) RoundTrip(request *http.Request) (*http.Response, error) {
-	response, err := r.client.RoundTrip(request)
+	// quic-go shares a dial across requests and detaches its cancellation.
+	// Use its own pool key and stop observing as soon as it hands off a session.
+	observer := observerFromContext(request.Context())
+	var address string
+	var setup *handshakes
+	release := func() {
+		if setup != nil {
+			r.release(address)
+			setup = nil
+		}
+	}
+	defer release()
+	trace := &httptrace.ClientTrace{
+		GetConn: func(origin string) {
+			release()
+			address = origin
+			setup = r.track(address, observer)
+		},
+		GotConn: func(httptrace.GotConnInfo) { release() },
+	}
+	ctx := httptrace.WithClientTrace(request.Context(), trace)
+	response, err := r.client.RoundTrip(request.WithContext(ctx))
 	if err != nil {
+		if setup != nil {
+			if detail := setup.timeout(trace, err); detail != nil {
+				err = detail
+			}
+		}
 		return nil, fmt.Errorf("perform HTTP/3 request: %w", err)
 	}
 	response.Body = &http3ResponseBody{ReadCloser: response.Body, request: request}
@@ -102,8 +131,10 @@ func (r *http3Route) dialHTTP3(ctx context.Context, resolver netconn.Resolver, a
 	if err != nil {
 		return nil, err
 	}
+	setup := r.track(address, observerFromContext(ctx))
+	defer r.release(address)
 	dial := func(ctx context.Context, target netip.AddrPort) (*quic.Conn, error) {
-		return dialQUIC(ctx, r.transport, net.UDPAddrFromAddrPort(target), tlsConfig, config)
+		return r.dialQUIC(ctx, setup, target, tlsConfig, config)
 	}
 	var conn *quic.Conn
 	if override {
@@ -124,7 +155,7 @@ func (r *http3Route) dialHTTP3(ctx context.Context, resolver netconn.Resolver, a
 	return conn, nil
 }
 
-func dialQUIC(ctx context.Context, transport *quic.Transport, target *net.UDPAddr,
+func (r *http3Route) dialQUIC(ctx context.Context, setup *handshakes, target netip.AddrPort,
 	tlsConfig *tls.Config, config *quic.Config,
 ) (*quic.Conn, error) {
 	// A custom Dial replaces the transport's connect and TLS tracing hooks.
@@ -135,12 +166,21 @@ func dialQUIC(ctx context.Context, transport *quic.Transport, target *net.UDPAdd
 	if trace != nil && trace.TLSHandshakeStart != nil {
 		trace.TLSHandshakeStart()
 	}
-	start := time.Now()
-	conn, err := transport.Dial(ctx, target, tlsConfig, config)
-	traceHandshake(ctx, "udp", target.String(), start, err)
-	if trace != nil && trace.ConnectDone != nil {
-		trace.ConnectDone("udp", target.String(), err)
-	}
+	attempt := &quicclient.Attempt{Start: time.Now(), Target: target}
+	var once sync.Once
+	h := &handshake{Attempt: attempt, trace: trace, finish: func(err error) {
+		once.Do(func() {
+			traceHandshake(ctx, "udp", target.String(), attempt.Start, err)
+			if trace != nil && trace.ConnectDone != nil {
+				trace.ConnectDone("udp", target.String(), err)
+			}
+		})
+	}}
+	setup.start(h)
+	conn, err := r.transport.Dial(ctx, net.UDPAddrFromAddrPort(target), tlsConfig, attempt.Observe(config))
+	err = attempt.Diagnose(err)
+	h.finish(err)
+	setup.done(h, err)
 	if err != nil {
 		return nil, quicclient.HandshakeError(err, config.InitialPacketSize)
 	}

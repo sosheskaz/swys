@@ -18,9 +18,11 @@ Inspect a QUIC endpoint
 
 Use --quic-initial-packet-size 1252 to test a larger first datagram. The range is 1200 to 1452 bytes of UDP payload, excluding IP and UDP headers. The 1200-byte default leaves room for those headers on constrained IPv4 and IPv6 paths. A larger value can prevent the handshake. Path MTU discovery can increase the size later. The cert.connect.quic-initial-packet-size setting overrides network.quic-initial-packet-size only with --quic.
 
-Replace example.com:443 with a reachable HTTP/3 server.
+If HTTP/3 fails, test QUIC connectivity to the same host and port. Replace example.com:443 with your server.
 
   swys cert connect example.com:443 --quic
+
+On a handshake timeout, SwYS reports whether it saw a QUIC response. If there was none, the server may not offer QUIC or UDP may be blocked.
 
 Use --alpn to inspect a different QUIC application protocol. This example requires a DNS over QUIC server listening on UDP port 853.
 

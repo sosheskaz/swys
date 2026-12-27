@@ -32,7 +32,9 @@ tool choice and authorization for network requests, listeners, and file writes.
 - `net connect` / `net listen`: raw TCP, TLS, or UDP bytes. Experimental
   `--quic` uses one bidirectional stream with ALPN `swys-raw/1` by default.
 - `cert`: inspect, create, and verify certificates; generate, inspect, convert,
-  and match asymmetric keys. Use `cert connect --quic` for a QUIC handshake without an application request.
+  and match asymmetric keys. Use `cert connect --quic HOST:PORT` to troubleshoot
+  HTTP/3 connectivity with a handshake alone, without an application request.
+  Add `--alpn doq` for DNS over QUIC.
 - `aes`: OpenPGP or Tink streaming encryption and AES key management.
 - `hash`: streaming digests, with SHA-256 as the ordinary default choice.
 
