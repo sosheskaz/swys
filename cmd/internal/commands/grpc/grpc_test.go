@@ -2049,3 +2049,24 @@ func TestGRPCTLSArtifactValidationPrecedesIO(t *testing.T) {
 		})
 	}
 }
+
+func TestGRPCOfflineDiscovery(t *testing.T) {
+	t.Parallel()
+	_, set, _ := grpcFixtureSchema(t)
+	file := writeGRPCFixtureProtoset(t, set)
+	stdout, _, err := executeRootStreams(t, "grpc", "--protoset", file, "--ca", "missing.pem")
+	require.NoError(t, err)
+	assert.Contains(t, stdout, grpcFixtureServiceName)
+	for _, tc := range []struct {
+		want string
+		args []string
+	}{
+		{"provide HOST:PORT", nil},
+		{"requires a host", []string{"", "--protoset", file}},
+		{"--auth-bearer-file requires HOST:PORT", []string{"--protoset", "missing.pb", "--auth-bearer-file", "missing.token"}},
+		{"--data and --input require", []string{"--protoset", "missing.pb", "--data", "{}"}},
+	} {
+		_, _, err := executeRootStreams(t, append([]string{"grpc"}, tc.args...)...)
+		require.ErrorContains(t, err, tc.want)
+	}
+}

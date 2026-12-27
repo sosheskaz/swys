@@ -189,9 +189,9 @@ func newGRPCCommand(lifecycle *commandio.Lifecycle) (*cobra.Command, *grpcOption
 	var pending *grpcPreparation
 	command := &cobra.Command{
 		Annotations: lifecycle.FlagCompletions.Annotations(),
-		Use:         "grpc HOST:PORT [SERVICE/METHOD]",
+		Use:         "grpc [HOST:PORT] [SERVICE/METHOD]",
 		Short:       "Discover gRPC schemas and invoke unary methods",
-		Args:        cobra.RangeArgs(1, 2),
+		Args:        cobra.MaximumNArgs(2),
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if prepared == nil {
 				return commandio.ErrPreparedOutputUnavailable
@@ -529,10 +529,17 @@ func marshalGRPCResponse(response proto.Message, types *dynamicpb.Types, format 
 	return output, nil
 }
 
-//nolint:gocognit,gocyclo // ordered local validation must complete before any side effect
-func validateGRPCOptions(cmd *cobra.Command, action grpcAction, payloadStdin bool, options *grpcOptions) error {
+func validateGRPCEndpoint(cmd *cobra.Command, action grpcAction) error {
+	if !action.HasEndpoint {
+		if !cmd.Flags().Changed("protoset") {
+			return fmt.Errorf("%w: provide HOST:PORT, or --protoset for offline discovery", ErrInvalidOptions)
+		}
+		if source, ok := auth.Selected(cmd.Flags()); ok {
+			return fmt.Errorf("%w: --%s requires HOST:PORT", ErrInvalidOptions, source)
+		}
+		return nil
+	}
 	endpoint := action.Endpoint
-	selector, selectorPresent := action.selection(rpcmode.Invoke), action.invokes()
 	host, portText, err := net.SplitHostPort(endpoint)
 	invalidHostCharacter := func(char rune) bool {
 		return unicode.IsSpace(char) || char < ' ' || char == 127
@@ -544,6 +551,15 @@ func validateGRPCOptions(cmd *cobra.Command, action grpcAction, payloadStdin boo
 	if err != nil || port < 1 || port > 65535 {
 		return fmt.Errorf("%w: endpoint %q port must be from 1 to 65535", ErrInvalidOptions, endpoint)
 	}
+	return nil
+}
+
+//nolint:gocognit,gocyclo // ordered local validation must complete before any side effect
+func validateGRPCOptions(cmd *cobra.Command, action grpcAction, payloadStdin bool, options *grpcOptions) error {
+	if err := validateGRPCEndpoint(cmd, action); err != nil {
+		return err
+	}
+	selector, selectorPresent := action.selection(rpcmode.Invoke), action.invokes()
 	listChanged := cmd.Flags().Changed("list")
 	describeChanged := cmd.Flags().Changed("describe")
 	templateChanged := cmd.Flags().Changed(grpcTemplateFlagName)

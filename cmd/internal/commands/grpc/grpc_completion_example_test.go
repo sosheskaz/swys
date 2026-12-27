@@ -92,24 +92,24 @@ func TestGRPCProtosetCompletionExamples(t *testing.T) { //nolint:tparallel // su
 		},
 		{
 			name: "describe service",
-			args: []string{address, "--protoset", protoset, "--describe", "fixture.v1.E"},
+			args: []string{"--protoset", protoset, "--describe", "fixture.v1.E"},
 			want: grpcFixtureServiceName,
 		},
 		{
 			name: "describe method uses protobuf symbol spelling",
-			args: []string{address, "--protoset", protoset, "--describe", grpcFixtureServiceName + ".E"},
+			args: []string{"--protoset", protoset, "--describe", grpcFixtureServiceName + ".E"},
 			want: grpcFixtureServiceName + ".Echo",
 		},
 		{
-			name: "describe message", args: []string{address, "--protoset", protoset, "--describe", "fixture.v1.EchoR"},
+			name: "describe message", args: []string{"--protoset", protoset, "--describe", "fixture.v1.EchoR"},
 			want: "fixture.v1.EchoRequest", kind: "message",
 		},
 		{
-			name: "describe enum", args: []string{address, "--protoset", protoset, "--describe", "fixture.v1.M"},
+			name: "describe enum", args: []string{"--protoset", protoset, "--describe", "fixture.v1.M"},
 			want: "fixture.v1.Mode", kind: "enum",
 		},
 		{
-			name: "describe nested user message", args: []string{address, "--protoset", protoset, "--describe", "fixture.v1.EchoRequest."},
+			name: "describe nested user message", args: []string{"--protoset", protoset, "--describe", "fixture.v1.EchoRequest."},
 			want: "fixture.v1.EchoRequest.Detail", unwanted: "fixture.v1.EchoRequest.LabelsEntry", kind: "message",
 		},
 		{

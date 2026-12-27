@@ -97,7 +97,8 @@ func registerGRPCSelectionCompletion(command *cobra.Command, options *grpcOption
 	} {
 		completionKind, flagName := kind, name
 		mustRegisterGRPCCompletion(command, name, func(cmd *cobra.Command, args []string, prefix string) ([]string, cobra.ShellCompDirective) {
-			if len(args) != 1 || !grpcSelectionCompletionAllowed(cmd, args, completionKind) {
+			offline := len(args) == 0 && cmd.Flags().Changed("protoset")
+			if (!offline && len(args) != 1) || !grpcSelectionCompletionAllowed(cmd, args, completionKind) {
 				return nil, cobra.ShellCompDirectiveNoFileComp
 			}
 			candidates := completionKind
@@ -482,7 +483,7 @@ func completeGRPC(
 
 	ctx, cancel := context.WithTimeout(command.Context(), grpcCompletionTimeout)
 	defer cancel()
-	schema, connection, reflectionCtx := grpcCompletionSchema(ctx, command, args[0], options, line, flag)
+	schema, connection, reflectionCtx := grpcCompletionSchema(ctx, command, grpcActionFor(command, args).Endpoint, options, line, flag)
 	if connection != nil {
 		defer connection.Close() //nolint:errcheck // completion result is already collected
 	}
