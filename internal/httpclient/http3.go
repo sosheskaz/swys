@@ -52,7 +52,7 @@ func openHTTP3Route(ctx context.Context, tlsConfig *tls.Config, resolver netconn
 				ctx, cancel = context.WithTimeout(ctx, timeout)
 				defer cancel()
 			}
-			return route.dialHTTP3(ctx, resolver, address, tlsConfig, quicclient.HandshakeConfig(ctx, config))
+			return route.dialHTTP3(ctx, resolver, address, tlsConfig, quicclient.HandshakeConfig(config))
 		},
 	}
 	return route, nil
