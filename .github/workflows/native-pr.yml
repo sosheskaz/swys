@@ -12,7 +12,8 @@ jobs:
     name: Select native tests
     # Release PRs already run the full native matrix through ci.yml.
     if: >-
-      (github.event.action != 'labeled' || github.event.label.name == 'ci: windows') &&
+      (github.event.action != 'labeled' ||
+        contains(fromJSON('["ci: windows", "ci: macos", "ci: freebsd"]'), github.event.label.name)) &&
       !(github.event.pull_request.head.repo.full_name == github.repository &&
         github.base_ref == 'main' && github.head_ref == 'release-please--branches--main')
     runs-on: ubuntu-24.04
@@ -44,10 +45,13 @@ jobs:
   windows:
     name: Windows tests
     needs: select
+    # Adding a label starts only its own system. Other labels, including the
+    # other systems', must not cancel an in-flight test run.
     if: >-
-      needs.select.outputs.windows == 'true' ||
-      contains(github.event.pull_request.labels.*.name, 'ci: windows')
-    # Unrelated labels must not cancel an in-flight test run.
+      github.event.label.name == 'ci: windows' ||
+      (github.event.action != 'labeled' &&
+        (needs.select.outputs.windows == 'true' ||
+          contains(github.event.pull_request.labels.*.name, 'ci: windows')))
     concurrency:
       group: windows-pr-${{ github.event.pull_request.number }}
       cancel-in-progress: true
@@ -59,7 +63,11 @@ jobs:
   darwin:
     name: macOS tests
     needs: select
-    if: github.event.action != 'labeled' && needs.select.outputs.darwin == 'true'
+    if: >-
+      github.event.label.name == 'ci: macos' ||
+      (github.event.action != 'labeled' &&
+        (needs.select.outputs.darwin == 'true' ||
+          contains(github.event.pull_request.labels.*.name, 'ci: macos')))
     concurrency:
       group: darwin-pr-${{ github.event.pull_request.number }}
       cancel-in-progress: true
@@ -70,7 +78,11 @@ jobs:
   freebsd:
     name: FreeBSD tests
     needs: select
-    if: github.event.action != 'labeled' && needs.select.outputs.freebsd == 'true'
+    if: >-
+      github.event.label.name == 'ci: freebsd' ||
+      (github.event.action != 'labeled' &&
+        (needs.select.outputs.freebsd == 'true' ||
+          contains(github.event.pull_request.labels.*.name, 'ci: freebsd')))
     concurrency:
       group: freebsd-pr-${{ github.event.pull_request.number }}
       cancel-in-progress: true
