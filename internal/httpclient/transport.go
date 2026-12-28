@@ -56,6 +56,7 @@ type Options struct {
 	Mode                   string
 	Timeout                time.Duration
 	MaxResponseHeaderBytes int64
+	QUICInitialPacketSize  int
 	RequireDuplex          bool
 	DisableCompression     bool
 }
@@ -124,13 +125,49 @@ func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 // and their response bodies have been closed.
 func (t *Transport) Close() error { return t.close() }
 
+// CanUseQUIC reports whether a request can use QUIC in this mode.
+// Callers must use ValidateRoute separately for errors from a required mode.
+func CanUseQUIC(mode string, req *http.Request) bool {
+	var direct bool
+	var err error
+	switch mode {
+	case HTTP3:
+		direct, err = directHTTPS(req.URL)
+	case FullAuto:
+		direct, err = fullAutoDirectHTTPS(req)
+	default:
+		return false
+	}
+	return err == nil && direct
+}
+
+func directHTTPS(address *url.URL) (bool, error) {
+	if address == nil || address.Scheme != "https" {
+		return false, nil
+	}
+	proxy, err := http.ProxyFromEnvironment(&http.Request{URL: address})
+	if err != nil {
+		return false, fmt.Errorf("select HTTP proxy: %w", err)
+	}
+	return proxy == nil, nil
+}
+
 // ValidateRoute rejects endpoints and proxies that cannot honor the selected version.
 func ValidateRoute(httpVersion string, address *url.URL) error {
 	if httpVersion == HTTP3 {
 		if address.Scheme != "https" {
 			return errHTTP3Scheme
 		}
-	} else if httpVersion != HTTP2 || address.Scheme != "http" {
+		direct, err := directHTTPS(address)
+		if err != nil {
+			return err
+		}
+		if !direct {
+			return errHTTP3Proxy
+		}
+		return nil
+	}
+	if httpVersion != HTTP2 || address.Scheme != "http" {
 		return nil
 	}
 	proxy, err := http.ProxyFromEnvironment(&http.Request{URL: address})
@@ -139,9 +176,6 @@ func ValidateRoute(httpVersion string, address *url.URL) error {
 	}
 	if proxy == nil {
 		return nil
-	}
-	if httpVersion == HTTP3 {
-		return errHTTP3Proxy
 	}
 	// A forward proxy would receive an HTTP/1.1 request even with h2c selected.
 	if proxy.Scheme != "socks5" && proxy.Scheme != "socks5h" {

@@ -71,14 +71,11 @@ func (t *fullAutoTransport) route(req *http.Request) (http.RoundTripper, error) 
 	if closed {
 		return nil, net.ErrClosed
 	}
-	if req.URL.Scheme != "https" || ReservedHTTP3Method(req.Method) || req.Header.Get("Upgrade") != "" {
-		return t.fallback, nil
-	}
-	proxy, err := http.ProxyFromEnvironment(req)
+	direct, err := fullAutoDirectHTTPS(req)
 	if err != nil {
-		return nil, fmt.Errorf("select HTTP proxy: %w", err)
+		return nil, err
 	}
-	if proxy != nil {
+	if !direct {
 		return t.fallback, nil
 	}
 
@@ -118,6 +115,13 @@ func (t *fullAutoTransport) route(req *http.Request) (http.RoundTripper, error) 
 		return nil, err
 	}
 	return t.installRoute(address, route)
+}
+
+func fullAutoDirectHTTPS(req *http.Request) (bool, error) {
+	if ReservedHTTP3Method(req.Method) || req.Header.Get("Upgrade") != "" {
+		return false, nil
+	}
+	return directHTTPS(req.URL)
 }
 
 func (t *fullAutoTransport) installRoute(address string, route *negotiatedRoute) (http.RoundTripper, error) {

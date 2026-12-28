@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -25,7 +26,7 @@ func TestCRPCConfiguredHTTPMode(t *testing.T) {
 	t.Parallel()
 	server := echoServer(t, true, true)
 	config := filepath.Join(t.TempDir(), "config.toml")
-	require.NoError(t, os.WriteFile(config, []byte("network.http='2'\ncrpc.http='1.1'"), 0o600))
+	require.NoError(t, os.WriteFile(config, []byte("network.http='2'\ncrpc.http='1.1'\ncrpc.quic-initial-packet-size=1199"), 0o600))
 	args := []string{"--config", config, "crpc", server.URL + echoMethod, "--insecure-no-verify", "-d", "{}", "-v"}
 	_, diagnostics, err := run(t, nil, args...)
 	require.NoError(t, err)
@@ -33,6 +34,60 @@ func TestCRPCConfiguredHTTPMode(t *testing.T) {
 	_, diagnostics, err = run(t, nil, append(args, "--http", "2")...)
 	require.NoError(t, err)
 	assert.Contains(t, diagnostics, "Connect transport: HTTP/2.0")
+}
+
+func TestCRPCCleartextFullAutoIgnoresSavedPacketSize(t *testing.T) { //nolint:paralleltest // Completion reads process-wide configuration.
+	handler, calls := elizaHandler(t)
+	server := startSchemaServer(t, handler)
+	complete := configuredHTTPCompletion(t, "crpc.http='fullauto'\ncrpc.quic-initial-packet-size=1199")
+	args := []string{"--config", os.Getenv("SWYS_CONFIG"), "crpc", server.URL, "--list"}
+	out, _, err := run(t, nil, args...)
+	if assert.NoError(t, err) {
+		assert.Contains(t, out, elizaService)
+	}
+	assert.Contains(t, complete(server.URL, elizaService+"/"), elizaService+"/Say")
+	_, _, err = run(t, &unexpectedInput{t: t}, append(args, "--quic-initial-packet-size", "1252")...)
+	require.ErrorContains(t, err, "--quic-initial-packet-size")
+	assert.Equal(t, ":4\n", complete(server.URL, "--quic-initial-packet-size", "1252", elizaService+"/"))
+	assert.Zero(t, calls.Load(), "schema discovery invoked an application method")
+}
+
+func TestCRPCProxiedFullAutoIgnoresSavedPacketSize(t *testing.T) {
+	// net/http caches the proxy environment, so use a fresh process.
+	if os.Getenv("SWYS_CRPC_PROXY_CHILD") == "1" {
+		complete := configuredHTTPCompletion(t, "crpc.http='fullauto'\ncrpc.quic-initial-packet-size=1199")
+		args := []string{"--config", os.Getenv("SWYS_CONFIG"), "crpc", "https://invoke.test" + echoMethod, "-d", "{}"}
+		_, _, err := run(t, nil, args...)
+		require.ErrorContains(t, err, "Forbidden")
+		assert.Equal(t, ":4\n", complete("https://complete.test", elizaService+"/"))
+		args[3] = "https://reject.test" + echoMethod
+		_, _, err = run(t, &unexpectedInput{t: t}, append(args, "--quic-initial-packet-size", "1252")...)
+		require.ErrorContains(t, err, "--quic-initial-packet-size")
+		assert.Equal(t, ":4\n", complete("https://reject.test", "--quic-initial-packet-size", "1252", elizaService+"/"))
+		return
+	}
+	t.Parallel()
+	var invoked, completed atomic.Bool
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, http.MethodConnect, r.Method)
+		switch r.Host {
+		case "invoke.test:443":
+			invoked.Store(true)
+		case "complete.test:443":
+			completed.Store(true)
+		default:
+			t.Errorf("unexpected proxy request for %q", r.Host)
+		}
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	t.Cleanup(proxy.Close)
+	child := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^"+t.Name()+"$")
+	child.Env = append(os.Environ(), "SWYS_CRPC_PROXY_CHILD=1", "HTTPS_PROXY="+proxy.URL,
+		"https_proxy="+proxy.URL, "NO_PROXY=", "no_proxy=")
+	output, err := child.CombinedOutput()
+	require.NoError(t, err, "client subprocess: %s", output)
+	assert.True(t, invoked.Load(), "invocation did not reach the proxy")
+	assert.True(t, completed.Load(), "completion did not reach the proxy")
 }
 
 func TestCRPCRejectsIncompatibleHTTPBeforeContact(t *testing.T) {
@@ -51,6 +106,9 @@ func TestCRPCRejectsIncompatibleHTTPBeforeContact(t *testing.T) {
 		{"reflected unary", []string{server.URL + echoMethod, "--reflect", "--http", "1.1"}},
 		{"explicit bidi", []string{server.URL + echoMethod, "--stream", "bidi", "--http", "1.1"}},
 		{"inferred bidi", []string{server.URL, elizaService + "/Converse", "--protoset", protoset, "--http", "1.1"}},
+		{"TCP packet size", []string{server.URL, "--http", "2", "--quic-initial-packet-size", "1252"}},
+		{"cleartext fullauto packet size", []string{server.URL, "--http", "fullauto", "--quic-initial-packet-size", "1252"}},
+		{"offline packet size", []string{"--protoset", protoset, "--quic-initial-packet-size", "1252"}},
 		{"offline hint", []string{"--protoset", protoset, "--http3-dns-hint"}},
 		{"offline discovery", []string{"--protoset", protoset, "--http", "2"}},
 	} {
@@ -104,7 +162,11 @@ func TestCRPCCompletionUsesConfiguredHTTP(t *testing.T) {
 	complete := configuredHTTPCompletion(t, "network.http='3'\ncrpc.timeout='unrelated invalid value'")
 	methods := func(args ...string) string { return complete(append(args, elizaService+"/")...) }
 	assert.Contains(t, methods(url, "--ca", ca), elizaService+"/Say")
-	// The completion probe consumes only the mode, never the hint preference.
+	t.Setenv("SWYS_NETWORK_QUIC_INITIAL_PACKET_SIZE", "1199")
+	assert.NotContains(t, methods(url, "--ca", ca), elizaService+"/Say")
+	assert.Contains(t, methods(url, "--ca", ca, "--quic-initial-packet-size", "1252"), elizaService+"/Say")
+	t.Setenv("SWYS_CRPC_QUIC_INITIAL_PACKET_SIZE", "1252")
+	// Completion never consumes the hint preference.
 	t.Setenv("SWYS_NETWORK_HTTP", "fullauto")
 	t.Setenv("SWYS_CRPC_HTTP3_DNS_HINT", "invalid")
 	assert.Contains(t, methods(url, "--ca", ca, "--http3-dns-hint"), elizaService+"/Say")
@@ -135,6 +197,8 @@ func TestCRPCCompletionFiltersConfiguredHTTP(t *testing.T) {
 	t.Setenv("SWYS_NETWORK_HTTP", "3")
 	assert.Equal(t, ":4\n", complete(base+echoMethod, "-d", "{}", "--stream", ""))
 	assert.Equal(t, ":4\n", complete(base+echoMethod, "-d", "{}", "--format", ""))
+	t.Setenv("SWYS_CRPC_QUIC_INITIAL_PACKET_SIZE", "invalid")
+	assert.Contains(t, complete("https://127.0.0.1:1", "--protoset", protoset, elizaService+"/"), elizaService+"/Say")
 	t.Setenv("SWYS_NETWORK_HTTP", "invalid")
 	assert.Contains(t, complete("--protoset", protoset, "--template", elizaService+"/"), elizaService+"/Converse")
 }
@@ -143,7 +207,7 @@ func configuredHTTPCompletion(t *testing.T, contents string) func(...string) str
 	t.Helper()
 	config := filepath.Join(t.TempDir(), "config.toml")
 	require.NoError(t, os.WriteFile(config, []byte(contents), 0o600))
-	for _, name := range []string{"SWYS_CRPC_HTTP", "SWYS_NETWORK_HTTP"} {
+	for _, name := range []string{"SWYS_CRPC_HTTP", "SWYS_NETWORK_HTTP", "SWYS_NETWORK_QUIC_INITIAL_PACKET_SIZE", "SWYS_CRPC_QUIC_INITIAL_PACKET_SIZE"} {
 		t.Setenv(name, "")
 		require.NoError(t, os.Unsetenv(name))
 	}

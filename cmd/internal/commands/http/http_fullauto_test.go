@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -74,6 +75,27 @@ func TestHTTPFullAutoWebSocketUpgrade(t *testing.T) {
 		"-H", "Connection: Upgrade", "-H", "Upgrade: websocket", "--insecure-no-verify", "--timeout", "5s")
 	require.NoError(t, err)
 	assert.Equal(t, "HTTP/1.1", body)
+}
+
+func TestHTTPFullAutoPacketSizeIgnoresTCPOnlyRequests(t *testing.T) {
+	t.Parallel()
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeHTTPTestString(t, w, r.Proto)
+	}))
+	t.Cleanup(server.Close)
+	config := filepath.Join(t.TempDir(), "config.toml")
+	require.NoError(t, os.WriteFile(config, []byte("http.quic-initial-packet-size=1199"), 0o600))
+	for _, flags := range [][]string{
+		{"-H", "Connection: Upgrade", "-H", "Upgrade: websocket"},
+		{"--method", http3.MethodGet0RTT},
+	} {
+		args := append([]string{"--config", config, "http", server.URL, "--http", "fullauto", "--insecure-no-verify", "--follow=false"}, flags...)
+		body, _, err := executeRootStreams(t, args...)
+		require.NoError(t, err, "%v", flags)
+		assert.Equal(t, "HTTP/1.1", body, "%v", flags)
+		_, _, err = executeRootStreams(t, append(args, "--quic-initial-packet-size", "1252")...)
+		require.ErrorContains(t, err, "--quic-initial-packet-size", "%v", flags)
+	}
 }
 
 func TestHTTPFullAutoRacesHandshakesBeforeStreamingOnce(t *testing.T) {
@@ -198,16 +220,51 @@ func TestHTTPFullAutoRedirects(t *testing.T) {
 	assert.Regexp(t, `(?m)^\s*verified\s+true$`, trace)
 }
 
+func TestHTTPFullAutoPacketSizeFollowsRedirectPolicy(t *testing.T) {
+	t.Parallel()
+	quicAddr, _ := startHTTP3Server(t, func(w http.ResponseWriter, r *http.Request) {
+		writeHTTPTestString(t, w, r.Proto)
+	})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "https://"+quicAddr, http.StatusFound)
+	}))
+	t.Cleanup(server.Close)
+	config := filepath.Join(t.TempDir(), "config.toml")
+	require.NoError(t, os.WriteFile(config, []byte("http.quic-initial-packet-size=1199\nhttp.follow=false"), 0o600))
+	args := []string{"--config", config, "http", server.URL, "--http", "fullauto", "--insecure-no-verify"}
+	body, _, err := executeRootStreams(t, args...)
+	require.NoError(t, err)
+	assert.Contains(t, body, "Found")
+	_, _, err = executeRootStreams(t, append(args, "--quic-initial-packet-size", "1252")...)
+	require.ErrorIs(t, err, errInvalidHTTPFlags)
+	require.ErrorContains(t, err, "--quic-initial-packet-size")
+	_, _, err = executeRootStreams(t, append(args, "--follow=true", "--max-redirects", "0")...)
+	require.ErrorContains(t, err, "maximum of 0 redirects exceeded")
+	_, _, err = executeRootStreams(t, append(args, "--follow=true")...)
+	require.ErrorContains(t, err, "quic-initial-packet-size")
+	body, _, err = executeRootStreams(t, append(args, "--follow=true", "--quic-initial-packet-size", "1252")...)
+	require.NoError(t, err)
+	assert.Equal(t, "HTTP/3.0", body)
+}
+
 func TestHTTPFullAutoHonorsHTTPSProxy(t *testing.T) {
 	t.Parallel()
 
 	// net/http caches proxy settings. Start the client in a fresh process.
 	if port := os.Getenv("SWYS_FULLAUTO_PROXY_PORT"); port != "" {
 		authority := net.JoinHostPort("origin.test", port)
-		_, trace, err := executeRootStreams(t, "http", authority, "--http", "fullauto", "--trace",
-			"--resolve", authority+":127.0.0.1", "--insecure-no-verify", "--timeout", "5s")
+		config := filepath.Join(t.TempDir(), "config.toml")
+		require.NoError(t, os.WriteFile(config, []byte("network.quic-initial-packet-size=1199"), 0o600))
+		args := []string{
+			"--config", config, "http", authority, "--http", "fullauto", "--trace", "--follow=false",
+			"--resolve", authority + ":127.0.0.1", "--insecure-no-verify", "--timeout", "5s",
+		}
+		_, trace, err := executeRootStreams(t, args...)
 		require.ErrorContains(t, err, "Forbidden")
 		require.NotContains(t, trace, "udp")
+		_, _, err = executeRootStreams(t, append(args, "--quic-initial-packet-size", "1252")...)
+		require.ErrorIs(t, err, errInvalidHTTPFlags)
+		require.ErrorContains(t, err, "--quic-initial-packet-size")
 		return
 	}
 	address, _ := startHTTP3Server(t, func(http.ResponseWriter, *http.Request) {
@@ -215,11 +272,11 @@ func TestHTTPFullAutoHonorsHTTPSProxy(t *testing.T) {
 	})
 	_, port, err := net.SplitHostPort(address)
 	require.NoError(t, err)
-	var contacted atomic.Bool
+	var requests atomic.Int32
 	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, http.MethodConnect, r.Method)
 		assert.Equal(t, net.JoinHostPort("origin.test", port), r.Host)
-		contacted.Store(true)
+		requests.Add(1)
 		w.WriteHeader(http.StatusForbidden)
 	}))
 	t.Cleanup(proxy.Close)
@@ -228,7 +285,7 @@ func TestHTTPFullAutoHonorsHTTPSProxy(t *testing.T) {
 		"https_proxy="+proxy.URL, "NO_PROXY=", "no_proxy=")
 	output, err := child.CombinedOutput()
 	require.NoError(t, err, "proxy subprocess: %s", output)
-	assert.True(t, contacted.Load())
+	assert.EqualValues(t, 1, requests.Load())
 }
 
 func fullAutoListeners(t *testing.T, handler http.HandlerFunc) (*httptest.Server, net.PacketConn) {

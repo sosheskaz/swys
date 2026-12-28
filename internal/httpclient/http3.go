@@ -52,7 +52,11 @@ func openHTTP3Route(ctx context.Context, tlsConfig *tls.Config, resolver netconn
 				ctx, cancel = context.WithTimeout(ctx, timeout)
 				defer cancel()
 			}
-			return route.dialHTTP3(ctx, resolver, address, tlsConfig, quicclient.HandshakeConfig(config))
+			handshake, err := quicclient.HandshakeConfig(config, options.QUICInitialPacketSize)
+			if err != nil {
+				return nil, err
+			}
+			return route.dialHTTP3(ctx, resolver, address, tlsConfig, handshake)
 		},
 	}
 	return route, nil
@@ -138,7 +142,7 @@ func dialQUIC(ctx context.Context, transport *quic.Transport, target *net.UDPAdd
 		trace.ConnectDone("udp", target.String(), err)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("QUIC handshake: %w", err)
+		return nil, quicclient.HandshakeError(err, config.InitialPacketSize)
 	}
 	return conn, nil
 }

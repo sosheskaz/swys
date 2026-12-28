@@ -32,11 +32,27 @@ func TestDNSHTTPRequiresHTTPS(t *testing.T) {
 	}
 }
 
+func TestDNSQUICPacketSizeRequiresApplicableResolver(t *testing.T) {
+	t.Parallel()
+
+	for _, args := range [][]string{
+		{"::1", "AAAA"},
+		{"@udp://127.0.0.1:9", "@tls://127.0.0.1:9", "example.test"},
+		{"@https://127.0.0.1:9", "example.test", "--http", "2", "--ca", "missing.pem"},
+	} {
+		output := writeExistingDNSOutput(t)
+		_, _, err := executeRootStreams(t, append([]string{"dns", "-o", output, "--quic-initial-packet-size", "1252"}, args...)...)
+		require.ErrorIs(t, err, errInvalidDNSOptions)
+		require.ErrorContains(t, err, "--quic-initial-packet-size")
+		assertExistingDNSOutput(t, output)
+	}
+}
+
 func TestDNSHTTPDefaultsOnlyApplyToHTTPS(t *testing.T) {
 	t.Parallel()
 
 	config := filepath.Join(t.TempDir(), "config.toml")
-	require.NoError(t, os.WriteFile(config, []byte("[network]\nhttp = 'invalid'\n"), 0o600))
+	require.NoError(t, os.WriteFile(config, []byte("[network]\nhttp = 'invalid'\nquic-initial-packet-size = 1199\n"), 0o600))
 	stdout, _, err := executeRootStreams(t, "--config", config, "dns", "::1", "AAAA", "--select", "values")
 	require.NoError(t, err)
 	assert.Equal(t, "::1\n", stdout)
@@ -67,8 +83,10 @@ func TestDNSHTTPVersionIgnoresMisleadingStatusLine(t *testing.T) {
 		assert.NoError(t, err)
 		assert.NoError(t, buf.Flush())
 	}))
+	config := filepath.Join(t.TempDir(), "config.toml")
+	require.NoError(t, os.WriteFile(config, []byte("[dns]\nquic-initial-packet-size = 1453\n"), 0o600))
 	for _, mode := range []string{"auto", "1.1"} {
-		stdout, _, err := executeRootStreams(t, "dns", server.endpoint("localhost", ""), "example.test",
+		stdout, _, err := executeRootStreams(t, "--config", config, "dns", server.endpoint("localhost", ""), "example.test",
 			"--ca", identity.caCertPath, "--http", mode, "--format", "json")
 		require.NoError(t, err)
 		var report struct {
@@ -92,7 +110,8 @@ func TestDNSFullAutoMixedTransports(t *testing.T) {
 	config := filepath.Join(t.TempDir(), "config.toml")
 	require.NoError(t, os.WriteFile(config, []byte("[network]\nhttp = 'fullauto'\n"), 0o600))
 	stdout, _, err := executeRootStreams(t, "--config", config,
-		"dns", dot, "example.test", https, doq, "--format", "json", "--ca", identity.caCertPath, "--servername", "localhost",
+		"dns", dot, "example.test", https, doq, "--format", "json", "--ca", identity.caCertPath,
+		"--quic-initial-packet-size", "1252", "--servername", "localhost",
 		"--cert", identity.clientCertPath, "--key", identity.clientKeyPath,
 	)
 	require.NoError(t, err)

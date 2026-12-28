@@ -63,30 +63,43 @@ func Resolve(ctx context.Context, address string, resolver netconn.Resolver, tar
 	return netconn.Targets(ips, uint16(port)), false, nil //nolint:gosec // LookupPort checks the 0-65535 range.
 }
 
+// Options configures a dedicated outbound QUIC session.
+type Options struct {
+	Resolver          netconn.Resolver
+	InitialPacketSize int
+}
+
 // HandshakeConfig leaves setup timing to the context passed to Dial.
 // A second timer can win even after the deadline if cancellation is delayed.
-func HandshakeConfig(base *quic.Config) *quic.Config {
+func HandshakeConfig(base *quic.Config, size int) (*quic.Config, error) {
+	if size == 0 {
+		size = MinInitialPacketSize
+	}
+	if err := ValidateInitialPacketSize(size); err != nil {
+		return nil, err
+	}
 	// The HTTP/3 transport can share its config across concurrent dials.
 	opts := base.Clone()
 	// Zero selects quic-go's five-second default. Leave room for doubling
 	// the idle interval and adding it to the monotonic clock without overflow.
 	opts.HandshakeIdleTimeout = math.MaxInt64 / 4
-	return opts
+	opts.InitialPacketSize = uint16(size)
+	return opts, nil
 }
 
 // Dial opens one TLS-authenticated QUIC session. The caller supplies SNI and
 // ALPN, and must call the returned function to close both session and socket.
-func Dial(ctx context.Context, address string, config *tls.Config, resolver netconn.Resolver) (*quic.Conn, func() error, error) {
-	return dial(ctx, address, config, resolver, 0)
+func Dial(ctx context.Context, address string, config *tls.Config, options Options) (*quic.Conn, func() error, error) {
+	return dial(ctx, address, config, options, 0)
 }
 
 // DialInteractive maintains connections across pauses in terminal or pipe input.
-func DialInteractive(ctx context.Context, address string, config *tls.Config, resolver netconn.Resolver) (*quic.Conn, func() error, error) {
-	return dial(ctx, address, config, resolver, 10*time.Second)
+func DialInteractive(ctx context.Context, address string, config *tls.Config, options Options) (*quic.Conn, func() error, error) {
+	return dial(ctx, address, config, options, 10*time.Second)
 }
 
-func dial(ctx context.Context, address string, config *tls.Config, resolver netconn.Resolver, keepAlive time.Duration) (*quic.Conn, func() error, error) {
-	targets, override, err := Resolve(ctx, address, resolver, nil)
+func dial(ctx context.Context, address string, config *tls.Config, options Options, keepAlive time.Duration) (*quic.Conn, func() error, error) {
+	targets, override, err := Resolve(ctx, address, options.Resolver, nil)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -102,9 +115,13 @@ func dial(ctx context.Context, address string, config *tls.Config, resolver netc
 			// when we close after inspecting the certificate (RFC 9114 §6.2).
 			opts.MaxIncomingUniStreams = 3
 		}
-		session, err := transport.Dial(ctx, net.UDPAddrFromAddrPort(target), config, HandshakeConfig(opts))
+		handshake, err := HandshakeConfig(opts, options.InitialPacketSize)
 		if err != nil {
-			return nil, fmt.Errorf("QUIC handshake: %w", err)
+			return nil, err
+		}
+		session, err := transport.Dial(ctx, net.UDPAddrFromAddrPort(target), config, handshake)
+		if err != nil {
+			return nil, HandshakeError(err, handshake.InitialPacketSize)
 		}
 		return session, nil
 	}

@@ -13,6 +13,10 @@ func registerNetSettings(manager *settings.Manager, cmd *cobra.Command) {
 	wait := settings.Rule{Name: netWaitFlagName, Applicable: netStreamSetting}
 	if cmd.Name() == netConnectCommandName {
 		timeout.Fallback = "network.connect-timeout"
+		manager.Register(cmd, settings.QUICPacketSizeRule(func(c *cobra.Command) bool {
+			protocol, err := networkProtocolFromCommand(c)
+			return err == nil && protocol == netProtocolQUIC
+		}))
 		wait.Applicable = nil
 		wait.Builtin = "0s (TCP/TLS/QUIC), 5s (UDP)"
 		manager.Explicit(cmd, tlsconfig.ServerNameFlagName, netResolveFlagName,

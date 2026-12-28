@@ -105,7 +105,10 @@ func TestCRPCCompletionHidesInapplicableFlags(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct{ args, absent []string }{
 		{[]string{"http://example.test", "--data", "{}"}, []string{"--input", "--stdin", "--list", "--describe", "--template", "--cert", "--insecure"}},
-		{[]string{"--protoset", "schema.pb", "--list", "example.Service"}, []string{"--data", "--input", "--stream", "--wait", "--reflect", "--http"}},
+		{
+			[]string{"--protoset", "schema.pb", "--list", "example.Service"},
+			[]string{"--data", "--input", "--stream", "--wait", "--reflect", "--http", "--quic-initial-packet-size"},
+		},
 	} {
 		output, _, err := run(t, nil, append(append([]string{"__complete", "crpc"}, test.args...), "--")...)
 		require.NoError(t, err)
@@ -164,6 +167,7 @@ func TestCRPCCompletionSkipsLinesExecutionRejects(t *testing.T) {
 		args []string
 	}{
 		{"URL already names a method", []string{"{server}" + echoMethod, "example.v1.EchoService/"}},
+		{"packet size on TCP", []string{"{server}", "--http", "2", "--quic-initial-packet-size", "1252", "example.v1.EchoService/"}},
 		{"stdin beside data", []string{"{server}" + echoMethod, "--stdin", "always", "--data", ""}},
 		{"jsonl discovery", []string{"{server}", "--format", "jsonl", "--list", ""}},
 		{"json for a server stream", []string{"{server}" + echoMethod, "--stream", "server", "--format", "json", "--data", ""}},

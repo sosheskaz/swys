@@ -32,6 +32,10 @@ func registerCRPCSettings(manager *settings.Manager, cmd *cobra.Command, opts *o
 	mode.Applicable = remote
 	manager.Register(cmd,
 		mode, httpflags.HintRule(&opts.httpMode, remote, settings.NetworkHTTP3Hint),
+		settings.QUICPacketSizeRule(func(c *cobra.Command) bool {
+			target, err := selectTarget(c, c.Flags().Args())
+			return err == nil && opts.quicPacketSizeApplies(target)
+		}),
 		settings.Rule{Name: flagReflectionTimeout, Applicable: func(c *cobra.Command) bool {
 			return opts.protoset == "" && (opts.reflectSchema || !invocation(c))
 		}},

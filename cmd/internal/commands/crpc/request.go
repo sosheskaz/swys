@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"strings"
 	"sync"
 
@@ -19,6 +20,7 @@ import (
 	"github.com/sosheskaz/swys/cmd/internal/cli/commandio"
 	"github.com/sosheskaz/swys/cmd/internal/cli/httpflags"
 	"github.com/sosheskaz/swys/cmd/internal/cli/rpcmode"
+	clisettings "github.com/sosheskaz/swys/cmd/internal/cli/settings"
 	"github.com/sosheskaz/swys/internal/connectrpc"
 	"github.com/sosheskaz/swys/internal/contextio"
 	"github.com/sosheskaz/swys/internal/dnsquery"
@@ -99,7 +101,12 @@ func validateDiscoveryURL(cmd *cobra.Command, args []string, settings *options, 
 }
 
 func validateHTTP(cmd *cobra.Command, settings *options, target targetSelection) error {
-	if target.mode.Discovery() && settings.protoset != "" {
+	offline := target.mode.Discovery() && settings.protoset != ""
+	if err := clisettings.ValidateQUICPacketSize(cmd, settings.quicInitialPacketSize,
+		settings.quicPacketSizeApplies(target), "a direct HTTPS route with --http 3 or --http fullauto"); err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalidFlags, err)
+	}
+	if offline {
 		if cmd.Flags().Changed(httpflags.HintFlag) {
 			return fmt.Errorf("%w: --http3-dns-hint requires a remote operation", ErrInvalidFlags)
 		}
@@ -118,6 +125,10 @@ func validateHTTP(cmd *cobra.Command, settings *options, target targetSelection)
 		return fmt.Errorf("%w: --http %s: %w", ErrInvalidFlags, settings.httpMode, err)
 	}
 	return nil
+}
+
+func (opts *options) quicPacketSizeApplies(target targetSelection) bool {
+	return (!target.mode.Discovery() || opts.protoset == "") && httpclient.CanUseQUIC(opts.httpMode, &http.Request{URL: target.base})
 }
 
 var errDuplexHTTP = fmt.Errorf("%w: --http 1.1 is incompatible with reflection and bidirectional streaming, which require HTTP/2 or HTTP/3", ErrInvalidFlags)
@@ -140,6 +151,7 @@ func prepare(cmd *cobra.Command, args []string, settings *options) (*preparation
 		Hint:     dnsquery.HTTP3Hint(settings.http3DNSHint, dnsquery.DefaultDependencies()),
 		HTTPMode: settings.httpMode, TLS: tlsOptions, Resolves: line.resolver, ConnectTimeout: settings.connectTimeout,
 		Wait: settings.wait, MaxMessageSize: settings.maxMessageSize,
+		QUICInitialPacketSize: uint16(settings.quicInitialPacketSize), //nolint:gosec // Explicit and configured sizes are validated before dialing.
 	}
 	schema, err := loadSchema(cmd, settings, target, connection, headers)
 	if err != nil {

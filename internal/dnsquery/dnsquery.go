@@ -73,18 +73,34 @@ type Endpoint struct {
 // Address returns the endpoint's normalized host and port.
 func (e Endpoint) Address() string { return e.address }
 
+// CanUseQUIC reports whether this resolver can use DoQ or HTTP/3.
+func (e Endpoint) CanUseQUIC(httpMode string) bool {
+	if e.dohURL == nil {
+		return e.Transport == TransportQUIC
+	}
+	u := e.httpsURL()
+	return httpclient.CanUseQUIC(httpMode, &http.Request{URL: &u, Method: http.MethodPost})
+}
+
+func (e Endpoint) httpsURL() url.URL {
+	u := *e.dohURL
+	u.Host = e.address
+	return u
+}
+
 // Request describes one DNS lookup.
 type Request struct { //nolint:govet // Field order follows request semantics and the public contract.
-	Resolver       Resolver
-	Endpoint       *Endpoint
-	ConfiguredPort *uint16
-	DefaultPort    uint16 // Fallback for configured UDP servers that omit a port. Zero means 53.
-	Lookup         string
-	Name           string
-	Type           uint16
-	TLSConfig      *tls.Config
-	HTTP3DNSHint   bool
-	HTTPMode       string // Only for DNS over HTTPS. Empty uses automatic TCP negotiation.
+	Resolver              Resolver
+	Endpoint              *Endpoint
+	ConfiguredPort        *uint16
+	DefaultPort           uint16 // Fallback for configured UDP servers that omit a port. Zero means 53.
+	Lookup                string
+	Name                  string
+	Type                  uint16
+	TLSConfig             *tls.Config
+	QUICInitialPacketSize int // Initial UDP payload bytes for DoQ and HTTP/3.
+	HTTP3DNSHint          bool
+	HTTPMode              string // Only for DNS over HTTPS. Empty uses automatic TCP negotiation.
 }
 
 // SystemResolver is the subset of net.Resolver used for system lookups.
@@ -500,7 +516,7 @@ func exchange(ctx context.Context, q *externalDNS.Msg, e Endpoint, r *Request, d
 	case TransportTLS:
 		reply.message, err = exchangeTLS(ctx, q, e, r.TLSConfig)
 	case TransportQUIC:
-		reply.message, err = exchangeQUIC(ctx, q, e, r.TLSConfig)
+		reply.message, err = exchangeQUIC(ctx, q, e, r)
 	case TransportHTTPS:
 		reply.message, reply.httpVersion, err = exchangeHTTPS(ctx, q, e, r, deps)
 	case TransportUDP, TransportTCP:
@@ -719,13 +735,15 @@ func exchangeHTTPS(ctx context.Context, q *externalDNS.Msg, e Endpoint, request 
 	if err != nil {
 		return nil, "", err
 	}
-	u := *e.dohURL
-	u.Host = e.address
+	u := e.httpsURL()
 	config, err := tlsConfig(e, request.TLSConfig)
 	if err != nil {
 		return nil, "", err
 	}
-	tr, err := httpclient.New(ctx, httpclient.Options{Mode: request.HTTPMode, TLSConfig: config, Hint: HTTP3Hint(request.HTTP3DNSHint, deps)})
+	tr, err := httpclient.New(ctx, httpclient.Options{
+		Mode: request.HTTPMode, TLSConfig: config, Hint: HTTP3Hint(request.HTTP3DNSHint, deps),
+		QUICInitialPacketSize: request.QUICInitialPacketSize,
+	})
 	if err != nil {
 		return nil, "", fmt.Errorf("configure DNS-over-HTTPS transport: %w", err)
 	}

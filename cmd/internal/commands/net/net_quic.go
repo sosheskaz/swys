@@ -14,6 +14,7 @@ import (
 
 	"github.com/sosheskaz/swys/cmd/internal/cli/commandio"
 	"github.com/sosheskaz/swys/cmd/internal/cli/presentation"
+	"github.com/sosheskaz/swys/cmd/internal/cli/settings"
 	"github.com/sosheskaz/swys/internal/netconn"
 	"github.com/sosheskaz/swys/internal/quicclient"
 )
@@ -36,9 +37,15 @@ func runNetConnectQUIC(cmd *cobra.Command, address string) (retErr error) {
 	if err != nil {
 		return err
 	}
+	size, err := cmd.Flags().GetInt(settings.QUICPacketSizeFlag)
+	if err != nil {
+		return fmt.Errorf("read QUIC initial packet size: %w", err)
+	}
 	setup, cancel := commandio.NetworkSetupContext(cmd.Context(), options.timeout)
 	defer cancel()
-	conn, closeSession, err := quicclient.DialInteractive(setup, address, config, resolver)
+	conn, closeSession, err := quicclient.DialInteractive(setup, address, config, quicclient.Options{
+		Resolver: resolver, InitialPacketSize: size,
+	})
 	if err != nil {
 		return err
 	}

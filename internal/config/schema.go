@@ -45,6 +45,11 @@ func addFields(fields map[string]Field, t reflect.Type, prefix string, index []i
 	for i := range t.NumField() {
 		f := t.Field(i)
 		name := f.Tag.Get("toml")
+		if f.Anonymous && name == "" && f.Type.Kind() == reflect.Struct {
+			// Untagged embedded structs contribute their fields to the containing TOML table.
+			addFields(fields, f.Type, prefix, append(slices.Clip(index), i))
+			continue
+		}
 		key := prefix + name
 		if _, exists := fields[key]; name == "" || exists {
 			panic("missing or duplicate TOML field: " + key)

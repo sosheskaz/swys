@@ -37,10 +37,11 @@ type Global struct {
 
 // Network supplies optional shared defaults for outbound network operations.
 type Network struct {
-	HTTP3DNSHint   *bool   `toml:"http3-dns-hint"`
-	HTTP           *string `toml:"http"`
-	Timeout        *string `toml:"timeout"`
-	ConnectTimeout *string `toml:"connect-timeout"`
+	QUICInitialPacketSize *int    `toml:"quic-initial-packet-size"`
+	HTTP3DNSHint          *bool   `toml:"http3-dns-hint"`
+	HTTP                  *string `toml:"http"`
+	Timeout               *string `toml:"timeout"`
+	ConnectTimeout        *string `toml:"connect-timeout"`
 }
 
 // RPC supplies shared defaults for gRPC and Connect RPC calls.

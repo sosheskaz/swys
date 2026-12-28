@@ -20,18 +20,18 @@ const (
 	doqRequestCancelled = 0x3
 )
 
-func exchangeQUIC(ctx context.Context, q *externalDNS.Msg, e Endpoint, c *tls.Config) (_ *externalDNS.Msg, retErr error) {
+func exchangeQUIC(ctx context.Context, q *externalDNS.Msg, e Endpoint, request *Request) (_ *externalDNS.Msg, retErr error) {
 	frame, err := packDoQQuery(q)
 	if err != nil {
 		return nil, err
 	}
-	config, err := tlsConfig(e, c)
+	config, err := tlsConfig(e, request.TLSConfig)
 	if err != nil {
 		return nil, err
 	}
 	config.MinVersion = tls.VersionTLS13
 	config.NextProtos = []string{"doq"}
-	conn, closeConn, err := quicclient.Dial(ctx, e.address, config, nil)
+	conn, closeConn, err := quicclient.Dial(ctx, e.address, config, quicclient.Options{InitialPacketSize: request.QUICInitialPacketSize})
 	if err != nil {
 		return nil, fmt.Errorf("dial DNS-over-QUIC endpoint: %w", err)
 	}

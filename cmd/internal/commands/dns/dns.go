@@ -26,6 +26,7 @@ import (
 	"github.com/sosheskaz/swys/cmd/internal/cli/help"
 	"github.com/sosheskaz/swys/cmd/internal/cli/httpflags"
 	"github.com/sosheskaz/swys/cmd/internal/cli/presentation"
+	"github.com/sosheskaz/swys/cmd/internal/cli/settings"
 	"github.com/sosheskaz/swys/cmd/internal/cli/tlsconfig"
 	"github.com/sosheskaz/swys/internal/dnsquery"
 	"github.com/sosheskaz/swys/internal/textdisplay"
@@ -40,7 +41,6 @@ const (
 	dnsResolverSystem   = "system"
 	dnsResolverDirect   = "dns"
 	dnsTransportUDP     = "udp"
-	dnsTransportHTTPS   = "https"
 	dnsTypeA            = "A"
 	dnsTypeAAAA         = "AAAA"
 	dnsTypePTR          = "PTR"
@@ -58,6 +58,7 @@ type dnsOptions struct {
 	key          string
 	timeout      time.Duration
 	port         int
+	quicSize     int
 	reverse      bool
 	systemCA     bool
 	insecure     bool
@@ -79,6 +80,7 @@ type dnsQuery struct {
 	format       string
 	timeout      time.Duration
 	port         int
+	quicSize     int
 	recordType   uint16
 	portSet      bool
 	http3DNSHint bool
@@ -190,6 +192,7 @@ Use --http to select the HTTP version for HTTPS resolvers only.`,
 	commandio.AddShape(command, "network")
 	flags := command.Flags()
 	httpflags.Register(command, &options.httpMode, &options.http3DNSHint)
+	settings.AddQUICPacketSize(command, &options.quicSize, false)
 	flags.StringVar(&options.resolver, "resolver", dnsResolverSystem, "resolver mode (system, dns)")
 	flags.IntVarP(&options.port, "port", "p", 53, "direct DNS server port")
 	flags.BoolVarP(&options.reverse, "reverse", "x", false, "perform a PTR lookup for an IP address")
@@ -267,18 +270,7 @@ func prepareDNSCompletion(completionCmd *cobra.Command, args []string, command *
 	if err != nil || probe.ParseFlags(probeArgs) != nil {
 		return
 	}
-	resolver, err := probe.Flags().GetString("resolver")
-	if err != nil {
-		return
-	}
-	if probe.Flags().Changed("resolver") && resolver == dnsResolverSystem {
-		command.Flags().Lookup("port").Hidden = true
-		command.Flags().Lookup("http").Hidden = true
-		command.Flags().Lookup(httpflags.HintFlag).Hidden = true
-	} else if !dnsHTTPCompletionAllowed(probe) {
-		command.Flags().Lookup("http").Hidden = true
-		command.Flags().Lookup(httpflags.HintFlag).Hidden = true
-	}
+	filterDNSTransportFlags(command, probe)
 	for _, name := range []string{
 		tlsconfig.CAFlagName, tlsconfig.SystemCAFlagName, tlsconfig.ServerNameFlagName,
 		tlsconfig.CertFlagName, tlsconfig.KeyFlagName, dnsInsecureFlagName, tlsconfig.InsecureNoVerifyFlagName,
@@ -289,8 +281,19 @@ func prepareDNSCompletion(completionCmd *cobra.Command, args []string, command *
 	}
 }
 
-func dnsHTTPCompletionAllowed(cmd *cobra.Command) bool {
-	return cmd.Flags().NArg() == 0 || usesDNSOverHTTPS(cmd)
+func filterDNSTransportFlags(command, probe *cobra.Command) {
+	system := probe.Flags().Changed("resolver") && probe.Flag("resolver").Value.String() == dnsResolverSystem
+	if system {
+		command.Flags().Lookup("port").Hidden = true
+	}
+	if system || probe.Flags().NArg() > 0 && !usesDNSOverHTTPS(probe) {
+		command.Flags().Lookup("http").Hidden = true
+		command.Flags().Lookup(httpflags.HintFlag).Hidden = true
+	}
+	allowHTTP3 := !probe.Flags().Changed("http") || httpflags.UsesQUIC(probe.Flag("http").Value.String())
+	if system || probe.Flags().NArg() > 0 && !usesDNSQUIC(probe, allowHTTP3) {
+		command.Flags().Lookup(settings.QUICPacketSizeFlag).Hidden = true
+	}
 }
 
 func dnsTLSCompletionAllowed(command *cobra.Command, args []string) bool {
@@ -397,7 +400,8 @@ func dnsCompletionResolver(command *cobra.Command, args []string, options *dnsOp
 
 func dnsDirectSelectorSupplied(command *cobra.Command, args []string) bool {
 	servers, _ := splitDNSArguments(args)
-	return len(servers) > 0 || command.Flags().Changed("port") || command.Flags().Changed("http") || dnsTLSOptionsSelected(command)
+	return len(servers) > 0 || command.Flags().Changed("port") || command.Flags().Changed("http") ||
+		command.Flags().Changed(settings.QUICPacketSizeFlag) || dnsTLSOptionsSelected(command)
 }
 
 func directDNSRecordTypes() []string {
@@ -440,7 +444,7 @@ func parseDNSQueries(cmd *cobra.Command, args []string, options *dnsOptions) ([]
 		}
 		queries = append(queries, query)
 	}
-	if err := applyDNSHTTPOptions(cmd, queries, options); err != nil {
+	if err := applyDNSTransportOptions(cmd, queries, options); err != nil {
 		return nil, err
 	}
 	// Load shared credentials only after every endpoint and option is validated.
@@ -461,13 +465,18 @@ func parseDNSQueries(cmd *cobra.Command, args []string, options *dnsOptions) ([]
 	return queries, nil
 }
 
-func applyDNSHTTPOptions(cmd *cobra.Command, queries []dnsQuery, options *dnsOptions) error {
-	hasHTTPS := false
+func applyDNSTransportOptions(cmd *cobra.Command, queries []dnsQuery, options *dnsOptions) error {
+	var hasHTTPS, hasQUIC bool
 	for i := range queries {
-		if queries[i].transport == dnsTransportHTTPS {
+		transport := dnsquery.Transport(queries[i].transport)
+		if transport == dnsquery.TransportHTTPS {
 			hasHTTPS = true
 			queries[i].httpMode = options.httpMode
 			queries[i].http3DNSHint = options.http3DNSHint
+		}
+		if endpoint := queries[i].endpoint; endpoint != nil && endpoint.CanUseQUIC(queries[i].httpMode) {
+			hasQUIC = true
+			queries[i].quicSize = options.quicSize
 		}
 	}
 	if !hasHTTPS {
@@ -477,9 +486,11 @@ func applyDNSHTTPOptions(cmd *cobra.Command, queries []dnsQuery, options *dnsOpt
 		if cmd.Flags().Changed("http") {
 			return fmt.Errorf("%w: --http requires at least one @https:// resolver", ErrInvalidDNSOptions)
 		}
-		return nil
+	} else if err := httpflags.Validate(options.httpMode); err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalidDNSOptions, err)
 	}
-	if err := httpflags.Validate(options.httpMode); err != nil {
+	if err := settings.ValidateQUICPacketSize(cmd, options.quicSize, hasQUIC,
+		"an @quic:// resolver or a direct @https:// resolver with --http 3 or fullauto"); err != nil {
 		return fmt.Errorf("%w: %w", ErrInvalidDNSOptions, err)
 	}
 	return nil
@@ -717,14 +728,15 @@ func resolveDNSQueries(ctx context.Context, queries []dnsQuery, deps dnsquery.De
 
 func resolveDNSQuery(ctx context.Context, query *dnsQuery, deps dnsquery.Dependencies) (dnsResult, error) {
 	request := dnsquery.Request{
-		Resolver:     dnsquery.Resolver(query.resolver),
-		Endpoint:     query.endpoint,
-		Lookup:       query.lookup,
-		Name:         query.name,
-		Type:         query.recordType,
-		TLSConfig:    query.tlsConfig,
-		HTTPMode:     query.httpMode,
-		HTTP3DNSHint: query.http3DNSHint,
+		Resolver:              dnsquery.Resolver(query.resolver),
+		Endpoint:              query.endpoint,
+		Lookup:                query.lookup,
+		Name:                  query.name,
+		Type:                  query.recordType,
+		TLSConfig:             query.tlsConfig,
+		HTTPMode:              query.httpMode,
+		HTTP3DNSHint:          query.http3DNSHint,
+		QUICInitialPacketSize: query.quicSize,
 	}
 	if query.resolver == dnsResolverDirect && query.endpoint == nil {
 		port := uint16(query.port) //nolint:gosec // validateDNSLimitOptions bounds the value.

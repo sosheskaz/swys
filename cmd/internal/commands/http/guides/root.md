@@ -53,6 +53,15 @@ Use **--http 3** to require HTTP/3 over QUIC. This needs a direct HTTPS connecti
 swys rest --http 3 https://example.com --select response --trace
 ```
 
+SwYS starts QUIC with 1200 bytes of UDP payload so that the first packet
+fits more tunnels over both IPv4 and IPv6. IP and UDP headers add to that
+size. To test a known path with **--http 3** or **--http fullauto**, try
+**--quic-initial-packet-size 1252**. A larger value can prevent the
+handshake from completing. The range is 1200–1452 bytes. Path MTU
+discovery can raise the packet size after the handshake. The flag requires a
+direct HTTPS route or a **fullauto** request that can follow a redirect to one.
+With redirects disabled, cleartext and proxied routes ignore saved packet sizes.
+
 ## Negotiate across QUIC and TCP
 
 Use **--http fullauto** to try HTTP/3 alongside HTTP/2 and HTTP/1.1 on direct

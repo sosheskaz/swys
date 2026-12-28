@@ -820,12 +820,17 @@ func TestEncryptedDNSDoHProxyChild(t *testing.T) {
 		"--ca", os.Getenv("SWYS_DOH_PROXY_CA"),
 		"--cert", os.Getenv("SWYS_DOH_PROXY_CERT"), "--key", os.Getenv("SWYS_DOH_PROXY_KEY"),
 	}
+	config := filepath.Join(t.TempDir(), "config.toml")
+	require.NoError(t, os.WriteFile(config, []byte("dns.quic-initial-packet-size=1199"), 0o600))
 	for _, mode := range []string{"auto", "fullauto"} {
-		stdout, _, err := executeRootStreams(t, append(args, "--http", mode)...)
+		stdout, _, err := executeRootStreams(t, append(args, "--http", mode, "--config", config)...)
 		require.NoError(t, err)
 		assert.Equal(t, "192.0.2.44\n", stdout)
 	}
-	_, _, err := executeRootStreams(t, append(args, "--http", "3")...)
+	_, _, err := executeRootStreams(t, append(args, "--http", "fullauto", "--quic-initial-packet-size", "1252")...)
+	require.ErrorIs(t, err, errInvalidDNSOptions)
+	require.ErrorContains(t, err, "--quic-initial-packet-size")
+	_, _, err = executeRootStreams(t, append(args, "--http", "3")...)
 	require.ErrorContains(t, err, "HTTP/3 cannot use a proxy")
 }
 

@@ -2,8 +2,14 @@ package config
 
 // Net groups defaults for outbound connections and listeners.
 type Net struct {
-	Connect NetOptions `toml:"connect"`
+	Connect NetConnect `toml:"connect"`
 	Listen  NetOptions `toml:"listen"`
+}
+
+// NetConnect includes settings available only to outbound clients.
+type NetConnect struct {
+	NetOptions
+	QUICInitialPacketSize *int `toml:"quic-initial-packet-size"`
 }
 
 // NetOptions holds the tuning and encoding defaults shared by net commands.
