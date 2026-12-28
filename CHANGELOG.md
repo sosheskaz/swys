@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.7.0](https://github.com/sosheskaz/swys/compare/v0.6.0...v0.7.0) (2026-12-28)
+
+
+### Features
+
+* **cert:** report connection outcomes as JSON ([#338](https://github.com/sosheskaz/swys/issues/338)) ([a09085f](https://github.com/sosheskaz/swys/commit/a09085f20c1b6a53fa50c82b912373d173f9eb2f))
+* **quic:** distinguish unanswered QUIC attempts from incomplete handshakes ([#339](https://github.com/sosheskaz/swys/issues/339)) ([a939ac0](https://github.com/sosheskaz/swys/commit/a939ac0430146ad1999fdb4f85d4687b165eaa56))
+* **quic:** start with 1200-byte packets and support custom initial sizes ([#335](https://github.com/sosheskaz/swys/issues/335)) ([d2001d7](https://github.com/sosheskaz/swys/commit/d2001d73e0ba3c9efa450df6b9a967aa387e576b))
+
+
+### Bug Fixes
+
+* **http:** omit TLS verification results for incomplete handshakes ([#337](https://github.com/sosheskaz/swys/issues/337)) ([9a6b4d0](https://github.com/sosheskaz/swys/commit/9a6b4d08a7d1d7a2355b3406b64c8d54495a2a02))
+* **http:** report request errors once with JSON output ([#336](https://github.com/sosheskaz/swys/issues/336)) ([aa24fcc](https://github.com/sosheskaz/swys/commit/aa24fccae724cbe47dc0622432b87c98203b3c3f))
+
 ## [0.6.0](https://github.com/sosheskaz/swys/compare/v0.5.2...v0.6.0) (2026-12-27)
 
 
