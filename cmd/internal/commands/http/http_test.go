@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -1065,8 +1066,30 @@ func TestHTTPRequestTimeoutInterruptsStreamingStdin(t *testing.T) {
 	}
 }
 
+func assertIncompleteTLSHandshake(t *testing.T, trace string) {
+	t.Helper()
+	_, section, found := strings.Cut(trace, "\n  TLS\n")
+	require.True(t, found, "missing TLS section in %q", trace)
+	assert.NotContains(t, section, "verified")
+	duration := strings.TrimPrefix(strings.TrimSpace(section), "handshake  not completed after ")
+	_, err := time.ParseDuration(duration)
+	assert.NoError(t, err, "TLS section should contain only the incomplete handshake duration")
+}
+
 func TestHTTPSetupTimeoutStopsBlockedTLSHandshake(t *testing.T) {
 	t.Parallel()
+	t.Run("without trace", func(t *testing.T) {
+		t.Parallel()
+		testBlockedTLSHandshake(t, false)
+	})
+	t.Run("with trace", func(t *testing.T) {
+		t.Parallel()
+		testBlockedTLSHandshake(t, true)
+	})
+}
+
+func testBlockedTLSHandshake(t *testing.T, withTrace bool) {
+	t.Helper()
 
 	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	require.NoError(t, err)
@@ -1098,14 +1121,16 @@ func TestHTTPSetupTimeoutStopsBlockedTLSHandshake(t *testing.T) {
 		serverDone <- connection.Close()
 	}()
 
+	var trace string
 	requestDone := make(chan error, 1)
 	go func() {
-		_, _, requestErr := executeRootStreams(
+		var requestErr error
+		_, trace, requestErr = executeRootStreams(
 			t,
 			"http", "https://"+listener.Addr().String(),
 			// The setup budget also covers the TCP connect, which a loaded
 			// runner can take tens of milliseconds to finish.
-			"--insecure", "-c", "500ms", "--timeout", "0",
+			"--insecure", "-c", "500ms", "--timeout", "0", fmt.Sprintf("--trace=%t", withTrace),
 		)
 		requestDone <- requestErr
 	}()
@@ -1116,6 +1141,14 @@ func TestHTTPSetupTimeoutStopsBlockedTLSHandshake(t *testing.T) {
 	select {
 	case requestErr := <-requestDone:
 		require.Error(t, requestErr, "blocked TLS handshake succeeded")
+		if withTrace {
+			assertIncompleteTLSHandshake(t, trace)
+			// url.Error.Timeout only checks its immediate cause. The trace
+			// adds context between that URL and the transport error.
+			var urlErr *url.Error
+			require.ErrorAs(t, requestErr, &urlErr)
+			requestErr = urlErr.Err
+		}
 		var networkErr net.Error
 		deadline := errors.Is(requestErr, context.DeadlineExceeded)
 		networkTimeout := errors.As(requestErr, &networkErr) && networkErr.Timeout()
@@ -1273,8 +1306,9 @@ func TestHTTPPrivateCAAndHTTP2(t *testing.T) {
 	caPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certificate.Raw})
 	require.NoError(t, os.WriteFile(caPath, caPEM, 0o600))
 
-	stdout, _, err := executeRootStreams(t, "http", server.URL, "--ca", caPath)
+	stdout, trace, err := executeRootStreams(t, "http", server.URL, "--ca", caPath, "--trace")
 	require.NoError(t, err, "HTTP with private CA: %v", err)
+	assert.Regexp(t, `(?m)^\s*verified\s+true$`, trace)
 	assert.Equal(t, "secure", stdout)
 	assert.Equal(t, 2, <-protocol, "HTTP protocol major")
 }

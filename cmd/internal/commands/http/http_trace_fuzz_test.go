@@ -161,7 +161,7 @@ func checkFuzzHTTPTraceLines(t *testing.T, text string, trace *httpTrace, method
 			t.Fatalf("ALPN line = %q", line)
 		}
 		if name == "verified" && hop <= len(trace.hops) && trace.hops[hop-1].tls != nil {
-			want := fmt.Sprintf("  %t", trace.hops[hop-1].tls.verified)
+			want := fmt.Sprintf("  %t", *trace.hops[hop-1].tls.verified)
 			if !strings.HasSuffix(line, want) {
 				t.Fatalf("verification line = %q, want %q", line, want)
 			}
@@ -294,7 +294,7 @@ func fuzzHTTPTrace(method, url, tlsVersion, tlsCipher, tlsALPN string, timing ui
 		}
 		if shape&0x08 != 0 {
 			hop.tls = &httpTraceTLS{
-				version: tlsVersion, cipher: tlsCipher, alpn: tlsALPN, verified: shape&0x10 != 0,
+				version: tlsVersion, cipher: tlsCipher, alpn: tlsALPN, verified: new(shape&0x10 != 0),
 			}
 		}
 		trace.hops = append(trace.hops, hop)

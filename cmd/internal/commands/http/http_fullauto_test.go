@@ -25,6 +25,40 @@ import (
 	"github.com/sosheskaz/swys/cmd/internal/testcmd"
 )
 
+func TestHTTPTraceRejectedBeforeCertificate(t *testing.T) {
+	t.Parallel()
+	server, udp := fullAutoListeners(t, func(http.ResponseWriter, *http.Request) {
+		t.Error("request sent after rejected handshake")
+	})
+	server.TLS = &tls.Config{
+		MinVersion: tls.VersionTLS13,
+		GetConfigForClient: func(*tls.ClientHelloInfo) (*tls.Config, error) {
+			return nil, context.Canceled
+		},
+	}
+	server.StartTLS()
+	h3 := &http3.Server{TLSConfig: server.TLS.Clone(), Handler: server.Config.Handler}
+	done := make(chan error, 1)
+	go func() { done <- h3.Serve(udp) }()
+	t.Cleanup(func() {
+		assert.NoError(t, h3.Close())
+		assert.ErrorIs(t, <-done, http.ErrServerClosed)
+	})
+
+	for _, mode := range []string{"auto", "3"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			stdout, trace, err := executeRootStreams(t, "http", server.URL, "--http", mode, "--trace", "--format", "json")
+			require.ErrorContains(t, err, "internal error")
+			assertIncompleteTLSHandshake(t, trace)
+			envelope := decodeHTTPEnvelope(t, stdout)
+			assert.False(t, envelope.Complete)
+			assert.Empty(t, envelope.Trace)
+			assert.NotEmpty(t, envelope.Error)
+		})
+	}
+}
+
 func TestHTTPFullAutoWithSilentUDP(t *testing.T) {
 	t.Parallel()
 
@@ -42,6 +76,8 @@ func TestHTTPFullAutoWithSilentUDP(t *testing.T) {
 				"--insecure-no-verify", "--timeout", "5s", "--trace")
 			require.NoError(t, err, "trace: %s", trace)
 			assert.Equal(t, protocol, body)
+			assert.Regexp(t, `(?m)^\s*verified\s+false \(verify TLS peer: .+\)$`, trace)
+			assert.NotContains(t, trace, "not completed")
 			assert.Regexp(t, `(?m)^\s*network\s+tcp[46]?$`, trace)
 		})
 	}
