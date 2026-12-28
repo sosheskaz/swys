@@ -2,8 +2,10 @@ package cert
 
 import (
 	"bytes"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"io"
 	"strings"
 	"testing"
 
@@ -11,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/sosheskaz/swys/cmd/internal/cli/commandio"
 	"github.com/sosheskaz/swys/cmd/internal/testcmd"
 	"github.com/sosheskaz/swys/internal/asym"
 )
@@ -43,3 +46,36 @@ func TestWriteKeyBytesPreservesIOErrors(t *testing.T) {
 type keyFailingWriter struct{ err error }
 
 func (writer keyFailingWriter) Write([]byte) (int, error) { return 0, writer.err }
+
+func TestConnectionFailureEscapingAndFinalization(t *testing.T) {
+	t.Parallel()
+	cmd := newConnectCmd(commandio.NewLifecycle())
+	require.NoError(t, cmd.Flags().Set("format", "json"))
+	failure := &asym.CertificateConnection{Endpoint: "service.test:443", Transport: "quic", Error: "peer: \u009b\u202e"}
+	var output bytes.Buffer
+	cmd.SetOut(&output)
+	require.NoError(t, writeConnectionFailure(cmd, failure))
+	assert.Contains(t, output.String(), `\u009b\u202e`)
+	var decoded asym.CertificateConnection
+	require.NoError(t, json.Unmarshal(output.Bytes(), &decoded))
+	assert.Equal(t, *failure, decoded)
+
+	// A partial final block is emitted only when the Base64 encoder closes.
+	if output.Len()%3 == 0 {
+		failure.Error += "!"
+	}
+	require.NoError(t, cmd.Flags().Set("encoding", "base64"))
+	cmd.SetOut(failPaddingWriter{})
+	require.ErrorIs(t, writeConnectionFailure(cmd, failure), errTestWriteFailed)
+	cmd.SetOut(keyFailingWriter{})
+	require.ErrorIs(t, writeConnectionFailure(cmd, failure), io.ErrShortWrite)
+}
+
+type failPaddingWriter struct{}
+
+func (failPaddingWriter) Write(data []byte) (int, error) {
+	if bytes.ContainsRune(data, '=') {
+		return 0, errTestWriteFailed
+	}
+	return len(data), nil
+}

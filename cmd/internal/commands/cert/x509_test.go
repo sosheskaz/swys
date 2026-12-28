@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -140,6 +141,10 @@ func TestCertificateInspectDescribesUnverifiedCertificates(t *testing.T) {
 					}
 					require.NoError(t, json.Unmarshal([]byte(stdout), &report))
 					assert.Nil(t, report.Verification)
+					var fields map[string]json.RawMessage
+					require.NoError(t, json.Unmarshal([]byte(stdout), &fields))
+					assert.Len(t, fields, 2)
+					assert.Contains(t, fields, "selection")
 					require.Len(t, report.Certificates, len(test.pems))
 					for index, want := range test.pems {
 						assert.Equal(t, string(want), report.Certificates[index].PEM)
@@ -347,6 +352,79 @@ func TestConnectQUICSetupDeadline(t *testing.T) {
 	assert.Empty(t, stdout)
 }
 
+// Keep this test serial while the process-wide resolver points at a local failure.
+func TestConnectJSONResolutionFailure(t *testing.T) {
+	original := net.DefaultResolver
+	t.Cleanup(func() { net.DefaultResolver = original })
+	net.DefaultResolver = &net.Resolver{
+		PreferGo: true,
+		Dial: func(context.Context, string, string) (net.Conn, error) {
+			return nil, io.ErrClosedPipe
+		},
+	}
+	const endpoint = "missing.test.:443"
+	file := writeCertTestFile(t, t.TempDir(), "config.toml", []byte("[cert.connect]\nformat = 'json'\nselect = 'chain'\n"))
+	args := []string{"--config", file, "cert", "connect", endpoint, "--servername", "service.test"}
+	stdout, _, err := executeRootStreams(t, args...)
+	var dnsErr *net.DNSError
+	require.ErrorAs(t, err, &dnsErr)
+	assertConnectionFailure(t, stdout, endpoint, "tcp", "chain", err)
+
+	t.Setenv("SWYS_CERT_CONNECT_FORMAT", "json")
+	file = writeCertTestFile(t, t.TempDir(), "config.toml", []byte("[cert.connect]\nformat = 'pem'\n"))
+	stdout, _, err = executeRootCommandStreams(t, rootcmd.NewCommand(), "--config", file, "cert", "connect", endpoint, "--quic", "-s", "leaf", "-e", "raw")
+	require.ErrorAs(t, err, &dnsErr)
+	assertConnectionFailure(t, stdout, endpoint, "quic", "leaf", err)
+}
+
+func TestConnectJSONDeadlinePreservesDestination(t *testing.T) {
+	t.Parallel()
+	silent, err := (&net.ListenConfig{}).ListenPacket(t.Context(), "udp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, silent.Close()) })
+	endpoint := silent.LocalAddr().String()
+	output := filepath.Join(t.TempDir(), "absent.json")
+	stdout, _, err := executeRootStreams(t, "cert", "connect", endpoint, "--quic", "-c", "200ms", "-s", "fullchain", "-f", "json", "-e", "base64", "-o", output)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.NoFileExists(t, output)
+	decoded, decodeErr := base64.StdEncoding.DecodeString(stdout)
+	require.NoError(t, decodeErr)
+	assert.True(t, bytes.HasSuffix(decoded, []byte("}\n")))
+	assertConnectionFailure(t, string(decoded), endpoint, "quic", "fullchain", err)
+
+	err = testcmd.Run(t, newRootCmd(), nil, failedReportWriter{}, io.Discard, "cert", "connect", endpoint, "--quic", "-c", "200ms", "-f", "json")
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.ErrorIs(t, err, io.ErrClosedPipe)
+}
+
+type failedReportWriter struct{}
+
+func (failedReportWriter) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
+
+func assertConnectionFailure(t *testing.T, stdout, endpoint, transport, selection string, err error) {
+	t.Helper()
+	require.Error(t, err)
+	var report struct {
+		Complete     *bool             `json:"complete"`
+		Endpoint     string            `json:"endpoint"`
+		Transport    string            `json:"transport"`
+		Selection    string            `json:"selection"`
+		Error        string            `json:"error"`
+		Certificates []json.RawMessage `json:"certificates"`
+		Verification json.RawMessage   `json:"verification"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(stdout), &report))
+	require.NotNil(t, report.Complete)
+	assert.False(t, *report.Complete)
+	assert.Equal(t, endpoint, report.Endpoint)
+	assert.Equal(t, transport, report.Transport)
+	assert.Equal(t, selection, report.Selection)
+	assert.Equal(t, []json.RawMessage{}, report.Certificates)
+	assert.Nil(t, report.Verification)
+	assert.NotEmpty(t, report.Error)
+	require.EqualError(t, err, "execute command: "+report.Error)
+}
+
 func TestConnectCommandHandshakeFailuresPreserveOutput(t *testing.T) {
 	t.Parallel()
 	identity := testcmd.CreateNetworkIdentity(t, rootcmd.NewCommandWithoutConfig)
@@ -371,12 +449,28 @@ func TestConnectCommandHandshakeFailuresPreserveOutput(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 			output := writeCertTestFile(t, t.TempDir(), "output", []byte("preserve"))
-			stdout, _, err := executeRootStreams(t, append([]string{"cert", "connect", test.endpoint, "--output", output}, test.args...)...)
+			before, err := os.Stat(output)
+			require.NoError(t, err)
+			args := append([]string{"cert", "connect", test.endpoint, "--output", output}, test.args...)
+			stdout, _, err := executeRootStreams(t, args...)
 			require.ErrorContains(t, err, test.diagnostic)
 			if test.wantErr != nil {
 				require.ErrorIs(t, err, test.wantErr)
 			}
 			assert.Empty(t, stdout)
+			transport := "tcp"
+			if slices.Contains(test.args, "--quic") {
+				transport = "quic"
+			}
+			stdout, _, err = executeRootStreams(t, append(args, "-f", "json")...)
+			require.ErrorContains(t, err, test.diagnostic)
+			if test.wantErr != nil {
+				require.ErrorIs(t, err, test.wantErr)
+			}
+			assertConnectionFailure(t, stdout, test.endpoint, transport, "leaf", err)
+			after, statErr := os.Stat(output)
+			require.NoError(t, statErr)
+			assert.Equal(t, before.Mode(), after.Mode())
 			contents, readErr := os.ReadFile(output)
 			require.NoError(t, readErr)
 			assert.Equal(t, "preserve", string(contents))
@@ -453,7 +547,7 @@ func TestConnectHandshakeOptionsValidateBeforeIO(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 			// A refused endpoint would fail differently if validation reached the network.
-			err := assertCertArtifactPreIOFailure(t, append([]string{"cert", "connect", "127.0.0.1:1"}, test.args...))
+			err := assertCertArtifactPreIOFailure(t, append([]string{"cert", "connect", "127.0.0.1:1", "-f", "json"}, test.args...))
 			require.NotContains(t, err.Error(), "dial")
 			if test.want != nil {
 				require.ErrorIs(t, err, test.want)
@@ -486,7 +580,7 @@ func TestConnectCommandVerifiesServerName(t *testing.T) {
 			args := append([]string{"cert", "connect", test.endpoint, "--ca", identity.CACert, "-f", "json"}, test.args...)
 			output, _, err := executeRootStreams(t, args...)
 			require.NoError(t, err, "a name mismatch is reported, not fatal")
-			verification := decodeConnectVerification(t, output)
+			verification := decodeConnectVerification(t, output, test.endpoint, "tcp")
 			assert.Equal(t, test.verified, verification.Verified, "verification error: %s", verification.Error)
 			assert.Contains(t, verification.Error, test.mismatch)
 		})
@@ -653,6 +747,11 @@ func TestCertificateValidationFailurePreservesOutput(t *testing.T) {
 		diagnostic string
 		args       []string
 	}{
+		{name: "invalid endpoint", args: []string{"cert", "connect", "missing-port", "-f", "json"}, diagnostic: "missing port"},
+		{
+			name: "invalid encoding", args: []string{"cert", "connect", server.Listener.Addr().String(), "-f", "json", "-e", "missing"},
+			diagnostic: "unknown output encoding",
+		},
 		{name: "removed inspect format", args: []string{"cert", "inspect", "--format", "long"}, diagnostic: "unknown output format"},
 		{name: "removed connect format", args: []string{"cert", "connect", server.Listener.Addr().String(), "--format", "long"}, diagnostic: "unknown output format"},
 		{name: "empty servername", args: []string{"cert", "connect", server.Listener.Addr().String(), "--servername="}, diagnostic: "use --no-servername"},
@@ -669,7 +768,7 @@ func TestCertificateValidationFailurePreservesOutput(t *testing.T) {
 		{name: "negative index", args: []string{"cert", "inspect", "--select", "-1"}, diagnostic: "non-negative decimal index"},
 		{name: "overflow index", args: []string{"cert", "inspect", "--select", "999999999999999999999999999999999"}, diagnostic: "non-negative decimal index"},
 		{
-			name: "out of range index", args: []string{"cert", "connect", server.Listener.Addr().String(), "--select", "2"},
+			name: "out of range index", args: []string{"cert", "connect", server.Listener.Addr().String(), "--select", "2", "-f", "json"},
 			diagnostic: "index 2 out of range (valid: 0..1",
 		},
 		{name: "empty chain", args: []string{"cert", "inspect", "--select", "chain"}, diagnostic: "no issuer certificates"},
@@ -680,8 +779,9 @@ func TestCertificateValidationFailurePreservesOutput(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "existing.pem")
 			require.NoError(t, os.WriteFile(path, []byte("preserve me"), 0o600))
 			args := append(slices.Clone(test.args), "--output", path)
-			_, _, err := executeCertTestWithInput(t, certificate, args...)
+			stdout, _, err := executeCertTestWithInput(t, certificate, args...)
 			require.ErrorContains(t, err, test.diagnostic)
+			assert.Empty(t, stdout)
 			after, err := os.ReadFile(path)
 			require.NoError(t, err)
 			assert.Equal(t, "preserve me", string(after))

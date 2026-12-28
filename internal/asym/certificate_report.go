@@ -21,8 +21,17 @@ const (
 // ErrCertificateSelection identifies an invalid or unavailable selection.
 var ErrCertificateSelection = errors.New("certificate selection unavailable")
 
-// CertificateReport contains selected metadata and optional leaf verification.
+// CertificateConnection describes a retrieval attempt independently of leaf trust.
+type CertificateConnection struct {
+	Endpoint  string `json:"endpoint"`
+	Transport string `json:"transport"`
+	Error     string `json:"error,omitempty"`
+	Complete  bool   `json:"complete"`
+}
+
+// CertificateReport contains selected metadata and optional retrieval and verification results.
 type CertificateReport struct {
+	Connection   *CertificateConnection
 	Verification *CertificateVerification
 	Selection    string
 	Certificates []*CertInfo

@@ -116,14 +116,14 @@ func TestCertificateConnectCASources(t *testing.T) {
 			args := append([]string{"cert", "connect", endpoint, "--format", "json"}, test.args...)
 			stdout, stderr, err := executeCertTestWithInput(t, test.input, args...)
 			require.NoError(t, err, "verification never fails retrieval; stderr %q", stderr)
-			verification := decodeConnectVerification(t, stdout)
+			verification := decodeConnectVerification(t, stdout, endpoint, "tcp")
 			require.Equal(t, test.verified, verification.Verified, "verification error: %s", verification.Error)
 		})
 	}
 	t.Run("CA failure precedes the connection and preserves output", func(t *testing.T) {
 		t.Parallel()
 		output := writeCertTestFile(t, t.TempDir(), "output", []byte("preserve"))
-		stdout, _, err := executeRootStreams(t, "cert", "connect", "127.0.0.1:1", "--ca-data", "not a certificate", "--output", output)
+		stdout, _, err := executeRootStreams(t, "cert", "connect", "127.0.0.1:1", "-f", "json", "--ca-data", "not a certificate", "--output", output)
 		require.ErrorContains(t, err, "read --ca-data")
 		require.Empty(t, stdout)
 		contents, readErr := os.ReadFile(output)
