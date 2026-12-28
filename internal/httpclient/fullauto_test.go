@@ -84,6 +84,36 @@ func TestFullAutoClosesLateConnections(t *testing.T) {
 	})
 }
 
+func TestFullAutoObservesPreconnectedQUICHandshake(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	peer, err := (&net.ListenConfig{}).ListenPacket(ctx, "udp", "127.0.0.1:0")
+	defer cancel()
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, peer.Close()) })
+	ctx, diagnose := WithSetupDiagnostics(ctx)
+	endpoint := peer.LocalAddr().String()
+	transport := fullAutoTransport{options: Options{Mode: FullAuto}}
+	done := make(chan error, 1)
+	go func() {
+		route, err := transport.quicRoute(ctx, endpoint, &tls.Config{MinVersion: tls.VersionTLS13}, nil)
+		if route != nil {
+			err = route.close()
+		}
+		done <- err
+	}()
+	defer func() {
+		cancel()
+		assert.ErrorIs(t, <-done, context.Canceled)
+	}()
+	require.NoError(t, peer.SetReadDeadline(time.Now().Add(3*time.Second)))
+	_, _, err = peer.ReadFrom(make([]byte, 1500))
+	require.NoError(t, err)
+	err = diagnose(context.DeadlineExceeded)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	assert.Contains(t, err.Error(), "no QUIC response from "+endpoint)
+}
+
 type fullAutoResolver struct {
 	ips []netip.Addr
 }

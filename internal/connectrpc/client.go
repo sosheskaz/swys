@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json/jsontext"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/sosheskaz/swys/internal/httpclient"
 	"github.com/sosheskaz/swys/internal/netconn"
+	"github.com/sosheskaz/swys/internal/quicclient"
 )
 
 // Options bounds individual messages and connection establishment independently.
@@ -91,9 +93,10 @@ func (client *Client) Close() error { return client.transport.Close() }
 
 // Unary invokes a procedure, preserving headers and transport details in ctx's CallInfo.
 func (client *Client) Unary(ctx context.Context, request jsontext.Value) (jsontext.Value, error) {
+	ctx, diagnose := httpclient.WithSetupDiagnostics(ctx)
 	var response jsontext.Value
 	if err := client.client.CallUnary(ctx, connect.Spec{Procedure: client.endpoint.Procedure}, &request, &response); err != nil {
-		return nil, fmt.Errorf("invoke Connect method: %w", err)
+		return nil, fmt.Errorf("invoke Connect method: %w", diagnose(err))
 	}
 	return response, nil
 }
@@ -140,7 +143,7 @@ func (transport *requestTransport) RoundTrip(request *http.Request) (*http.Respo
 		}
 		cause := context.Cause(ctx)
 		cancel(nil)
-		if cause != nil {
+		if _, observed := errors.AsType[*quicclient.HandshakeTimeoutError](err); cause != nil && !observed {
 			return nil, fmt.Errorf("%s: %w", operation, cause)
 		}
 		return nil, fmt.Errorf("%s: %w", operation, err)

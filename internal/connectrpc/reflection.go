@@ -19,6 +19,7 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/descriptorpb"
 
+	"github.com/sosheskaz/swys/internal/httpclient"
 	"github.com/sosheskaz/swys/internal/protoschema"
 )
 
@@ -32,7 +33,8 @@ var ErrReflectionProtocol = errors.New("server does not accept Connect-protocol 
 // Reflection uses the Connect protocol like application calls. Each request uses
 // its own bidirectional stream over HTTP/2 or HTTP/3.
 func Reflect(parent context.Context, base *url.URL, options Options, symbol string) (*protoschema.Schema, error) {
-	ctx, cancel := context.WithCancel(parent)
+	ctx, diagnose := httpclient.WithSetupDiagnostics(parent)
+	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	options.RequireDuplex = true
 	httpClient, transport, err := newHTTPClient(ctx, Endpoint{URL: base}, options)
@@ -51,7 +53,7 @@ func Reflect(parent context.Context, base *url.URL, options Options, symbol stri
 	if err != nil && media.rejected.Load() {
 		err = fmt.Errorf("%w: %w", ErrReflectionProtocol, err)
 	}
-	return schema, errors.Join(err, transport.Close())
+	return schema, errors.Join(diagnose(err), transport.Close())
 }
 
 // reflectionCodec shares the distinct-file budget across a symbol and its

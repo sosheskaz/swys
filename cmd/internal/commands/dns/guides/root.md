@@ -60,6 +60,15 @@ can increase the size after setup. **dns.quic-initial-packet-size** overrides
 HTTPS resolvers using **3** or **fullauto**. The flag requires at least one
 such resolver. Other resolvers ignore the setting.
 
+To test the QUIC handshake without sending a DNS query to the resolver,
+replace resolver.example and the port with your endpoint. Use **doq** for
+native DoQ and the default **h3** for DNS over HTTP/3.
+
+```sh
+swys cert connect --quic --alpn doq resolver.example:853
+swys cert connect --quic resolver.example:443
+```
+
 For an unsuccessful HTTP response, DNS-over-HTTPS reports the numeric status code.
 
 TLS certificates and hostnames are verified by default. **--ca roots.pem** selects a custom PEM trust bundle; **--system-ca** adds system roots to that bundle. **--cert client.pem --key client-key.pem** supplies a client identity when the resolver requires one. These files must already exist. **--insecure-no-verify** allows a resolver certificate or hostname that fails verification, even alongside **--ca**; **--insecure** enables every insecure allowance. Shared TLS options apply to all endpoints and require every endpoint to be encrypted; the insecure allowances are the exception and have no effect on plaintext endpoints or the system resolver. Explicitly selecting the system resolver excludes other direct DNS options.

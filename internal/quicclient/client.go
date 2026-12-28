@@ -119,9 +119,10 @@ func dial(ctx context.Context, address string, config *tls.Config, options Optio
 		if err != nil {
 			return nil, err
 		}
-		session, err := transport.Dial(ctx, net.UDPAddrFromAddrPort(target), config, handshake)
+		attempt := &Attempt{Start: time.Now(), Target: target}
+		session, err := transport.Dial(ctx, net.UDPAddrFromAddrPort(target), config, attempt.Observe(handshake))
 		if err != nil {
-			return nil, HandshakeError(err, handshake.InitialPacketSize)
+			return nil, HandshakeError(attempt.Diagnose(err), handshake.InitialPacketSize)
 		}
 		return session, nil
 	}

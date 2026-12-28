@@ -277,16 +277,17 @@ func TestHTTP3ConnectTimeoutDoesNotFallBackToTCP(t *testing.T) {
 		"http", address, "--http", "3", "--connect-timeout", "250ms", "--trace",
 	)
 	require.ErrorIs(t, err, context.DeadlineExceeded)
+	assert.Contains(t, err.Error(), "no QUIC response from "+address)
+	assert.Contains(t, stderr, "no QUIC response from "+address)
 	assert.Empty(t, stdout)
 	assert.Contains(t, httpTraceLineContaining(stderr, address), "udp")
 	assertIncompleteTLSHandshake(t, stderr)
 	assert.NotContains(t, stderr, "tcp")
 }
 
-func TestHTTP3CancellationAfterResponseHeaders(t *testing.T) {
-	t.Parallel()
-
-	address, identity := startHTTP3Server(t, func(w http.ResponseWriter, r *http.Request) {
+func stalledHTTP3Body(t *testing.T) (string, networkTestIdentity) {
+	t.Helper()
+	return startHTTP3Server(t, func(w http.ResponseWriter, r *http.Request) {
 		writeHTTPTestString(t, w, "partial")
 		assert.NoError(t, http.NewResponseController(w).Flush())
 		select {
@@ -294,6 +295,23 @@ func TestHTTP3CancellationAfterResponseHeaders(t *testing.T) {
 		case <-t.Context().Done():
 		}
 	})
+}
+
+func TestHTTP3ResponseDeadlineAfterHandshake(t *testing.T) {
+	t.Parallel()
+	address, identity := stalledHTTP3Body(t)
+	body, _, err := executeRootStreams(t, "http", address, "--http", "3", "--ca", identity.caCert,
+		"--servername", "localhost", "--timeout", "2s")
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	assert.Equal(t, "partial", body)
+	assert.NotContains(t, err.Error(), "QUIC handshake")
+	assert.NotContains(t, err.Error(), "no QUIC response")
+}
+
+func TestHTTP3CancellationAfterResponseHeaders(t *testing.T) {
+	t.Parallel()
+
+	address, identity := stalledHTTP3Body(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	output := &cancelHTTP3Writer{cancel: cancel}

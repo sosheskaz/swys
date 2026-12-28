@@ -156,6 +156,28 @@ func TestCRPCFullAutoReflectsAndInvokesOnce(t *testing.T) {
 	assert.Contains(t, diagnostics, "Connect transport: HTTP/3.0")
 }
 
+func TestCRPCFullAutoWithSilentUDP(t *testing.T) {
+	t.Parallel()
+	handler, calls := elizaHandler(t)
+	server := httptest.NewUnstartedServer(handler)
+	require.NoError(t, server.Listener.Close())
+	tcp, udp := testcmd.ListenLocalTCPAndUDP(t)
+	t.Cleanup(func() { assert.NoError(t, udp.Close()) })
+	server.Listener = tcp
+	server.EnableHTTP2 = true
+	server.StartTLS()
+	t.Cleanup(server.Close)
+
+	output, diagnostics, err := run(t, nil, "crpc", server.URL, elizaService+"/Say",
+		"--http", "fullauto", "--insecure-no-verify", "--reflect", "-d", `{"sentence":"hello"}`, "-v")
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"sentence":"You said: hello"}`, output)
+	assert.EqualValues(t, 1, calls.Load())
+	assert.Contains(t, diagnostics, "Connect reflection transport: HTTP/2.0")
+	assert.Contains(t, diagnostics, "Connect transport: HTTP/2.0")
+	assert.NotContains(t, diagnostics, "no QUIC response")
+}
+
 func TestCRPCCompletionUsesConfiguredHTTP(t *testing.T) {
 	handler, calls := elizaHandler(t)
 	url, ca := serveHTTP3(t, handler)

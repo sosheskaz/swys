@@ -30,11 +30,15 @@ discovery can increase the size later. The
 **cert.connect.quic-initial-packet-size** setting
 overrides **network.quic-initial-packet-size** only with **--quic**.
 
-Replace example.com:443 with a reachable HTTP/3 server.
+If HTTP/3 fails, test QUIC connectivity to the same host and port.
+Replace example.com:443 with your server.
 
 ```sh
 swys cert connect example.com:443 --quic
 ```
+
+On a handshake timeout, SwYS reports whether it saw a QUIC response.
+If there was none, the server may not offer QUIC or UDP may be blocked.
 
 Use **--alpn** to inspect a different QUIC application protocol. This example
 requires a DNS over QUIC server listening on UDP port 853.

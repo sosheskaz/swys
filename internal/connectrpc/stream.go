@@ -11,6 +11,9 @@ import (
 	"time"
 
 	"connectrpc.com/connect/v2"
+
+	"github.com/sosheskaz/swys/internal/httpclient"
+	"github.com/sosheskaz/swys/internal/quicclient"
 )
 
 var errStreamFinished = errors.New("RPC finished receiving")
@@ -21,6 +24,11 @@ type NextMessage func(ctx context.Context) (jsontext.Value, error)
 // Stream sends messages and emits responses as they arrive. The final server
 // status ends the RPC even when the local input is still open.
 func (client *Client) Stream(parent context.Context, kind connect.StreamType, next NextMessage, emit func(jsontext.Value) error) error {
+	ctx, diagnose := httpclient.WithSetupDiagnostics(parent)
+	return diagnose(client.stream(ctx, kind, next, emit))
+}
+
+func (client *Client) stream(parent context.Context, kind connect.StreamType, next NextMessage, emit func(jsontext.Value) error) error {
 	ctx, cancel := context.WithCancelCause(parent)
 	defer cancel(nil)
 	spec := connect.Spec{Procedure: client.endpoint.Procedure, StreamType: kind}
@@ -174,6 +182,9 @@ func (stream *waitingStream) Receive(message any) error {
 
 func (stream *waitingStream) withDeadlineCause(err error) error {
 	if err == nil || errors.Is(err, io.EOF) {
+		return err
+	}
+	if _, observed := errors.AsType[*quicclient.HandshakeTimeoutError](err); observed {
 		return err
 	}
 	if cause := context.Cause(stream.ctx); errors.Is(cause, context.DeadlineExceeded) {

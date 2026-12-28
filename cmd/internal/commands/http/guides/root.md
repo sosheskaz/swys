@@ -62,6 +62,18 @@ discovery can raise the packet size after the handshake. The flag requires a
 direct HTTPS route or a **fullauto** request that can follow a redirect to one.
 With redirects disabled, cleartext and proxied routes ignore saved packet sizes.
 
+If **--http 3** fails, test the QUIC handshake without sending an HTTP
+request. Replace example.com:443 with the same host and port.
+
+```sh
+swys cert connect --quic example.com:443
+```
+
+Success means the QUIC handshake completed with **h3**. Check the
+certificate verification result separately. For a TCP-only comparison,
+use **--http auto**. With **--http fullauto**, TCP can succeed even if
+QUIC fails. Add **--trace** to see the attempts and the selected transport.
+
 ## Negotiate across QUIC and TCP
 
 Use **--http fullauto** to try HTTP/3 alongside HTTP/2 and HTTP/1.1 on direct
