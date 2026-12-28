@@ -8,9 +8,11 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strings"
 	"testing"
 	"testing/iotest"
 
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
 )
 
@@ -68,7 +70,7 @@ func FuzzWriteHTTPJSONResponse(f *testing.F) {
 
 		baseline := &fuzzHTTPRecordingWriter{}
 		baselineResponse := newResponse()
-		err := writeHTTPJSONSelection(baseline, selectHTTPOutput(httpSelectResponse, request, baselineResponse), requestErr)
+		err := writeFuzzHTTPResponse(t, baseline, request, baselineResponse, requestErr)
 		if baselineResponse != nil {
 			if closeErr := baselineResponse.Body.Close(); closeErr != nil {
 				t.Fatalf("close baseline fuzz HTTP response body: %v", closeErr)
@@ -79,9 +81,6 @@ func FuzzWriteHTTPJSONResponse(f *testing.F) {
 			return
 		}
 
-		if requestFail && !errors.Is(err, errFuzzHTTPRequest) {
-			t.Fatalf("response error = %v, want request failure", err)
-		}
 		if bodyFail && !nilResponse && !errors.Is(err, errFuzzHTTPBody) {
 			t.Fatalf("response error = %v, want body read failure", err)
 		}
@@ -117,6 +116,18 @@ func FuzzWriteHTTPJSONResponse(f *testing.F) {
 	})
 }
 
+func writeFuzzHTTPResponse(t *testing.T, output io.Writer, request *http.Request, response *http.Response, requestErr error) error {
+	t.Helper()
+	command := &cobra.Command{}
+	command.SetOut(output)
+	err := writeHTTPResponse(command, &httpOptions{selection: httpSelectResponse, format: httpFormatJSON}, request, response, requestErr, nil)
+	if requestErr != nil {
+		require.ErrorIs(t, err, requestErr)
+		require.Equal(t, 1, strings.Count(err.Error(), requestErr.Error()), "response error: %v", err)
+	}
+	return err
+}
+
 func assertFuzzHTTPOutputFailure(
 	t *testing.T,
 	request *http.Request,
@@ -131,7 +142,7 @@ func assertFuzzHTTPOutputFailure(
 	}
 	output := &fuzzHTTPFailOnceWriter{failAt: int(failureCall) % baselineCalls}
 	response := newResponse()
-	err := writeHTTPJSONSelection(output, selectHTTPOutput(httpSelectResponse, request, response), requestErr)
+	err := writeFuzzHTTPResponse(t, output, request, response, requestErr)
 	if response != nil {
 		require.NoError(t, response.Body.Close(), "close failing-writer fuzz HTTP response body")
 	}
